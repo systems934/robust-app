@@ -50,6 +50,7 @@ input,select,textarea{font:inherit;color:inherit}
 .btn:active{transform:scale(.98)}.btn[disabled]{opacity:.6}
 .btn.ghost{background:var(--brand-soft);color:var(--brand);box-shadow:none}
 .btn.sm{width:auto;padding:9px 14px;font-size:14px;border-radius:12px;box-shadow:none}
+.card.hint{padding:12px 14px;font-size:13px;line-height:1.5;background:#fff8e6;color:#7a5b00;margin-bottom:12px}
 .demo-note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:center;line-height:1.5}
 
 /* ---------- Header ---------- */
@@ -502,10 +503,10 @@ function showLogin(step, email){
         <button class="btn" id="lbtn">Verify & continue</button>
         <div class="demo-note"><a href="#" id="chg">Change email</a> · <a href="#" id="resend">Send again</a>${demo?'<br>Demo mode: code is <b>123456</b>':''}</div>`
       : `
-        <h2>Welcome 👋</h2><p class="sub">Log in with your work email to see your tasks</p>
+        <h2>Welcome 👋</h2><p class="sub">Log in with your email. If your email is in the ROBUST sheets, your tasks show up. New here? Any email works.</p>
         <div class="field"><label>Email</label><input id="lemail" type="email" inputmode="email" autocomplete="email" autocapitalize="none" placeholder="name@gmail.com" required value="${esc(email||'')}"></div>
         <button class="btn" id="lbtn">Send login code</button>
-        ${demo?'<div class="demo-note">Demo mode: try <b>admin@robust.demo</b> or <b>yash@robust.demo</b></div>':''}`}
+        ${demo?'<div class="demo-note"><b>Demo mode</b>: the app is not connected to the ROBUST sheets yet, so it shows sample data. Try <b>admin@robust.demo</b>, <b>yash@robust.demo</b> or any new email.</div>':''}`}
     </form>
   </div>`;
   const btn=$('#lbtn'), busy=on=>{ btn.disabled=on; btn.innerHTML = on?'<div class="spin"></div>':(step==='code'?'Verify & continue':'Send login code'); };
@@ -531,7 +532,29 @@ function showLogin(step, email){
 async function loggedIn(email, token){
   S.auth = { email, token }; LS.set('robust_auth', S.auth);
   try { S.home = await call('home'); } catch(e){ return; }
-  vib(20); setPin();
+  vib(20);
+  if (S.home.user.isNew) return showName(setPin);
+  setPin();
+}
+/* New email (not in the ROBUST sheets yet): ask the name once */
+function showName(after){
+  const u = S.home.user, edit = !u.isNew;
+  const html = `
+    <h2>${edit?'Your name':'You are new here 👋'}</h2>
+    <p class="sub">${edit?'':'<b>'+esc(u.email)+'</b> is not in the ROBUST sheets yet. Tell us your name to start. When MIS adds this email to the sheets, your tasks show up here.'}</p>
+    <div class="field"><label>Full name</label><input id="nname" autocomplete="name" maxlength="60" required value="${esc(edit?u.name:'')}" placeholder="e.g. Aman Rizvi"></div>
+    <div class="field"><label>Department (optional)</label><input id="ndept" maxlength="60" value="${esc(edit?(u.dept||''):'')}" placeholder="e.g. Dispatch"></div>
+    <button class="btn" id="nbtn">${edit?'Save':'Continue'}</button>`;
+  const submit = async e => {
+    e.preventDefault(); const b=$('#nbtn'); b.disabled=true; b.innerHTML='<div class="spin"></div>';
+    try { S.home = await call('register', {name:$('#nname').value.trim(), dept:$('#ndept').value.trim()}); vib(20);
+      if (edit) { closeSheet(); toast('Saved ✓','ok'); render(); } else after(); }
+    catch(x){ b.disabled=false; b.textContent=edit?'Save':'Continue'; }
+  };
+  if (edit) { sheet(`<form id="nf">${html}</form>`); $('#nf').onsubmit = submit; return; }
+  $('#app').innerHTML = `<div class="login"><div class="top"><div class="logo"><span>R</span></div><div class="brandname">ROBUST</div><div class="tag">WORK APP</div></div>
+    <form class="sheet" id="nf">${html}</form></div>`;
+  $('#nf').onsubmit = submit; setTimeout(()=>$('#nname').focus(),300);
 }
 async function logout(force){
   const n = S.auth ? queue().length : 0;
@@ -551,11 +574,12 @@ function enterApp(){ S.tab = S.tab || 'home'; render(); refreshQuiet(); }
 async function refreshQuiet(){ try { S.home = await call('home', {}, true); if(!S.locked) render(); } catch(e){ paintNet(); } }
 function render(){
   const h=S.home; if(!h || S.locked) return;
+  if (h.user.isNew) return showName(render);
   const pendingChk = h.checklist.filter(c=>!c.done).length;
   const tabs = [['home','Home',I.home,0],['checklist','Checklist',I.check,pendingChk],['tasks','Tasks',I.task,h.delegations.length],['fms','FMS',I.flow,h.fms.length],['dash','Dashboard',I.chart,0]];
   const view = {home:vHome, checklist:vChecklist, tasks:vTasks, fms:vFms, dash:vDash}[S.tab]();
   $('#app').innerHTML = `<div class="netbarwrap" id="netbar">${netBar()}</div>` + view + `<nav class="tabbar">${tabs.map(t=>`<button class="${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${t[2]}${t[3]?`<span class="badge">${t[3]>99?'99+':t[3]}</span>`:''}${t[1]}</button>`).join('')}</nav>`
-    + (S.tab==='tasks' ? `<button class="fab" onclick="assignSheet()" aria-label="Assign task">${I.plus}</button>` : '')
+    + (S.tab==='tasks' && h.user.inSheets ? `<button class="fab" onclick="assignSheet()" aria-label="Assign task">${I.plus}</button>` : '')
     + (S.tab==='fms' && h.config.orderFormUrl ? `<button class="fab" onclick="openLink(S.home.config.orderFormUrl)" aria-label="New order">${I.plus}</button>` : '');
   if (S.tab==='home') tickClock();
 }
@@ -614,6 +638,8 @@ function vHome(){
     <button class="avatar" onclick="profileSheet()">${initials(u.name)}</button>
   </div></header>
   <main class="page lift">
+    ${isDemo()?'<div class="card hint"><b>Demo mode</b> · sample data. The app is not connected to the ROBUST sheets yet.</div>':''}
+    ${!u.inSheets && u.role!=='admin'?`<div class="card hint">Your email <b>${esc(u.email)}</b> is not in the ROBUST sheets yet, so no tasks show. Ask MIS to add it to the <b>Doer List</b>; your tasks then show here.</div>`:''}
     ${attCard}
     <div class="instslot">${installBar()}</div>
     <div class="stats">
@@ -659,7 +685,8 @@ async function onSelfie(e){
 function profileSheet(){
   const u=S.home.user;
   sheet(`<div style="display:flex;gap:14px;align-items:center;margin-bottom:18px"><div class="lead" style="width:56px;height:56px;border-radius:18px;font-size:18px;background:var(--brand-soft);color:var(--brand)">${initials(u.name)}</div>
-  <div style="min-width:0"><h3>${esc(u.name)}</h3><div class="muted" style="font-size:13px;word-break:break-all">${esc(u.email)}</div><div class="muted" style="font-size:13px">${esc(u.dept)}${u.attId?' · '+esc(u.attId):''} · ${u.role==='admin'?'Admin':'Staff'}</div></div></div>
+  <div style="min-width:0"><h3>${esc(u.name)}</h3><div class="muted" style="font-size:13px;word-break:break-all">${esc(u.email)}</div><div class="muted" style="font-size:13px">${esc(u.dept)}${u.attId?' · '+esc(u.attId):''} · ${u.role==='admin'?'Admin':u.inSheets?'Staff':'New (not in sheets)'}</div></div></div>
+  ${u.appUser && !u.inSheets ? '<button class="btn ghost" style="margin-bottom:10px" onclick="closeSheet();setTimeout(()=>showName(),250)">Change my name</button>' : ''}
   <button class="menuitem" onclick="closeSheet();refresh()">${sm(I.refresh,22)} Refresh data</button>
   <button class="menuitem" onclick="closeSheet();setPin()">${sm(I.lock,22)} Change PIN</button>
   <button class="menuitem" style="color:var(--red)" onclick="logout()">${sm(I.out,22)} Log out</button>`);
@@ -833,8 +860,8 @@ function vDash(){
 /* ================= DEMO BACKEND (only when API_URL is empty) ================= */
 const Demo = (()=>{
   const now=new Date(), t=ymd(now), at=(dd,h,m)=>{ const d=new Date(now); d.setDate(d.getDate()+dd); d.setHours(h,m||0,0,0); return ymd(d)+' '+String(h).padStart(2,'0')+':'+String(m||0).padStart(2,'0'); };
-  const people={ 'admin@robust.demo':{email:'admin@robust.demo',name:'Owner',dept:'Management',role:'admin',attId:'REM100',delName:'Owner'},
-    'yash@robust.demo':{email:'yash@robust.demo',name:'Yash',dept:'Team ROBUST',role:'staff',attId:'REM103',delName:'Yash'} };
+  const people={ 'admin@robust.demo':{email:'admin@robust.demo',name:'Owner',dept:'Management',role:'admin',attId:'REM100',delName:'Owner',inSheets:true},
+    'yash@robust.demo':{email:'yash@robust.demo',name:'Yash',dept:'Team ROBUST',role:'staff',attId:'REM103',delName:'Yash',inSheets:true} };
   const att={}; const chk=[
     ['4401','Stock count of finished goods','yash@robust.demo','Daily',at(0,11)],['4402','Update dispatch register','yash@robust.demo','Daily',at(0,17)],['4380','Check courier pickups','yash@robust.demo','Daily',at(-1,16)],
     ['4410','Review FMS delays with team','admin@robust.demo','Daily',at(0,12)],['4411','Approve purchase requests','admin@robust.demo','Weekly',at(0,15)]
@@ -853,9 +880,14 @@ const Demo = (()=>{
     fms:open.map(fo).filter(f=>f.doerEmail===u.email), people:['Owner','Yash','Preeti ','Sonu','Abul ']});
   return { api(action,p,a){
     const ok=data=>({ok:true,data});
-    if (action==='requestCode') return people[p.email] ? ok({sent:true}) : {ok:false,error:'This email is not registered in the ROBUST sheets. Ask MIS to add it.'};
+    if (action==='requestCode') return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email||'') ? ok({sent:true,isNew:!people[p.email]}) : {ok:false,error:'Enter a valid email'};
     if (action==='verifyCode') return p.code==='123456' ? ok({token:'demo-'+p.email}) : {ok:false,error:'Wrong code. Check the latest email.'};
-    const u=a&&people[a.email]; if(!u) return {ok:false,error:'LOGIN: Please log in'};
+    if (!a||!a.email) return {ok:false,error:'LOGIN: Please log in'};
+    const u=people[a.email]||{email:a.email,name:'',dept:'',role:'staff',attId:'',delName:'',isNew:true};
+    if (u.isNew && action!=='home' && action!=='register') return {ok:false,error:'Enter your name first'};
+    if (action==='register') { if((p.name||'').length<2) return {ok:false,error:'Enter your full name'}; if(u.inSheets) return {ok:false,error:'Your name comes from the ROBUST sheets. Ask MIS to change it.'};
+      people[a.email]={email:a.email,name:p.name,dept:p.dept||'Team ROBUST',role:'staff',attId:'',delName:'',appUser:true}; return ok(home(people[a.email])); }
+    if (u.isNew) return ok({user:u,today:t,config:{reportUrl:'',orderFormUrl:'',stepFields:{}},attendance:{linked:false},checklist:[],delegations:[],fms:[],people:[]});
     switch(action){
       case 'home': return ok(home(u));
       case 'logout': return ok(true);

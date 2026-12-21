@@ -27,7 +27,7 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
-const WRITE_ACTIONS = ['punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone'];
+const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone'];
 const ADMIN_ACTIONS = ['dashboard', 'fmsBoard'];  // the Data Studio report itself is for everyone
 
 function api(action, payload, auth) {
@@ -40,6 +40,7 @@ function api(action, payload, auth) {
     const fn = ACTIONS[action];
     if (!fn) throw new Error('Unknown action: ' + action);
     if (ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'admin') throw new Error('Only admin can see this');
+    if (user.isNew && action !== 'home' && action !== 'register') throw new Error('Enter your name first');
     let lock = null;
     if (WRITE_ACTIONS.indexOf(action) >= 0) { lock = LockService.getScriptLock(); lock.waitLock(25000); }
     try {
@@ -54,6 +55,7 @@ function api(action, payload, auth) {
 
 const ACTIONS = {
   home: (u) => home_(u),
+  register: register_,
   punch: punch_,
   tickChecklist: tickChecklist_,
   doneDelegation: doneDelegation_,
@@ -149,45 +151,96 @@ function directory_() {
     const active = eAct < 0 || ['n', 'no', 'false', 'inactive'].indexOf(low_(r[eAct])) < 0;
     const rec = { id: str_(r[eId]), name: str_(r[eName]), active: active };
     attList.push(rec);
-    if (active && eMail >= 0) put(r[eMail], { name: rec.name, attId: rec.id, attName: rec.name });
+    if (active && eMail >= 0) put(r[eMail], { name: rec.name, attId: rec.id, attName: rec.name, sheet: 1 });
   });
   // Checklist doers
   const cd = table_('checklist', 'Doer List');
   const cdN = cd.c('Name'), cdD = cd.c('Department'), cdE = cd.c('Email Address', 'Email');
-  cd.rows.forEach(r => put(r[cdE], { name: str_(r[cdN]), dept: str_(r[cdD]), chkName: str_(r[cdN]) }));
+  cd.rows.forEach(r => put(r[cdE], { name: str_(r[cdN]), dept: str_(r[cdD]), chkName: str_(r[cdN]), sheet: 1 }));
+  // Everyone who has a task in the checklist Master (same emails the Data Studio report uses),
+  // even if they are missing from the Doer List
+  const cm = table_('checklist', 'Master');
+  const cmN = cm.c('Name'), cmD = cm.c('Department');
+  cm.rows.forEach(r => put(rowEmail_(cm, r), { name: str_(r[cmN]), dept: str_(r[cmD]), chkName: str_(r[cmN]), sheet: 1 }));
   // FMS doers
   const fd = table_('o2d', 'Doer Emails');
-  fd.rows.forEach(r => put(r[fd.c('Doer Email')], { name: str_(r[fd.c('Doer Name')]) }));
+  fd.rows.forEach(r => put(r[fd.c('Doer Email')], { name: str_(r[fd.c('Doer Name')]), sheet: 1 }));
   // Delegation doers
   const dd = table_('delegation', 'Doer List');
   const ddN = dd.c('Name'), ddE = dd.c('Email');
   const delNames = dd.rows.map(r => String(r[ddN] || '')).filter(n => str_(n));
-  dd.rows.forEach(r => put(r[ddE], { delName: String(r[ddN] || '') }));
+  dd.rows.forEach(r => put(r[ddE], { delName: String(r[ddN] || ''), sheet: 1 }));
   // Admins
-  (CONFIG.ADMIN_EMAILS || []).forEach(e => put(e, { name: 'Admin' }));
+  (CONFIG.ADMIN_EMAILS || []).forEach(e => put(e, { name: 'Admin', sheet: 1 }));
+  // People who joined from the app with a new email (tab "App Users", made by the app).
+  // MIS can write "Blocked" in its Status column to stop someone using the app.
+  const blocked = {};
+  const au = appUsersTab_(false);
+  if (au) au.getDataRange().getValues().slice(1).forEach(r => {
+    const e = low_(r[0]); if (!e) return;
+    if (low_(r[4]) === 'blocked') { blocked[e] = true; return; }
+    put(e, { name: str_(r[1]), dept: str_(r[2]), appUser: 1 });
+  });
   // Fill missing links by first name (e.g. "Preeti Mam" -> "Preeti ")
   Object.keys(dir).forEach(e => {
     const p = dir[e];
     const fn = first_(p.attName || p.chkName || p.name);
-    if (!p.delName && fn) { const m = delNames.filter(n => first_(n) === fn); if (m.length === 1) p.delName = m[0]; }
+    if (!p.delName && fn && p.sheet) { const m = delNames.filter(n => first_(n) === fn); if (m.length === 1) p.delName = m[0]; }
     p.role = (CONFIG.ADMIN_EMAILS || []).map(low_).indexOf(e) >= 0 ? 'admin' : 'staff';
     p.dept = p.dept || 'Team ROBUST';
   });
-  DIR_ = { byEmail: dir, attList: attList, delNames: delNames };
+  DIR_ = { byEmail: dir, attList: attList, delNames: delNames, blocked: blocked };
   return DIR_;
 }
 function profile_(email) {
   const p = directory_().byEmail[low_(email)];
   if (!p) return null;
-  return { email: p.email, name: p.attName || p.chkName || p.name || p.email.split('@')[0], dept: p.dept, role: p.role, attId: p.attId || '', delName: p.delName || '' };
+  return { email: p.email, name: p.attName || p.chkName || p.name || p.email.split('@')[0], dept: p.dept, role: p.role, attId: p.attId || '', delName: p.delName || '',
+    inSheets: !!p.sheet, appUser: !!p.appUser };
+}
+/** A new email that is not in any ROBUST sheet yet: can log in, then gives a name */
+function newUsersOk_(email) {
+  if (CONFIG.NEW_USERS === false) return false;
+  const doms = (CONFIG.NEW_USER_DOMAINS || []).map(d => low_(d).replace(/^@/, ''));
+  return !doms.length || doms.indexOf(low_(email).split('@')[1]) >= 0;
+}
+function newUser_(email) {
+  return { email: low_(email), name: '', dept: '', role: 'staff', attId: '', delName: '', inSheets: false, appUser: false, isNew: true };
+}
+function isBlocked_(email) { return !!directory_().blocked[low_(email)]; }
+function appUsersTab_(create) {
+  const b = book_(CONFIG.APP_USERS_SHEET || 'checklist');
+  let s = b.getSheetByName('App Users');
+  if (!s && create) {
+    s = b.insertSheet('App Users');
+    s.getRange(1, 1, 1, 5).setValues([['Email', 'Name', 'Department', 'Joined On', 'Status']]).setFontWeight('bold');
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+/** New person gives their name (an app-only person can also fix it later) */
+function register_(u, p) {
+  const name = str_(p.name).replace(/\s+/g, ' ').slice(0, 60), dept = str_(p.dept).slice(0, 60);
+  if (name.length < 2) throw new Error('Enter your full name');
+  if (u.inSheets) throw new Error('Your name comes from the ROBUST sheets. Ask MIS to change it.');
+  const s = appUsersTab_(true);
+  const v = s.getDataRange().getValues();
+  const i = v.findIndex((r, k) => k > 0 && low_(r[0]) === u.email);
+  if (i > 0) s.getRange(i + 1, 2, 1, 2).setValues([[name, dept]]);
+  else s.appendRow([u.email, name, dept, new Date(), 'Active']);
+  DIR_ = null;
+  return home_(profile_(u.email) || newUser_(u.email));
 }
 
 // ---------------- Login: email + one-time code ----------------
 function requestCode_(p) {
   const email = low_(p.email);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter a valid email');
+  if (isBlocked_(email)) throw new Error('This email is blocked from the app. Ask MIS.');
   const prof = profile_(email);
-  if (!prof) throw new Error('This email is not registered in the ROBUST sheets. Ask MIS to add it.');
+  if (!prof && !newUsersOk_(email)) throw new Error(CONFIG.NEW_USERS === false
+    ? 'This email is not in the ROBUST sheets. Ask MIS to add it.'
+    : 'Use your company email (' + (CONFIG.NEW_USER_DOMAINS || []).join(', ') + ')');
   if (CONFIG.LOGIN_OTP === false) return { token: newSession_(email) };
   const cache = CacheService.getScriptCache();
   const sent = Number(cache.get('otpn_' + email) || 0);
@@ -199,12 +252,12 @@ function requestCode_(p) {
   MailApp.sendEmail({
     to: email,
     subject: (CONFIG.APP_NAME || 'ROBUST') + ' app login code: ' + code,
-    htmlBody: '<div style="font-family:Arial,sans-serif;font-size:15px">Hi ' + prof.name + ',<br><br>Your login code for the ' +
+    htmlBody: '<div style="font-family:Arial,sans-serif;font-size:15px">Hi ' + (prof ? prof.name : 'there') + ',<br><br>Your login code for the ' +
       (CONFIG.APP_NAME || 'ROBUST') + ' Work App is<br><div style="font-size:30px;font-weight:bold;letter-spacing:6px;margin:14px 0">' + code +
       '</div>It works for 10 minutes. If you did not ask for it, ignore this email.</div>',
     name: (CONFIG.APP_NAME || 'ROBUST') + ' Work App'
   });
-  return { sent: true, name: prof.name };
+  return { sent: true, name: prof ? prof.name : '', isNew: !prof };
 }
 function verifyCode_(p) {
   const email = low_(p.email), code = str_(p.code);
@@ -228,18 +281,23 @@ function session_(auth) {
   if (!raw) throw new Error('LOGIN: Please log in again');
   const s = JSON.parse(raw);
   if (Date.now() - s.t > (CONFIG.SESSION_DAYS || 180) * 864e5) throw new Error('LOGIN: Session expired. Please log in again');
+  if (isBlocked_(s.e)) throw new Error('LOGIN: This email is blocked from the app. Ask MIS.');
   const prof = profile_(s.e);
-  if (!prof) throw new Error('LOGIN: Your email was removed from the sheets');
-  return prof;
+  if (prof) return prof;
+  if (newUsersOk_(s.e)) return newUser_(s.e);
+  throw new Error('LOGIN: Your email was removed from the sheets');
 }
 
 // ---------------- Home ----------------
 function home_(u) {
   const now = new Date();
+  const cfg = { reportUrl: String(CONFIG.REPORT_URL || '').replace(/\{email\}/g, encodeURIComponent(u.email)), orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} };
+  // New email: ask the name first
+  if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
     user: u,
     today: today_(),
-    config: { reportUrl: String(CONFIG.REPORT_URL || '').replace(/\{email\}/g, encodeURIComponent(u.email)), orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} },
+    config: cfg,
     attendance: attendanceFor_(u, now),
     checklist: checklistFor_(u, now),
     delegations: delegationsFor_(u),
@@ -412,6 +470,7 @@ function reviseDelegation_(u, p) {
   return home_(u);
 }
 function addDelegation_(u, p) {
+  if (!u.inSheets) throw new Error('Only people in the ROBUST sheets can assign tasks. Ask MIS to add you to the Doer List.');
   const task = str_(p.task), date = str_(p.date);
   const name = directory_().delNames.find(n => same_(n, p.name));
   if (!task) throw new Error('Write the task');
