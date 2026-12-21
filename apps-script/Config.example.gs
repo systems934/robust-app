@@ -20,7 +20,8 @@ const CONFIG = {
   // Data Studio / Looker Studio reports in the Dashboard tab (buttons to switch between them).
   // To open each person's report already filtered: in Data Studio, Resource > Manage report URL parameters >
   // tick the filter control; in View mode pick one person in the filter, copy the browser link, and put
-  // {email} (or {name}) where that person's email (or name) is in the link. Or paste the plain link
+  // {email} (or {name}) where that person's email (or name) is in the link. Admins always get the whole
+  // report (the filter is taken off their link; or give adminUrl). Or paste the plain link
   // if the report filters by the viewer's own Google login. admin: true = only admins see it.
   // Each report needs File > Embed report > "Enable embedding" in Data Studio to show inside the app.
   REPORTS: [

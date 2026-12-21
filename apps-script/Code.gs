@@ -294,7 +294,9 @@ function home_(u) {
   // {email} / {name} in a report link = this person's email / checklist name (pre-sets the report's filter)
   const fill = x => String(x || '').replace(/\{email\}/g, encodeURIComponent(u.email)).replace(/\{name\}/g, encodeURIComponent(u.chkName || u.name));
   const mine = x => x && x.url && (!x.admin || u.role === 'admin');
-  const reports = (CONFIG.REPORTS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
+  // Admins see the whole report: the person filter (?params=...) is taken off their link, or adminUrl is used
+  const full = x => x.adminUrl || String(x.url).replace(/[?&]params=[^&#]*/, '').replace(/[?&]$/, '');
+  const reports = (CONFIG.REPORTS || []).filter(mine).map(x => ({ name: x.name, url: u.role === 'admin' ? full(x) : fill(x.url) }));
   if (!reports.length && CONFIG.REPORT_URL) reports.push({ name: 'My report', url: fill(CONFIG.REPORT_URL) });
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
   const cfg = { reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} };
