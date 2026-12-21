@@ -54,16 +54,25 @@ Fill each person's email, the same one used in Checklist Running. Nothing else c
    - **Android (Chrome):** ⋮ → **Install app / Add to Home screen**
    - **iPhone (Safari):** Share → **Add to Home Screen**
 
-## Part 4: Data Studio report in the app
+## Part 4: Data Studio reports in the app
 
-In `Config.gs` set `REPORT_URL` to your report link:
+In `Config.gs`, list your reports in `REPORTS` (each one becomes a button on the Dashboard tab) and extra buttons in `LINKS`:
 
-- **The report filters by the viewer's Google login:** paste the plain link. People must be signed in to that Google account on the phone.
-- **The report filters by an email parameter:** put `{email}` where the email goes. The app fills in the logged-in person's email, for example:
-  `https://lookerstudio.google.com/reporting/XXXX/page/YYYY?params=%7B%22ds0.email%22:%22{email}%22%7D`
+```js
+REPORTS: [
+  { name: 'Checklist', url: 'https://datastudio.google.com/reporting/XXXX/page/YYYY' },
+  { name: 'FMS',       url: 'https://datastudio.google.com/reporting/XXXX/page/YYYY' }
+],
+LINKS: [ { name: 'Daily attendance', url: 'https://script.google.com/macros/s/XXXX/exec', admin: true } ],
+```
 
-In Data Studio, turn on **File → Embed report → Enable embedding** so the report shows inside the app.
-"Open full report" always works as a fallback.
+- `admin: true` means only admins see that report or link.
+- **Admins always see the whole report.**
+- **Optional: open each person's report already filtered to them.**
+  1. In Data Studio go to **Resource → Manage report URL parameters** and tick the filter box.
+  2. In View mode, pick one person in the filter and copy the browser link.
+  3. Replace that person's email with `{email}` (or their name with `{name}`). The app fills in the logged-in person.
+- In Data Studio, turn on **File → Embed report → Enable embedding**, and share the report ("Anyone with the link can view" or with your staff), so it shows inside the app. "Open full report" always works as a fallback.
 
 Also set `ORDER_FORM_URL` to your new-order Google Form; the **+** button on the FMS screen opens it.
 After any Config change: **Deploy → Manage deployments → ✏ → New version → Deploy**.
@@ -84,4 +93,10 @@ After any Config change: **Deploy → Manage deployments → ✏ → New version
 - The old attendance link (name + PIN) keeps working alongside the app.
 - **Lost phone:** run `logoutEveryone` in the Apps Script editor. Everyone logs in again with email + code.
 - **Admins** are listed in `ADMIN_EMAILS` in `Config.gs`.
+- **Any email can log in.**
+  - Emails found in the sheets see their own tasks.
+  - A new email gives its name once and is saved in the **App Users** tab of Checklist Running.
+  - Write `Blocked` in its Status column to stop someone.
+  - To allow only some email types, set `NEW_USER_DOMAINS`. To allow only emails already in the sheets, set `NEW_USERS: false`.
+- **Install poster:** [docs/install-poster.png](docs/install-poster.png) has a QR code plus Android and iPhone steps, to print or share on WhatsApp.
 - **Updating `Code.gs`:** **Deploy → Manage deployments → ✏ → New version**. The URL stays the same.

@@ -5,7 +5,7 @@ Installable phone app for **Attendance, Checklist, Tasks (Delegation), FMS and t
 ![Screens](screenshots/overview.png)
 ![Screens](screenshots/screens-2.png)
 
-Connects to the existing ROBUST sheets: Attendance, Checklist Running, Delegation Sheet and Final_O2D, plus a Data Studio report per person. Login is by email (one-time code), then a 4-digit app PIN.
+Connects to the existing ROBUST sheets: Attendance, Checklist Running, Delegation Sheet and Final_O2D, plus your Data Studio reports. Login is by email (one-time code), then a 4-digit app PIN.
 
 - **App (GitHub Pages):** https://systems934.github.io/robust-app/
 - **Setup guide:** [SETUP.md](SETUP.md)
@@ -17,4 +17,6 @@ Connects to the existing ROBUST sheets: Attendance, Checklist Running, Delegatio
 
 **Works offline:** actions are saved on the phone and sync automatically. See [SETUP.md](SETUP.md#offline).
 
-Without `API_URL` set in `docs/index.html`, the app runs in demo mode. Log in as `admin@robust.demo` or `yash@robust.demo`, code `123456`, then pick any PIN.
+**Install on a phone:** open the app link, then tap **Install ROBUST app** (Android) or Share → **Add to Home Screen** (iPhone). Poster with QR code: [docs/install-poster.png](docs/install-poster.png).
+
+If `API_URL` in `docs/index.html` is left empty, the app runs in demo mode with sample data (any email, code `123456`).
