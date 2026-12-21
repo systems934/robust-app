@@ -806,15 +806,19 @@ async function setRange(r){ const old=S.range; S.range=r; S.dash=null; render();
 async function setDashSeg(s){ S.dashSeg=s; if(s==='team' && !S.dash){ render(); try{ S.dash=await call('dashboard',rangeDates()); }catch(e){} } render(); }
 function embedUrl(u){ return u.replace('/reporting/','/embed/reporting/').replace('/embed/embed/','/embed/'); }
 function vDash(){
-  const url=S.home.config.reportUrl, adm=isAdmin();
-  const seg = adm ? `<div class="seg"><button class="${S.dashSeg==='report'?'on':''}" onclick="setDashSeg('report')">My report</button><button class="${S.dashSeg==='team'?'on':''}" onclick="setDashSeg('team')">Team today</button></div>` : '';
+  const cf=S.home.config, adm=isAdmin();
+  const reps = cf.reports || (cf.reportUrl ? [{name:'My report', url:cf.reportUrl}] : []);
+  const ri = Math.min(S.rep||0, Math.max(reps.length-1,0)), url = reps.length ? reps[ri].url : '';
+  const repTabs = reps.length>1 ? `<div class="range">${reps.map((r,i)=>`<button class="${i===ri?'on':''}" onclick="S.rep=${i};render()">${esc(r.name)}</button>`).join('')}</div>` : '';
+  const linkBtns = (cf.links||[]).map(l=>`<button class="btn ghost" style="margin-top:10px" onclick="openLink('${esc(l.url)}')">${sm(I.ext)} ${esc(l.name)}</button>`).join('');
+  const seg = adm ? `<div class="seg"><button class="${S.dashSeg==='report'?'on':''}" onclick="setDashSeg('report')">Reports</button><button class="${S.dashSeg==='team'?'on':''}" onclick="setDashSeg('team')">Team today</button></div>` : '';
   if (!adm || S.dashSeg==='report') {
-    const body = !url ? `<div class="card empty"><div class="big">📊</div><b>Report link not added yet</b><div>MIS adds the Data Studio link in Config.gs (REPORT_URL).</div></div>`
+    const body = !url ? `<div class="card empty"><div class="big">📊</div><b>Report link not added yet</b><div>MIS adds the Data Studio links in Config.gs (REPORTS).</div></div>`
       : S.offline || navigator.onLine===false ? `<div class="card empty"><div class="big">📶</div><b>Report needs internet</b><div>Your tasks are still in the Checklist, Tasks and FMS tabs.</div></div>`
-      : `<div class="report"><iframe src="${esc(embedUrl(url))}" title="Data Studio report" allowfullscreen sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-storage-access-by-user-activation"></iframe></div>
+      : `<div class="report"><iframe src="${esc(embedUrl(url))}" title="${esc(reps[ri].name)} report" allowfullscreen sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-storage-access-by-user-activation"></iframe></div>
          <button class="btn ghost" style="margin-top:12px" onclick="openLink('${esc(url)}')">${sm(I.ext)} Open full report</button>
          <p class="demo-note">Report not loading? Tap "Open full report" and sign in with ${esc(S.home.user.email)}.</p>`;
-    return header('Dashboard', 'Your Data Studio report', seg) + `<main class="page" style="padding-top:16px">${body}</main>`;
+    return header('Dashboard', 'Your Data Studio reports', seg + repTabs) + `<main class="page" style="padding-top:16px">${body}${linkBtns}</main>`;
   }
   const ranges=[['today','Today'],['week','This week'],['lastweek','Last week'],['month','This month']];
   const hdr = header('Dashboard', S.dash?`Scores ${niceDate(S.dash.from)} – ${niceDate(S.dash.to)}`:'Loading…', seg + `<div class="range">${ranges.map(r=>`<button class="${S.range===r[0]?'on':''}" onclick="setRange('${r[0]}')">${r[1]}</button>`).join('')}</div>`);
@@ -873,7 +877,7 @@ const Demo = (()=>{
     return {orderId:x.o,customer:x.c,zone:x.z,mode:x.m,stepCode:x.s,step:st[1],how:st[3],doerEmail:st[2],doerName:people[st[2]].name,planned:x.pl,delayed:dl,delayHrs:dl?Math.round((new Date()-p)/36e5*10)/10:0}; };
   const board=()=>{ const p=open.map(fo); return {steps:steps.map(s=>{const l=p.filter(x=>x.stepCode===s[0]);return{code:s[0],name:s[1],pending:l.length,delayed:l.filter(x=>x.delayed).length}}),pending:p.sort((a,b)=>b.delayHrs-a.delayHrs),totals:{open:open.length,orders:63}}; };
   const hm=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
-  const home=u=>({user:u,today:t,config:{reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'Payment received / credit OK?',options:['Yes'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead time to prepare stock (days)',type:'number'}]}},
+  const home=u=>({user:u,today:t,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'Payment received / credit OK?',options:['Yes'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead time to prepare stock (days)',type:'number'}]}},
     attendance:Object.assign({linked:true,state:'out',entries:[],firstIn:'',lastOut:'',hours:0},att[u.email]||{}),
     checklist:chk.filter(c=>c.email===u.email&&(c.day===t||!c.done)).map(c=>({...c,overdue:!c.done&&c.day<t})),
     delegations:dels.filter(d=>d.name===u.delName&&d.status!=='Completed').map(d=>({...d,overdue:d.due<t})),

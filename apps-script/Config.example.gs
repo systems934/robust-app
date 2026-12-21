@@ -17,11 +17,18 @@ const CONFIG = {
   // These emails see the Dashboard and all FMS orders
   ADMIN_EMAILS: ['admin@example.com'],
 
-  // Data Studio / Looker Studio report shown in every person's Dashboard tab.
-  // Put {email} where the report expects the person's email, e.g.
-  //   https://lookerstudio.google.com/embed/reporting/XXXX/page/YYYY?params=%7B%22ds0.email%22:%22{email}%22%7D
-  // If the report filters by the viewer's own Google login, paste the plain link.
-  REPORT_URL: '',
+  // Data Studio / Looker Studio reports in the Dashboard tab (buttons to switch between them).
+  // Put {email} where a report expects the person's email (a report URL parameter), or paste the plain link
+  // if the report filters by the viewer's own Google login. admin: true = only admins see it.
+  // Each report needs File > Embed report > "Enable embedding" in Data Studio to show inside the app.
+  REPORTS: [
+    // { name: 'Checklist', url: 'https://lookerstudio.google.com/reporting/XXXX/page/YYYY' },
+    // { name: 'FMS',       url: 'https://lookerstudio.google.com/reporting/XXXX/page/YYYY' }
+  ],
+  // Extra buttons under the report, e.g. another web app. admin: true = only admins see it.
+  LINKS: [
+    // { name: 'Daily attendance', url: 'https://script.google.com/macros/s/XXXX/exec', admin: true }
+  ],
   // New-order Google Form link (the "+" button on the FMS screen)
   ORDER_FORM_URL: '',
 

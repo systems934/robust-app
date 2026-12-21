@@ -291,7 +291,12 @@ function session_(auth) {
 // ---------------- Home ----------------
 function home_(u) {
   const now = new Date();
-  const cfg = { reportUrl: String(CONFIG.REPORT_URL || '').replace(/\{email\}/g, encodeURIComponent(u.email)), orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} };
+  const fill = x => String(x || '').replace(/\{email\}/g, encodeURIComponent(u.email));
+  const mine = x => x && x.url && (!x.admin || u.role === 'admin');
+  const reports = (CONFIG.REPORTS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
+  if (!reports.length && CONFIG.REPORT_URL) reports.push({ name: 'My report', url: fill(CONFIG.REPORT_URL) });
+  const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
+  const cfg = { reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} };
   // New email: ask the name first
   if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
