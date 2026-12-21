@@ -209,6 +209,12 @@ input,select,textarea{font:inherit;color:inherit}
 .pad button.sm{font-size:13px;background:none}
 .pad button[data-k="del"]{background:none}
 @keyframes shake{20%,60%{transform:translateX(-9px)}40%,80%{transform:translateX(9px)}}
+/* ---- install ---- */
+.instbar{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:13px;border-radius:14px;border:1.5px dashed var(--brand2);background:var(--brand-soft);color:var(--brand);font-weight:700;margin-bottom:14px}
+.isteps{counter-reset:s;margin:4px 0 18px}
+.isteps div{display:flex;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line);font-size:14.5px;line-height:1.4}
+.isteps div::before{counter-increment:s;content:counter(s);width:28px;height:28px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:700;flex-shrink:0}
+.ishare{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:7px;background:#e8eefc;color:#2b6fe0;vertical-align:middle}
 /* ---- misc ---- */
 .selfie{display:block;width:150px;height:150px;object-fit:cover;border-radius:50%;margin:4px auto 18px;border:4px solid var(--brand-soft)}
 .btn.orange{background:#de7f12;box-shadow:0 6px 16px rgba(222,127,18,.3)}
@@ -456,6 +462,32 @@ document.addEventListener('visibilitychange', ()=>{
   else syncQueue();
 });
 
+/* ================= INSTALL ON PHONE ================= */
+let installEvt = null;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; paintInstall(); });
+window.addEventListener('appinstalled', () => { installEvt = null; paintInstall(); toast('App installed ✓ Open it from your home screen', 'ok'); });
+function installBar(){
+  if (isStandalone()) return '';
+  if (installEvt) return `<button type="button" class="instbar" onclick="doInstall()">📲 Install ROBUST app on this phone</button>`;
+  if (isIOS()) return `<button type="button" class="instbar" onclick="iosHelp()">📲 Add ROBUST to your Home Screen</button>`;
+  return '';
+}
+function paintInstall(){ document.querySelectorAll('.instslot').forEach(el => el.innerHTML = installBar()); }
+async function doInstall(){ if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch(e){} installEvt = null; paintInstall(); }
+function iosHelp(){
+  const share = '<span class="ishare"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg></span>';
+  const notSafari = /crios|fxios|edgios|whatsapp|instagram|fban|fbav/i.test(navigator.userAgent);
+  sheet(`<h3>Add to Home Screen</h3><p class="sub">ROBUST then opens like a normal app, full screen with its own icon.</p>
+  <div class="isteps">
+    ${notSafari ? '<div>Open this link in <b>Safari</b> (iPhone only allows this from Safari)</div>' : ''}
+    <div>Tap the Share button ${share} at the bottom of Safari</div>
+    <div>Scroll down and tap <b>Add to Home Screen</b></div>
+    <div>Tap <b>Add</b>. Then open <b>ROBUST</b> from your home screen</div>
+  </div><button class="btn" onclick="closeSheet()">Got it</button>`);
+}
+
 /* ================= LOGIN (email + code) ================= */
 function showLogin(step, email){
   const demo = isDemo();
@@ -463,6 +495,7 @@ function showLogin(step, email){
   <div class="login">
     <div class="top"><div class="logo"><span>R</span></div><div class="brandname">ROBUST</div><div class="tag">WORK APP</div></div>
     <form class="sheet" id="lf">
+      <div class="instslot">${installBar()}</div>
       ${step==='code' ? `
         <h2>Check your email 📩</h2><p class="sub">We sent a 6-digit code to <b>${esc(email)}</b></p>
         <div class="field"><label>Login code</label><input id="lcode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" required style="letter-spacing:8px;font-size:20px;text-align:center"></div>
@@ -582,6 +615,7 @@ function vHome(){
   </div></header>
   <main class="page lift">
     ${attCard}
+    <div class="instslot">${installBar()}</div>
     <div class="stats">
       <button class="stat" onclick="go('checklist')">${ring(p,'#1e9e63')}<b>${done}/${total}</b><span>Checklist</span></button>
       <button class="stat" onclick="go('tasks')"><div class="ico" style="background:#fff4e0;color:#b9770e">${I.task}</div><b>${h.delegations.length}</b><span>Tasks</span></button>
