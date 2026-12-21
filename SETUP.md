@@ -1,102 +1,87 @@
 # ROBUST Work App: Setup Guide
 
-An installable phone app for **Attendance, Checklist, Tasks (Delegation), FMS and the MIS Dashboard**.
-All data is saved in **your Google Sheet**. Running it is free.
+An installable phone app on top of the sheets ROBUST already uses. **No new sheets.**
 
-```
- Staff phone (ROBUST app icon)  ──►  Apps Script API  ──►  Google Sheet (your data)
-```
+| App screen | Reads | When someone taps "Done", it writes to |
+|---|---|---|
+| **Check IN / OUT** | Robust_Attendance_Sheet → `Attendance` | a new IN/OUT row (same columns, selfie in the same photo folder, **server time**) |
+| **Checklist** | Checklist Running → `Master` (Today + pending, by email) | `Consolidated` (Task ID + time), the same place your script writes. `Actual` fills itself. |
+| **Tasks** | Delegation Sheet → `Master` (by name) | Status → `Completed`; *Change date* fills Revision 1/2 + Latest Revision |
+| **FMS (O2D)** | Final_O2D → `FMS`, doer from `Doer Emails` | `Data` (Order ID + Step code + time + Yes/No / lead time), like your form |
+| **Dashboard** | your **Data Studio report**, filtered to the person's email | — |
 
-## Files
+Admins also get a **Team today** view: attendance (late / auto-out / no entry), checklist %, open tasks, O2D pipeline and team scores.
+Formulas are never edited.
 
-| File | What it is |
-|---|---|
-| `apps-script/Code.gs` | Backend: paste into Google Apps Script |
-| `apps-script/appsscript.json` | Apps Script settings (India time zone, web-app access) |
-| `docs/index.html` | The app the staff use (served by GitHub Pages) |
-| `docs/manifest.json`, `docs/sw.js`, `docs/icon-*.png` | Make it installable with the ROBUST icon |
+## How people log in
+
+1. **First time on a phone:** enter work email → a 6-digit code arrives by email → enter it.
+2. **Create a 4-digit app PIN.** After this the app asks only for the PIN, every time it opens (and after 2 minutes in the background).
+3. **Forgot PIN, or 5 wrong tries:** the app asks for the email + code again.
+
+Only emails found in the sheets can log in: Employees (attendance), Doer List (checklist / delegation) and Doer Emails (O2D).
 
 ---
 
-## Part 1: Google Sheet + backend (about 10 minutes)
+## Part 1: Link people to attendance (one time)
 
-1. Open **sheets.new** and name the sheet `ROBUST Work App`.
-2. Menu **Extensions → Apps Script**.
-3. Delete everything in `Code.gs` and paste the full `Code.gs` from this folder. Save (**Ctrl + S**).
-4. Click **⚙ Project Settings** (left side):
-   - Set **Time zone** to `(GMT+05:30) India Standard Time`.
-   - Tick **Show "appsscript.json" manifest file**, then open it and paste the content of `appsscript.json`.
-5. *(Optional backup option)* Click **+ → HTML**, name it `Index`, and paste `docs/index.html`.
-6. At the top, choose the function **`setup`** and click **▶ Run**. Allow the permissions:
-   **Advanced → Go to project → Allow**.
-   Your sheet now has these tabs: `Users, Attendance, Checklist_Master, Checklist_Log, Delegation, FMS_Steps, FMS_Orders, FMS_Log, Holidays, Settings`, filled with sample data.
-7. **Deploy → New deployment → ⚙ → Web app**
+Open **Robust_Attendance_Sheet → Employees** and add a column **E** with the header `Email`.
+Fill each person's email, the same one used in Checklist Running. Nothing else changes.
+
+## Part 2: Create the backend (about 10 minutes, logged in as the company account)
+
+1. Go to **script.google.com** → **New project**. Name it `ROBUST Work App API`.
+2. Paste `apps-script/Code.gs` from this repository into `Code.gs`.
+3. Click **+ → Script**, name it `Config`, and paste the **Config.gs** file MIS received separately.
+   It is not in GitHub because it holds the sheet IDs; `apps-script/Config.example.gs` shows the format.
+4. **⚙ Project Settings → Time zone:** `(GMT+05:30) India Standard Time`.
+5. Choose the function **`testSetup`** → **▶ Run** → allow the permissions.
+   Then open **Execution log**: it lists every tab it found and every person who can log in, with their attendance ID.
+   A person showing `— (add Email in Employees tab)` can log in but can't punch yet.
+6. **Deploy → New deployment → ⚙ Web app**
    - Execute as: **Me**
    - Who has access: **Anyone**
-   - Click **Deploy** and **copy the Web app URL** (it ends with `/exec`).
+   - Click **Deploy** and copy the URL that ends in `/exec`.
 
-## Part 2: Put in your real data
+## Part 3: Connect the app
 
-| Tab | Fill in |
-|---|---|
-| **Users** | One row per employee: `User ID` (E001…), Name, Department, Role (`Admin` / `Staff`), **PIN**, Active `Yes`, Shift Start `09:30` |
-| **Checklist_Master** | Recurring work: Task, User ID, Frequency `Daily` / `Weekly` / `Monthly`, Day (`Mon` for weekly, `5` for the 5th of the month) |
-| **FMS_Steps** | Your order flow: Step No, Step Name, Doer User ID, **TAT Hours** (time allowed for the step) |
-| **Holidays** | Date + festival name (no checklist or absent marking on these days) |
-| **Settings** | Weekly Off, Late Grace Minutes, and optional office location + radius (allows punch-in only near the office) |
-
-Delete the sample rows first. The Attendance, Checklist_Log, Delegation, FMS_Orders and FMS_Log tabs fill up **automatically** from the app.
-
-## Part 3: Make it a real installable app
-
-This repository is set up for **GitHub Pages**, which serves the `docs/` folder at
-**https://systems934.github.io/robust-app/**
-
-1. On GitHub, open `docs/index.html` → ✏ Edit, and paste your Web app URL at the top. Then **Commit changes**:
+1. On GitHub open `docs/index.html` → ✏ Edit → paste the URL:
    ```js
    window.API_URL = 'https://script.google.com/macros/s/XXXX/exec';
    ```
-   Until you do this, the link runs in **demo mode** with sample data.
-2. GitHub Pages must be on: **Settings → Pages → Source: Deploy from a branch → Branch: `main`, folder: `/docs` → Save**.
-   Free GitHub Pages needs the repository to be **Public**; a private repository needs a paid GitHub plan.
-   Public is safe here: the repository holds only the app's code. Your data stays in your Google Sheet, behind each person's PIN.
-3. Send that link to staff on WhatsApp:
-   - **Android (Chrome):** open the link → **⋮ → Install app / Add to Home screen**
-   - **iPhone (Safari):** open the link → **Share → Add to Home Screen**
+   **Commit changes.** In 1–2 minutes https://systems934.github.io/robust-app/ uses your real data.
+2. Send the link to staff. Each person installs it:
+   - **Android (Chrome):** ⋮ → **Install app / Add to Home screen**
+   - **iPhone (Safari):** Share → **Add to Home Screen**
 
-   The **ROBUST** icon appears on their phone. It opens full screen like a normal app.
+## Part 4: Data Studio report in the app
 
-> Want it on the **Play Store** later? Put the same link into **pwabuilder.com** (free) to generate an Android package.
+In `Config.gs` set `REPORT_URL` to your report link:
 
-**Quick option without GitHub:** the Web app URL from Part 1 also opens the app directly (if you did step 5).
-It works in a browser, but it can't be installed with the icon.
+- **The report filters by the viewer's Google login:** paste the plain link. People must be signed in to that Google account on the phone.
+- **The report filters by an email parameter:** put `{email}` where the email goes. The app fills in the logged-in person's email, for example:
+  `https://lookerstudio.google.com/reporting/XXXX/page/YYYY?params=%7B%22ds0.email%22:%22{email}%22%7D`
 
-## Updating later
+In Data Studio, turn on **File → Embed report → Enable embedding** so the report shows inside the app.
+"Open full report" always works as a fallback.
 
-- Change in `Code.gs`: **Deploy → Manage deployments → ✏ Edit → Version: New version → Deploy**. The URL stays the same.
-- Change in the app look (`docs/index.html`): commit the new file to GitHub. Phones pick it up the next time the app is opened.
+Also set `ORDER_FORM_URL` to your new-order Google Form; the **+** button on the FMS screen opens it.
+After any Config change: **Deploy → Manage deployments → ✏ → New version → Deploy**.
 
-## Works offline
+## Offline
 
-- After the **first login with internet**, the app opens even with no network. It shows the last saved data with a grey **Offline** bar.
-- **Punch In/Out, checklist ticks, task done, FMS step done, assigning tasks and new orders** all work offline. They are saved on the phone, shown with an orange *"Waiting to sync"* label, and uploaded automatically when the internet comes back. Tapping the bar or ↻ also syncs.
-- Each action keeps the **time it was actually done** on the phone, not the sync time. Rows that came from offline are tagged `[offline]` in the Location / Remark column, so the admin can see them.
-- Offline actions older than **72 hours** get the sync time instead, so old times can't be back-dated.
-- The **Dashboard** and the **All orders** view show the last saved copy when offline. Fresh numbers need internet.
-- GPS location still works offline. Geofencing (office radius) is checked when the action syncs.
+- **Checklist, Tasks and FMS** work without internet. Actions are saved on the phone and synced automatically, with the time they were really done (up to 72 h back).
+- **Check IN / OUT needs internet.** As in the attendance brief, the time comes from Google's server and the selfie is uploaded at once.
+- The app opens offline with the last saved data and shows a grey **Offline** bar.
 
-## How the MIS score works
+## Good to know
 
-For the selected period (Today / This week / Last week / This month), per employee:
-- **Checklist:** done ÷ planned
-- **Tasks:** done ÷ due in the period (on time = done on or before the due date)
-- **FMS:** steps done on time ÷ steps planned in the period
-- **Score %** = all work done ÷ all work planned. **On time %** = work done on time ÷ planned.
-- Colour: green ≥ 90%, amber 70 to 89%, red < 70%.
-
-## Notes
-
-- Login is **User ID + PIN**, stored in the Users tab. It is simple, office-level security, so don't store very sensitive data here.
-- Location is saved with every punch. Geofencing is **off** until you fill Office Latitude, Longitude and Radius in Settings.
-  (Get the coordinates by long-pressing your office on Google Maps.)
-- Many people can use it at the same time. Writes are locked so rows never overlap.
+- Punching **IN** also ticks that day's `Attendance - LOG IN` checklist task.
+  Punching **OUT** ticks `Attendance - LOG OUT` only within an hour of its planned time, so lunch breaks don't count.
+  To switch this off, set `ATTENDANCE_TICKS_CHECKLIST: false`.
+- Staff never see "Late". It shows only in the admin **Team today** view, as in the brief. Late time comes from `LateAfter` in the attendance **Settings** tab.
+- The existing **8 PM auto check-out** trigger keeps working; the app reads its AUTO-OUT rows.
+- The old attendance link (name + PIN) keeps working alongside the app.
+- **Lost phone:** run `logoutEveryone` in the Apps Script editor. Everyone logs in again with email + code.
+- **Admins** are listed in `ADMIN_EMAILS` in `Config.gs`.
+- **Updating `Code.gs`:** **Deploy → Manage deployments → ✏ → New version**. The URL stays the same.

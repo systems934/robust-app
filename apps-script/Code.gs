@@ -1,31 +1,21 @@
 /**
- * ROBUST Work App — Google Apps Script backend
- * Modules: Attendance, Checklist, Delegation, FMS, Dashboard + weekly MIS score
- * All data lives in the Google Sheet this script is attached to.
+ * ROBUST Work App — backend (Google Apps Script)
  *
- * First time: run setup() once from the Apps Script editor.
+ * Connects the phone app to the sheets ROBUST already runs:
+ *   - Attendance   -> Robust_Attendance_Sheet  (tab "Attendance", "Employees", "Settings")
+ *   - Checklist    -> Checklist Running        (tab "Master", done = row in "Consolidated")
+ *   - Tasks        -> Delegation Sheet         (tab "Master", "Doer List")
+ *   - FMS          -> Final_O2D                (tab "FMS", done = row in "Data", "Doer Emails")
+ *
+ * Sheet IDs, admin emails and links are in Config.gs.
+ * Nothing here edits a formula: "done" is written to the same input tabs your scripts/forms use.
  */
 
-// ---------- Sheet structure ----------
-const SHEETS = {
-  Users:            ['User ID', 'Name', 'Department', 'Role', 'PIN', 'Active', 'Shift Start'],
-  Attendance:       ['Date', 'User ID', 'Name', 'In Time', 'In Location', 'Out Time', 'Out Location', 'Status', 'Hours'],
-  Checklist_Master: ['Task ID', 'Task', 'User ID', 'Frequency', 'Day', 'Active'],
-  Checklist_Log:    ['Date', 'Task ID', 'User ID', 'Task', 'Done At', 'Remark'],
-  Delegation:       ['Task ID', 'Task', 'User ID', 'Assigned By', 'Created At', 'Due Date', 'Status', 'Done At', 'Remark'],
-  FMS_Steps:        ['Step No', 'Step Name', 'Doer User ID', 'TAT Hours'],
-  FMS_Orders:       ['Order ID', 'Customer', 'Details', 'Created At', 'Created By', 'Current Step', 'Status'],
-  FMS_Log:          ['Order ID', 'Step No', 'Step Name', 'Doer User ID', 'Planned', 'Actual', 'Done By', 'Remark'],
-  Holidays:         ['Date', 'Holiday'],
-  Settings:         ['Key', 'Value', 'Note']
-};
+// ---------------- Entry points ----------------
+function doGet() {
+  return ContentService.createTextOutput('ROBUST Work App API is running.');
+}
 
-const WRITE_ACTIONS = ['punchIn', 'punchOut', 'tickChecklist', 'addDelegation', 'doneDelegation', 'fmsNew', 'fmsDone'];
-const ADMIN_ACTIONS = ['dashboard', 'fmsNew', 'fmsBoard'];
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-// ---------- Web app entry ----------
-/** JSON API used by the installable app: POST {action, payload, auth} */
 function doPost(e) {
   let res;
   try {
@@ -37,25 +27,23 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
-/** Opening the script URL in a browser also shows the app (backup option) */
-function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('ROBUST Work App')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
-}
+const WRITE_ACTIONS = ['punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone'];
+const ADMIN_ACTIONS = ['dashboard', 'fmsBoard'];  // the Data Studio report itself is for everyone
 
-/** Single entry point called from the page: google.script.run.api(action, payload, auth) */
 function api(action, payload, auth) {
   try {
-    const user = auth_(auth);
+    payload = payload || {};
+    if (action === 'requestCode') return { ok: true, data: requestCode_(payload) };
+    if (action === 'verifyCode') return { ok: true, data: verifyCode_(payload) };
+    const user = session_(auth);
+    if (action === 'logout') { PropertiesService.getScriptProperties().deleteProperty('s_' + auth.token); return { ok: true, data: true }; }
     const fn = ACTIONS[action];
     if (!fn) throw new Error('Unknown action: ' + action);
-    if (ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'admin') throw new Error('Only admin can do this');
+    if (ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'admin') throw new Error('Only admin can see this');
     let lock = null;
-    if (WRITE_ACTIONS.indexOf(action) >= 0) { lock = LockService.getScriptLock(); lock.waitLock(20000); }
+    if (WRITE_ACTIONS.indexOf(action) >= 0) { lock = LockService.getScriptLock(); lock.waitLock(25000); }
     try {
-      return { ok: true, data: fn(user, payload || {}) };
+      return { ok: true, data: fn(user, payload) };
     } finally {
       if (lock) lock.releaseLock();
     }
@@ -66,64 +54,39 @@ function api(action, payload, auth) {
 
 const ACTIONS = {
   home: (u) => home_(u),
-  punchIn: punchIn_,
-  punchOut: punchOut_,
+  punch: punch_,
   tickChecklist: tickChecklist_,
-  addDelegation: addDelegation_,
   doneDelegation: doneDelegation_,
-  fmsNew: fmsNew_,
+  reviseDelegation: reviseDelegation_,
+  addDelegation: addDelegation_,
   fmsDone: fmsDone_,
-  fmsBoard: (u) => fmsBoard_(),
+  fmsBoard: () => fmsBoard_(),
   dashboard: dashboard_
 };
 
-// ---------- Helpers ----------
-let CACHE_ = {};
-function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
-function tz_() { return Session.getScriptTimeZone(); }
-function sh_(name) {
-  const s = ss_().getSheetByName(name);
-  if (!s) throw new Error('Sheet "' + name + '" is missing. Run setup() first.');
-  return s;
-}
-function rows_(name) {
-  if (CACHE_[name]) return CACHE_[name];
-  const values = sh_(name).getDataRange().getValues();
-  const head = values.shift().map(String);
-  const out = values
-    .map((r, i) => { const o = { _row: i + 2 }; head.forEach((k, j) => o[k] = r[j]); return o; })
-    .filter(o => head.some(k => o[k] !== '' && o[k] !== null));
-  CACHE_[name] = out;
-  return out;
-}
-function append_(name, obj) {
-  sh_(name).appendRow(SHEETS[name].map(k => (obj[k] === undefined ? '' : obj[k])));
-  delete CACHE_[name];
-}
-function set_(name, row, col, val) {
-  const c = SHEETS[name].indexOf(col);
-  if (c < 0) throw new Error('Column ' + col + ' not in ' + name);
-  sh_(name).getRange(row, c + 1).setValue(val);
-  delete CACHE_[name];
-}
+// ---------------- Small helpers ----------------
+function tz_() { return Session.getScriptTimeZone() || 'Asia/Kolkata'; }
 function str_(v) { return String(v === null || v === undefined ? '' : v).trim(); }
-function same_(a, b) { return str_(a).toUpperCase() === str_(b).toUpperCase(); }
-function day_(v) { // -> 'yyyy-MM-dd'
+function low_(v) { return str_(v).toLowerCase(); }
+function first_(v) { return low_(v).replace(/[^a-z0-9 ]/g, ' ').trim().split(/\s+/)[0] || ''; }
+function day_(v) {
   if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'yyyy-MM-dd');
-  return str_(v).slice(0, 10);
+  const s = str_(v); let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+  return s.slice(0, 10);
 }
-function dt_(v) { // -> 'yyyy-MM-dd HH:mm'
-  if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'yyyy-MM-dd HH:mm');
-  return str_(v);
-}
-function hm_(v) { // -> 'HH:mm'
-  if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'HH:mm');
-  return str_(v).slice(0, 5);
+function dt_(v) { return v instanceof Date ? Utilities.formatDate(v, tz_(), 'yyyy-MM-dd HH:mm') : str_(v); }
+function hm_(v) { return v instanceof Date ? Utilities.formatDate(v, tz_(), 'HH:mm') : str_(v).slice(0, 5); }
+function asDate_(v) {
+  if (v instanceof Date) return v;
+  const s = str_(v); if (!s) return null;
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  const x = new Date(s.replace(' ', 'T')); return isNaN(x) ? null : x;
 }
 function parseDay_(s) { const p = String(s).split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); }
-function asDate_(v) { if (v instanceof Date) return v; if (!v) return null; const x = new Date(String(v).replace(' ', 'T')); return isNaN(x) ? null : x; }
 function today_() { return day_(new Date()); }
-/** Time of the action: the phone's time for actions saved offline (max 72 h old), else now */
+/** Time of an action: phone time for actions saved offline (max 72 h back), otherwise now */
 function when_(p) {
   const now = new Date();
   if (!p || !p.at) return now;
@@ -131,360 +94,491 @@ function when_(p) {
   if (isNaN(t) || t > new Date(now.getTime() + 5 * 60000) || now - t > 72 * 36e5) return now;
   return t;
 }
-function offTag_(p) { return p && p.at ? ' [offline]' : ''; }
-function active_(v) { const s = str_(v).toLowerCase(); return s === '' || s === 'yes' || s === 'true' || s === 'y' || s === '1'; }
-function nextId_(sheet, col, prefix) {
-  let max = 0;
-  rows_(sheet).forEach(r => { const n = parseInt(str_(r[col]).replace(/\D/g, ''), 10); if (n > max) max = n; });
-  return prefix + String(max + 1).padStart(4, '0');
+function isAttTask_(name) { return low_(name).indexOf('attendance') === 0; }
+
+// ---------------- Sheet access (cached per request) ----------------
+const BOOKS_ = {}, TABLES_ = {};
+function book_(key) {
+  if (!BOOKS_[key]) {
+    const id = CONFIG.SHEETS[key];
+    if (!id) throw new Error('Sheet ID for "' + key + '" is missing in Config.gs');
+    BOOKS_[key] = SpreadsheetApp.openById(id);
+  }
+  return BOOKS_[key];
 }
-function settings_() {
-  if (CACHE_._settings) return CACHE_._settings;
-  const s = {};
-  rows_('Settings').forEach(r => s[str_(r.Key)] = r.Value);
-  CACHE_._settings = s;
+function tab_(key, name) {
+  const s = book_(key).getSheetByName(name);
+  if (!s) throw new Error('Tab "' + name + '" not found in the ' + key + ' sheet');
   return s;
 }
-function offReason_(date) { // weekly off or holiday -> reason text, else ''
-  const offs = str_(settings_()['Weekly Off'] || 'Sunday').split(',').map(x => x.trim().slice(0, 3).toLowerCase());
-  if (offs.indexOf(DAYS[date.getDay()].toLowerCase()) >= 0) return 'Weekly off';
-  const key = day_(date);
-  const h = rows_('Holidays').find(r => day_(r.Date) === key);
-  return h ? (str_(h.Holiday) || 'Holiday') : '';
-}
-function userList_() {
-  return rows_('Users').filter(r => active_(r.Active)).map(r => ({ id: str_(r['User ID']), name: str_(r.Name), dept: str_(r.Department) }));
-}
-function userName_(id) { const u = rows_('Users').find(r => same_(r['User ID'], id)); return u ? str_(u.Name) : str_(id); }
-
-// ---------- Auth ----------
-function auth_(a) {
-  if (!a || !a.id) throw new Error('Please log in');
-  const u = rows_('Users').find(r => same_(r['User ID'], a.id));
-  if (!u || str_(u.PIN) !== str_(a.pin) || !active_(u.Active)) throw new Error('Wrong User ID or PIN');
-  return {
-    id: str_(u['User ID']), name: str_(u.Name), dept: str_(u.Department),
-    role: str_(u.Role).toLowerCase() === 'admin' ? 'admin' : 'staff',
-    shift: hm_(u['Shift Start']) || '09:30'
+/** Reads a tab whose row 1 is the header. Returns {sheet, head, rows, c(name)} */
+function table_(key, name, headerRow) {
+  const k = key + '|' + name;
+  if (TABLES_[k]) return TABLES_[k];
+  const sheet = tab_(key, name);
+  const values = sheet.getDataRange().getValues();
+  const hr = (headerRow || 1) - 1;
+  const head = (values[hr] || []).map(str_);
+  const rows = [];
+  for (let i = hr + 1; i < values.length; i++) { const r = values[i]; r._row = i + 1; rows.push(r); }
+  const t = {
+    sheet: sheet, head: head, rows: rows,
+    c: function () { for (let i = 0; i < arguments.length; i++) { const x = head.findIndex(h => low_(h) === low_(arguments[i])); if (x >= 0) return x; } return -1; }
   };
+  TABLES_[k] = t;
+  return t;
+}
+function forget_(key, name) { delete TABLES_[key + '|' + name]; }
+
+// ---------------- People directory (email -> person) ----------------
+let DIR_ = null;
+function directory_() {
+  if (DIR_) return DIR_;
+  const dir = {};
+  const put = (email, data) => {
+    const e = low_(email); if (!e || e.indexOf('@') < 0) return;
+    const p = dir[e] || (dir[e] = { email: e });
+    Object.keys(data).forEach(k => { if (data[k] && !p[k]) p[k] = data[k]; });
+  };
+  // Attendance employees (needs an "Email" column)
+  const emp = table_('attendance', 'Employees');
+  const eId = emp.c('Employee ID'), eName = emp.c('Name'), eAct = emp.c('Active'), eMail = emp.c('Email', 'Email ID', 'Email Address');
+  const attList = [];
+  emp.rows.forEach(r => {
+    if (eId < 0 || !str_(r[eId])) return;
+    const active = eAct < 0 || ['n', 'no', 'false', 'inactive'].indexOf(low_(r[eAct])) < 0;
+    const rec = { id: str_(r[eId]), name: str_(r[eName]), active: active };
+    attList.push(rec);
+    if (active && eMail >= 0) put(r[eMail], { name: rec.name, attId: rec.id, attName: rec.name });
+  });
+  // Checklist doers
+  const cd = table_('checklist', 'Doer List');
+  const cdN = cd.c('Name'), cdD = cd.c('Department'), cdE = cd.c('Email Address', 'Email');
+  cd.rows.forEach(r => put(r[cdE], { name: str_(r[cdN]), dept: str_(r[cdD]), chkName: str_(r[cdN]) }));
+  // FMS doers
+  const fd = table_('o2d', 'Doer Emails');
+  fd.rows.forEach(r => put(r[fd.c('Doer Email')], { name: str_(r[fd.c('Doer Name')]) }));
+  // Delegation doers
+  const dd = table_('delegation', 'Doer List');
+  const ddN = dd.c('Name'), ddE = dd.c('Email');
+  const delNames = dd.rows.map(r => String(r[ddN] || '')).filter(n => str_(n));
+  dd.rows.forEach(r => put(r[ddE], { delName: String(r[ddN] || '') }));
+  // Admins
+  (CONFIG.ADMIN_EMAILS || []).forEach(e => put(e, { name: 'Admin' }));
+  // Fill missing links by first name (e.g. "Preeti Mam" -> "Preeti ")
+  Object.keys(dir).forEach(e => {
+    const p = dir[e];
+    const fn = first_(p.attName || p.chkName || p.name);
+    if (!p.delName && fn) { const m = delNames.filter(n => first_(n) === fn); if (m.length === 1) p.delName = m[0]; }
+    p.role = (CONFIG.ADMIN_EMAILS || []).map(low_).indexOf(e) >= 0 ? 'admin' : 'staff';
+    p.dept = p.dept || 'Team ROBUST';
+  });
+  DIR_ = { byEmail: dir, attList: attList, delNames: delNames };
+  return DIR_;
+}
+function profile_(email) {
+  const p = directory_().byEmail[low_(email)];
+  if (!p) return null;
+  return { email: p.email, name: p.attName || p.chkName || p.name || p.email.split('@')[0], dept: p.dept, role: p.role, attId: p.attId || '', delName: p.delName || '' };
 }
 
-// ---------- Home (staff view) ----------
+// ---------------- Login: email + one-time code ----------------
+function requestCode_(p) {
+  const email = low_(p.email);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter a valid email');
+  const prof = profile_(email);
+  if (!prof) throw new Error('This email is not registered in the ROBUST sheets. Ask MIS to add it.');
+  if (CONFIG.LOGIN_OTP === false) return { token: newSession_(email) };
+  const cache = CacheService.getScriptCache();
+  const sent = Number(cache.get('otpn_' + email) || 0);
+  if (sent >= 5) throw new Error('Too many codes requested. Try again in an hour.');
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  cache.put('otp_' + email, code, 600);
+  cache.put('otpt_' + email, '0', 600);
+  cache.put('otpn_' + email, String(sent + 1), 3600);
+  MailApp.sendEmail({
+    to: email,
+    subject: (CONFIG.APP_NAME || 'ROBUST') + ' app login code: ' + code,
+    htmlBody: '<div style="font-family:Arial,sans-serif;font-size:15px">Hi ' + prof.name + ',<br><br>Your login code for the ' +
+      (CONFIG.APP_NAME || 'ROBUST') + ' Work App is<br><div style="font-size:30px;font-weight:bold;letter-spacing:6px;margin:14px 0">' + code +
+      '</div>It works for 10 minutes. If you did not ask for it, ignore this email.</div>',
+    name: (CONFIG.APP_NAME || 'ROBUST') + ' Work App'
+  });
+  return { sent: true, name: prof.name };
+}
+function verifyCode_(p) {
+  const email = low_(p.email), code = str_(p.code);
+  const cache = CacheService.getScriptCache();
+  const tries = Number(cache.get('otpt_' + email) || 0);
+  const real = cache.get('otp_' + email);
+  if (!real) throw new Error('Code expired. Ask for a new code.');
+  if (tries >= 5) throw new Error('Too many wrong tries. Ask for a new code.');
+  if (code !== real) { cache.put('otpt_' + email, String(tries + 1), 600); throw new Error('Wrong code. Check the latest email.'); }
+  cache.remove('otp_' + email);
+  return { token: newSession_(email) };
+}
+function newSession_(email) {
+  const token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  PropertiesService.getScriptProperties().setProperty('s_' + token, JSON.stringify({ e: low_(email), t: Date.now() }));
+  return token;
+}
+function session_(auth) {
+  if (!auth || !auth.token) throw new Error('LOGIN: Please log in');
+  const raw = PropertiesService.getScriptProperties().getProperty('s_' + auth.token);
+  if (!raw) throw new Error('LOGIN: Please log in again');
+  const s = JSON.parse(raw);
+  if (Date.now() - s.t > (CONFIG.SESSION_DAYS || 180) * 864e5) throw new Error('LOGIN: Session expired. Please log in again');
+  const prof = profile_(s.e);
+  if (!prof) throw new Error('LOGIN: Your email was removed from the sheets');
+  return prof;
+}
+
+// ---------------- Home ----------------
 function home_(u) {
-  const now = new Date(), t = today_();
-  const att = rows_('Attendance').find(r => day_(r.Date) === t && same_(r['User ID'], u.id));
-  const orders = orderMap_();
+  const now = new Date();
   return {
     user: u,
-    today: t,
-    company: str_(settings_()['Company Name'] || 'ROBUST'),
-    offToday: offReason_(now),
-    attendance: att ? attOut_(att) : null,
-    checklist: checklistFor_(u.id, now),
-    delegations: rows_('Delegation').filter(r => same_(r['User ID'], u.id) && str_(r.Status) !== 'Done').map(delOut_)
-      .sort((a, b) => a.due < b.due ? -1 : 1),
-    fms: rows_('FMS_Log').filter(r => same_(r['Doer User ID'], u.id) && !r.Actual).map(r => fmsOut_(r, orders))
-      .sort((a, b) => a.planned < b.planned ? -1 : 1),
-    users: userList_()
+    today: today_(),
+    config: { reportUrl: String(CONFIG.REPORT_URL || '').replace(/\{email\}/g, encodeURIComponent(u.email)), orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} },
+    attendance: attendanceFor_(u, now),
+    checklist: checklistFor_(u, now),
+    delegations: delegationsFor_(u),
+    fms: fmsPending_().filter(x => low_(x.doerEmail) === u.email),
+    people: directory_().delNames.map(n => str_(n)).filter(String)
   };
 }
 
-// ---------- Attendance ----------
-function attOut_(r) {
-  return { date: day_(r.Date), inTime: hm_(r['In Time']), outTime: hm_(r['Out Time']), status: str_(r.Status), hours: r.Hours === '' ? '' : Number(r.Hours) };
+// ---------------- Attendance ----------------
+function attSettings_() {
+  const t = tab_('attendance', 'Settings').getDataRange().getValues();
+  const s = {}; t.forEach(r => s[str_(r[0])] = r[1]);
+  return { lateAfter: hm_(s.LateAfter) || '10:30', autoOut: hm_(s.AutoCheckoutTime) || '20:00', folder: str_(s.PhotoFolderID) };
 }
-function distanceM_(lat1, lon1, lat2, lon2) {
-  const R = 6371000, toR = x => x * Math.PI / 180;
-  const dLat = toR(lat2 - lat1), dLon = toR(lon2 - lon1);
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toR(lat1)) * Math.cos(toR(lat2)) * Math.sin(dLon / 2) ** 2;
-  return Math.round(2 * R * Math.asin(Math.sqrt(a)));
+function attEntries_(dayKey) {
+  const t = table_('attendance', 'Attendance');
+  const cD = t.c('Date'), cT = t.c('Time'), cId = t.c('Employee ID'), cN = t.c('Name'), cTy = t.c('Type'), cS = t.c('Selfie link'), cM = t.c('Map link'), cTs = t.c('Timestamp');
+  return t.rows.filter(r => day_(r[cD] || r[cTs]) === dayKey).map(r => ({
+    id: str_(r[cId]), name: str_(r[cN]), type: str_(r[cTy]).toUpperCase(),
+    time: r[cT] instanceof Date ? Utilities.formatDate(r[cT], tz_(), 'HH:mm') : str_(r[cT]).slice(0, 5) || hm_(r[cTs]),
+    ts: asDate_(r[cTs]), selfie: str_(r[cS]), map: str_(r[cM])
+  })).sort((a, b) => (a.ts || 0) - (b.ts || 0));
 }
-function checkLocation_(p) {
-  const s = settings_();
-  const radius = Number(s['Allowed Radius (m)'] || 0);
-  const oLat = Number(s['Office Latitude']), oLng = Number(s['Office Longitude']);
-  const fence = radius > 0 && oLat && oLng;
-  if (p.lat === undefined || p.lat === null || p.lat === '') {
-    if (fence) throw new Error('Please allow location access to mark attendance');
-    return 'Not shared';
-  }
+function summarise_(entries, lateAfter) {
+  let state = 'out', mins = 0, lastIn = null, auto = false;
+  entries.forEach(e => {
+    if (e.type === 'IN') { if (state !== 'in') { state = 'in'; lastIn = e.ts; } }
+    else { if (e.type.indexOf('AUTO') >= 0) auto = true; if (state === 'in' && lastIn && e.ts) mins += (e.ts - lastIn) / 60000; state = 'out'; }
+  });
+  if (state === 'in' && lastIn) mins += (new Date() - lastIn) / 60000;
+  const ins = entries.filter(e => e.type === 'IN'), outs = entries.filter(e => e.type !== 'IN');
+  const firstIn = ins.length ? ins[0].time : '';
+  return {
+    state: state, firstIn: firstIn, lastOut: outs.length ? outs[outs.length - 1].time : '',
+    hours: Math.round(mins / 60 * 10) / 10, late: !!firstIn && firstIn > lateAfter, auto: auto,
+    selfieIn: ins.length ? ins[0].selfie : '', mapIn: ins.length ? ins[0].map : '',
+    entries: entries.map(e => ({ type: e.type, time: e.time }))
+  };
+}
+function attendanceFor_(u, now) {
+  if (!u.attId) return { linked: false };
+  const sm = summarise_(attEntries_(day_(now)).filter(e => same_(e.id, u.attId)), attSettings_().lateAfter);
+  delete sm.late; // staff see no late message (as per the attendance brief)
+  sm.linked = true;
+  return sm;
+}
+function same_(a, b) { return low_(a) === low_(b); }
+function punch_(u, p) {
+  if (!u.attId) throw new Error('Your email is not linked to an attendance ID. Ask MIS to add your email in the Employees tab.');
+  if (p.lat === undefined || p.lat === null || p.lat === '') throw new Error('Turn on location to mark attendance');
+  if (!p.photo) throw new Error('Take a selfie to mark attendance');
+  const now = new Date(); // server time only
+  const key = day_(now);
+  const sm = summarise_(attEntries_(key).filter(e => same_(e.id, u.attId)), '99:99');
+  const type = sm.state === 'in' ? 'OUT' : 'IN';
+  if (p.type && p.type !== type) throw new Error('You are already checked ' + (type === 'IN' ? 'out' : 'in') + '. Refresh and try again.');
+  const set = attSettings_();
+  // Selfie -> the same Drive folder the attendance system uses
+  let link = '';
+  const name = u.attId + '_' + type + '_' + Utilities.formatDate(now, tz_(), 'yyyyMMdd_HHmmss') + '.jpg';
+  const blob = Utilities.newBlob(Utilities.base64Decode(String(p.photo).replace(/^data:image\/\w+;base64,/, '')), 'image/jpeg', name);
+  const folder = set.folder ? DriveApp.getFolderById(set.folder) : DriveApp.getRootFolder();
+  link = folder.createFile(blob).getUrl();
   const lat = Number(p.lat), lng = Number(p.lng);
-  if (fence) {
-    const dist = distanceM_(lat, lng, oLat, oLng);
-    if (dist > radius) throw new Error('You are ' + dist + ' m away from office. Allowed: ' + radius + ' m');
-  }
-  return lat.toFixed(6) + ',' + lng.toFixed(6) + (p.acc ? ' (±' + Math.round(p.acc) + 'm)' : '');
-}
-function isLate_(shift, now) {
-  const grace = Number(settings_()['Late Grace Minutes'] || 0);
-  const p = (shift || '09:30').split(':').map(Number);
-  const limit = new Date(now); limit.setHours(p[0], (p[1] || 0) + grace, 0, 0);
-  return now > limit;
-}
-function punchIn_(u, p) {
-  const now = when_(p), t = day_(now);
-  const ex = rows_('Attendance').find(r => day_(r.Date) === t && same_(r['User ID'], u.id));
-  if (ex) throw new Error('Already punched in today at ' + hm_(ex['In Time']));
-  const loc = checkLocation_(p) + offTag_(p);
-  append_('Attendance', { 'Date': t, 'User ID': u.id, 'Name': u.name, 'In Time': now, 'In Location': loc, 'Status': isLate_(u.shift, now) ? 'Late' : 'Present' });
+  const sh = tab_('attendance', 'Attendance');
+  const r = sh.getLastRow() + 1;
+  sh.getRange(r, 2, 1, 2).setNumberFormat('@');
+  sh.getRange(r, 1, 1, 11).setValues([[
+    now, key, Utilities.formatDate(now, tz_(), 'HH:mm:ss'), u.attId, attName_(u), type,
+    lat, lng, Math.round(Number(p.acc) || 0), link, 'https://www.google.com/maps?q=' + lat + ',' + lng
+  ]]);
+  forget_('attendance', 'Attendance');
+  if (CONFIG.ATTENDANCE_TICKS_CHECKLIST) tickAttendanceTask_(u, type, now);
   return home_(u);
 }
-function punchOut_(u, p) {
-  const now = when_(p), t = day_(now);
-  const ex = rows_('Attendance').find(r => day_(r.Date) === t && same_(r['User ID'], u.id));
-  if (!ex) throw new Error('Punch in first');
-  if (ex['Out Time']) throw new Error('Already punched out at ' + hm_(ex['Out Time']));
-  const loc = checkLocation_(p) + offTag_(p);
-  const inT = asDate_(ex['In Time']);
-  set_('Attendance', ex._row, 'Out Time', now);
-  set_('Attendance', ex._row, 'Out Location', loc);
-  if (inT) set_('Attendance', ex._row, 'Hours', Math.round((now - inT) / 36e5 * 100) / 100);
-  return home_(u);
+function attName_(u) {
+  const rec = directory_().attList.find(a => same_(a.id, u.attId));
+  return rec ? rec.name : u.name;
+}
+/** IN ticks today's "Attendance - LOG IN"; OUT ticks "LOG OUT" only near its planned time (not lunch breaks) */
+function tickAttendanceTask_(u, type, now) {
+  const want = low_(type === 'IN' ? CONFIG.ATTENDANCE_TASK_IN : CONFIG.ATTENDANCE_TASK_OUT);
+  const t = table_('checklist', 'Master');
+  const cTask = t.c('Task'), cPl = t.c('Planned'), cAc = t.c('Actual'), cId = t.c('Task ID');
+  const key = day_(now);
+  const row = t.rows.find(r => low_(r[cTask]) === want && rowEmail_(t, r) === u.email && day_(r[cPl]) === key && !str_(r[cAc]));
+  if (!row) return;
+  if (type === 'OUT') { const pl = asDate_(row[cPl]); if (pl && now < new Date(pl.getTime() - 60 * 60000)) return; }
+  markChecklist_(t, row, row[cId], now);
 }
 
-// ---------- Checklist ----------
-function isDue_(task, date) {
-  const f = str_(task.Frequency).toLowerCase();
-  const d = str_(task.Day);
-  if (f === 'daily') return !offReason_(date);
-  if (f === 'weekly') return d.slice(0, 3).toLowerCase() === DAYS[date.getDay()].toLowerCase();
-  if (f === 'monthly') return Number(d) === date.getDate();
-  return false;
+// ---------------- Checklist (Checklist Running) ----------------
+function rowEmail_(t, r) { const j = t.c('Email'), b = t.c('Email of Person Accountable'); return low_((j >= 0 && r[j]) || r[b]); }
+function checklistFor_(u, now) {
+  const t = table_('checklist', 'Master');
+  const cId = t.c('Task ID'), cTask = t.c('Task'), cF = t.c('Freq'), cPl = t.c('Planned'), cAc = t.c('Actual');
+  const key = day_(now), from = day_(new Date(now.getTime() - (CONFIG.CHECKLIST_PENDING_DAYS || 30) * 864e5));
+  const hideAtt = !!CONFIG.ATTENDANCE_TICKS_CHECKLIST && !!u.attId;
+  const out = [];
+  t.rows.forEach(r => {
+    if (rowEmail_(t, r) !== u.email) return;
+    const pd = day_(r[cPl]); if (!pd || pd > key) return;
+    const done = !!str_(r[cAc]);
+    if (pd < key && (done || pd < from)) return;          // older: only pending ones
+    if (hideAtt && isAttTask_(r[cTask])) return;          // handled by the attendance button
+    out.push({ id: str_(r[cId]), task: str_(r[cTask]), freq: freqName_(r[cF]), planned: dt_(r[cPl]), day: pd, done: done, doneAt: done ? hm_(r[cAc]) : '', overdue: !done && pd < key });
+  });
+  return out.sort((a, b) => (a.done - b.done) || (a.planned < b.planned ? -1 : 1));
 }
-function checklistFor_(uid, date) {
-  const key = day_(date);
-  const done = {};
-  rows_('Checklist_Log').forEach(r => { if (day_(r.Date) === key && same_(r['User ID'], uid)) done[str_(r['Task ID'])] = r; });
-  return rows_('Checklist_Master')
-    .filter(t => active_(t.Active) && same_(t['User ID'], uid) && isDue_(t, date))
-    .map(t => {
-      const l = done[str_(t['Task ID'])];
-      return { id: str_(t['Task ID']), task: str_(t.Task), freq: str_(t.Frequency), done: !!l, doneAt: l ? hm_(l['Done At']) : '' };
-    });
+function freqName_(f) { return ({ D: 'Daily', W: 'Weekly', M: 'Monthly', F: 'Fortnightly', Q: 'Quarterly', Y: 'Yearly' })[str_(f).toUpperCase()] || str_(f); }
+function markChecklist_(t, row, taskId, when) {
+  const id = /^\d+$/.test(str_(taskId)) ? Number(taskId) : str_(taskId);
+  tab_('checklist', 'Consolidated').appendRow([id, when]);   // "Actual" looks this up
+  const cSt = t.c('Status');
+  if (cSt >= 0) t.sheet.getRange(row._row, cSt + 1).setValue('Done');
+  forget_('checklist', 'Master');
 }
 function tickChecklist_(u, p) {
-  const now = when_(p), t = day_(now);
-  const item = checklistFor_(u.id, now).find(x => x.id === str_(p.taskId));
-  if (!item) throw new Error('This task is not due for you on ' + t);
-  if (item.done) throw new Error('Already marked done');
-  append_('Checklist_Log', { 'Date': t, 'Task ID': item.id, 'User ID': u.id, 'Task': item.task, 'Done At': now, 'Remark': str_(p.remark) + offTag_(p) });
+  const t = table_('checklist', 'Master');
+  const cId = t.c('Task ID'), cAc = t.c('Actual');
+  const row = t.rows.find(r => str_(r[cId]) === str_(p.taskId));
+  if (!row) throw new Error('Task not found');
+  if (rowEmail_(t, row) !== u.email && u.role !== 'admin') throw new Error('This task is not yours');
+  if (str_(row[cAc])) throw new Error('Already done');
+  markChecklist_(t, row, row[cId], when_(p));
   return home_(u);
 }
 
-// ---------- Delegation ----------
-function delOut_(r) {
-  const due = day_(r['Due Date']);
-  return {
-    id: str_(r['Task ID']), task: str_(r.Task), userId: str_(r['User ID']), userName: userName_(r['User ID']),
-    by: userName_(r['Assigned By']), due: due, status: str_(r.Status) || 'Pending',
-    overdue: str_(r.Status) !== 'Done' && due && due < today_(), doneAt: dt_(r['Done At'])
-  };
+// ---------------- Delegation (Delegation Sheet) ----------------
+function delOut_(t, r) {
+  const due = day_(r[t.c('Latest Revision')] || r[t.c('First Date')]);
+  const st = str_(r[t.c('Status')]) || 'Pending';
+  return { id: str_(r[t.c('Task ID')]), name: str_(r[t.c('Name')]), task: str_(r[t.c('Task')]), due: due, status: st,
+    revisions: Number(r[t.c('Total Revisions')]) || 0, overdue: low_(st) !== 'completed' && !!due && due < today_() };
 }
-function addDelegation_(u, p) {
-  const task = str_(p.task), to = str_(p.userId), due = str_(p.due);
-  if (!task) throw new Error('Write the task');
-  if (!userList_().some(x => same_(x.id, to))) throw new Error('Pick a valid person');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) throw new Error('Pick a due date');
-  append_('Delegation', { 'Task ID': nextId_('Delegation', 'Task ID', 'D-'), 'Task': task, 'User ID': to, 'Assigned By': u.id, 'Created At': when_(p), 'Due Date': due, 'Status': 'Pending' });
-  return home_(u);
+function delegationsFor_(u) {
+  if (!u.delName) return [];
+  const t = table_('delegation', 'Master');
+  return t.rows.filter(r => same_(r[t.c('Name')], u.delName) && low_(r[t.c('Status')]) !== 'completed' && str_(r[t.c('Task ID')]))
+    .map(r => delOut_(t, r)).sort((a, b) => a.due < b.due ? -1 : 1);
+}
+function delRow_(u, taskId) {
+  const t = table_('delegation', 'Master');
+  const row = t.rows.find(r => str_(r[t.c('Task ID')]) === str_(taskId));
+  if (!row) throw new Error('Task not found');
+  if (!same_(row[t.c('Name')], u.delName) && u.role !== 'admin') throw new Error('This task is not yours');
+  return { t: t, row: row };
 }
 function doneDelegation_(u, p) {
-  const r = rows_('Delegation').find(x => same_(x['Task ID'], p.taskId));
-  if (!r) throw new Error('Task not found');
-  if (!same_(r['User ID'], u.id) && u.role !== 'admin') throw new Error('This task is not assigned to you');
-  if (str_(r.Status) === 'Done') throw new Error('Already done');
-  set_('Delegation', r._row, 'Status', 'Done');
-  set_('Delegation', r._row, 'Done At', when_(p));
-  set_('Delegation', r._row, 'Remark', str_(p.remark) + offTag_(p));
+  const x = delRow_(u, p.taskId);
+  const t = x.t;
+  if (low_(x.row[t.c('Status')]) === 'completed') throw new Error('Already completed');
+  t.sheet.getRange(x.row._row, t.c('Status') + 1).setValue('Completed');
+  let cOn = t.c('Completed On');
+  if (cOn < 0) { cOn = t.head.filter(String).length; t.sheet.getRange(1, cOn + 1).setValue('Completed On'); }
+  t.sheet.getRange(x.row._row, cOn + 1).setValue(when_(p));
+  forget_('delegation', 'Master');
+  return home_(u);
+}
+function reviseDelegation_(u, p) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str_(p.date))) throw new Error('Pick the new date');
+  if (p.date < today_()) throw new Error('New date cannot be in the past');
+  const x = delRow_(u, p.taskId), t = x.t, r = x.row, sh = t.sheet, d = parseDay_(p.date);
+  const c1 = t.c('Revision 1'), c2 = t.c('Revision 2');
+  const target = !str_(r[c1]) ? c1 : c2;
+  sh.getRange(r._row, target + 1).setValue(d);
+  sh.getRange(r._row, t.c('Latest Revision') + 1).setValue(d);
+  sh.getRange(r._row, t.c('Total Revisions') + 1).setValue((Number(r[t.c('Total Revisions')]) || 0) + 1);
+  forget_('delegation', 'Master');
+  return home_(u);
+}
+function addDelegation_(u, p) {
+  const task = str_(p.task), date = str_(p.date);
+  const name = directory_().delNames.find(n => same_(n, p.name));
+  if (!task) throw new Error('Write the task');
+  if (!name) throw new Error('Pick a person');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Pick a date');
+  const t = table_('delegation', 'Master'), d = parseDay_(date);
+  const row = new Array(Math.max(9, t.head.filter(String).length)).fill('');
+  row[t.c('Task ID')] = Math.random().toString(36).slice(2, 9);
+  row[t.c('Name')] = name; row[t.c('Task')] = task + (u.name ? '' : '');
+  row[t.c('First Date')] = d; row[t.c('Latest Revision')] = d;
+  row[t.c('Total Revisions')] = 0; row[t.c('Status')] = 'Pending';
+  t.sheet.appendRow(row);
+  forget_('delegation', 'Master');
   return home_(u);
 }
 
-// ---------- FMS ----------
-function steps_() {
-  return rows_('FMS_Steps').map(r => ({ no: Number(r['Step No']), name: str_(r['Step Name']), doer: str_(r['Doer User ID']), tat: Number(r['TAT Hours'] || 0) }))
-    .filter(s => s.no && s.name).sort((a, b) => a.no - b.no);
+// ---------------- FMS (Final_O2D) ----------------
+function fmsModel_() {
+  if (TABLES_._fms) return TABLES_._fms;
+  const v = tab_('o2d', 'FMS').getDataRange().getValues();
+  const r1 = v[0], r2 = v[1], r4 = v[3], head = v[5].map(str_);
+  const col = n => head.findIndex(h => low_(h).indexOf(low_(n)) === 0);
+  const doers = table_('o2d', 'Doer Emails');
+  const steps = [];
+  r1.forEach((x, c) => {
+    const code = str_(x);
+    if (!/^S\d+$/i.test(code) || c < 1) return;
+    const name = str_(r2[c - 1]) || code;
+    const d = doers.rows.find(r => same_(r[doers.c('Step Name')], name)) || [];
+    steps.push({ code: code.toUpperCase(), name: name, how: str_(r4[c - 1]), planned: c - 1, actual: c,
+      doerEmail: low_(d[doers.c('Doer Email')]), doerName: str_(d[doers.c('Doer Name')]) });
+  });
+  const C = { id: col('Unique'), cust: col('Customer'), terms: col('Payment'), zone: col('Delivery Zone'), cdd: col('Committed'), mode: col('Dispatch Mode'), ts: 0 };
+  const orders = v.slice(6).filter(r => str_(r[C.id]));
+  TABLES_._fms = { steps: steps, orders: orders, C: C };
+  return TABLES_._fms;
 }
-function orderMap_() { const m = {}; rows_('FMS_Orders').forEach(o => m[str_(o['Order ID'])] = o); return m; }
-function fmsOut_(r, orders) {
-  const now = new Date();
-  const planned = asDate_(r.Planned), actual = asDate_(r.Actual);
-  const o = orders[str_(r['Order ID'])] || {};
-  const late = planned && ((actual && actual > planned) || (!actual && now > planned));
-  return {
-    orderId: str_(r['Order ID']), customer: str_(o.Customer), details: str_(o.Details),
-    stepNo: Number(r['Step No']), step: str_(r['Step Name']), doer: str_(r['Doer User ID']), doerName: userName_(r['Doer User ID']),
-    planned: dt_(r.Planned), actual: dt_(r.Actual), delayed: !!late,
-    delayHrs: late ? Math.round(((actual || now) - planned) / 36e5 * 10) / 10 : 0
-  };
-}
-function addHours_(d, h) { return new Date(d.getTime() + h * 36e5); }
-function fmsNew_(u, p) {
-  const customer = str_(p.customer);
-  if (!customer) throw new Error('Write the customer / party name');
-  const st = steps_();
-  if (!st.length) throw new Error('Add steps in FMS_Steps sheet first');
-  const now = when_(p), id = nextId_('FMS_Orders', 'Order ID', 'ORD-');
-  append_('FMS_Orders', { 'Order ID': id, 'Customer': customer, 'Details': str_(p.details), 'Created At': now, 'Created By': u.id, 'Current Step': st[0].name, 'Status': 'In Progress' });
-  append_('FMS_Log', { 'Order ID': id, 'Step No': st[0].no, 'Step Name': st[0].name, 'Doer User ID': st[0].doer, 'Planned': addHours_(now, st[0].tat) });
-  return fmsBoard_();
+function fmsPending_() {
+  const m = fmsModel_(), now = new Date(), out = [];
+  m.orders.forEach(r => m.steps.forEach(s => {
+    const pl = asDate_(r[s.planned]);
+    if (!pl || str_(r[s.actual])) return;
+    const late = now > pl;
+    out.push({ orderId: str_(r[m.C.id]), customer: str_(r[m.C.cust]), terms: str_(r[m.C.terms]), zone: str_(r[m.C.zone]),
+      cdd: day_(r[m.C.cdd]), mode: str_(r[m.C.mode]), stepCode: s.code, step: s.name, how: s.how,
+      doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), delayed: late,
+      delayHrs: late ? Math.round((now - pl) / 36e5 * 10) / 10 : 0 });
+  }));
+  return out.sort((a, b) => a.planned < b.planned ? -1 : 1);
 }
 function fmsDone_(u, p) {
-  const r = rows_('FMS_Log').find(x => same_(x['Order ID'], p.orderId) && Number(x['Step No']) === Number(p.stepNo) && !x.Actual);
-  if (!r) throw new Error('Step not found or already done');
-  if (!same_(r['Doer User ID'], u.id) && u.role !== 'admin') throw new Error('This step is not assigned to you');
-  const now = when_(p);
-  set_('FMS_Log', r._row, 'Actual', now);
-  set_('FMS_Log', r._row, 'Done By', u.id);
-  set_('FMS_Log', r._row, 'Remark', str_(p.remark) + offTag_(p));
-  const o = rows_('FMS_Orders').find(x => same_(x['Order ID'], p.orderId));
-  const next = steps_().find(s => s.no > Number(p.stepNo));
-  if (next) {
-    append_('FMS_Log', { 'Order ID': str_(p.orderId), 'Step No': next.no, 'Step Name': next.name, 'Doer User ID': next.doer, 'Planned': addHours_(now, next.tat) });
-    if (o) set_('FMS_Orders', o._row, 'Current Step', next.name);
-  } else if (o) {
-    set_('FMS_Orders', o._row, 'Current Step', 'Completed');
-    set_('FMS_Orders', o._row, 'Status', 'Completed');
-  }
+  const item = fmsPending_().find(x => x.orderId === str_(p.orderId) && x.stepCode === str_(p.stepCode));
+  if (!item) throw new Error('This step is already done or not open yet');
+  if (item.doerEmail !== u.email && u.role !== 'admin') throw new Error('This step is not assigned to you');
+  const fields = (CONFIG.FMS_STEP_FIELDS || {})[item.stepCode] || [];
+  const data = tab_('o2d', 'Data');
+  const width = Math.max(3, data.getLastColumn());
+  const row = new Array(width).fill('');
+  row[0] = item.orderId; row[1] = item.stepCode; row[2] = when_(p);
+  fields.forEach(f => {
+    const val = str_((p.fields || {})[f.col]);
+    if (f.required && !val) throw new Error('Fill: ' + f.label);
+    const ci = f.col.toUpperCase().charCodeAt(0) - 65;
+    row[ci] = f.type === 'number' && val !== '' ? Number(val) : val;
+  });
+  data.appendRow(row);
   return home_(u);
 }
 function fmsBoard_() {
-  const orders = orderMap_();
-  const pending = rows_('FMS_Log').filter(r => !r.Actual).map(r => fmsOut_(r, orders));
-  const bySteps = steps_().map(s => {
-    const list = pending.filter(x => x.stepNo === s.no);
-    return { no: s.no, name: s.name, doer: userName_(s.doer), tat: s.tat, pending: list.length, delayed: list.filter(x => x.delayed).length };
-  });
-  const allOrders = rows_('FMS_Orders');
+  const m = fmsModel_(), pending = fmsPending_();
+  const open = {}; pending.forEach(x => open[x.orderId] = 1);
   return {
-    steps: bySteps,
-    pending: pending.sort((a, b) => b.delayHrs - a.delayHrs),
-    totals: { open: allOrders.filter(o => str_(o.Status) !== 'Completed').length, completed: allOrders.filter(o => str_(o.Status) === 'Completed').length }
+    steps: m.steps.map(s => {
+      const l = pending.filter(x => x.stepCode === s.code);
+      return { code: s.code, name: s.name, doer: s.doerName, pending: l.length, delayed: l.filter(x => x.delayed).length };
+    }),
+    pending: pending.slice().sort((a, b) => b.delayHrs - a.delayHrs),
+    totals: { open: Object.keys(open).length, orders: m.orders.length }
   };
 }
 
-// ---------- Dashboard + MIS ----------
+// ---------------- Dashboard (admin) ----------------
 function dashboard_(u, p) {
   const now = new Date(), t = today_();
   let from = str_(p.from), to = str_(p.to);
-  if (!from || !to) { // default: this week Monday -> today
-    const m = new Date(now); m.setDate(m.getDate() - ((m.getDay() + 6) % 7));
-    from = day_(m); to = t;
-  }
+  if (!from || !to) { const m = new Date(now); m.setDate(m.getDate() - ((m.getDay() + 6) % 7)); from = day_(m); to = t; }
   if (to > t) to = t;
-  const users = userList_();
-  const staff = rows_('Users').filter(r => active_(r.Active));
+  const D = directory_(), set = attSettings_();
 
-  // Today attendance
-  const attToday = rows_('Attendance').filter(r => day_(r.Date) === t);
-  const presentIds = {}; attToday.forEach(r => presentIds[str_(r['User ID']).toUpperCase()] = r);
-  const absent = staff.filter(s => !presentIds[str_(s['User ID']).toUpperCase()]).map(s => str_(s.Name));
-  const late = attToday.filter(r => str_(r.Status) === 'Late').map(r => str_(r.Name) + ' (' + hm_(r['In Time']) + ')');
+  // Attendance today (Day View)
+  const todays = attEntries_(t);
+  const attRows = D.attList.filter(a => a.active).map(a => {
+    const sm = summarise_(todays.filter(e => same_(e.id, a.id)), set.lateAfter);
+    const status = !sm.entries.length ? 'No entry' : sm.state === 'in' ? 'In office' : sm.auto ? 'Auto out' : 'Checked out';
+    return { name: a.name, status: status, inTime: sm.firstIn, outTime: sm.lastOut, hours: sm.hours, late: sm.late, auto: sm.auto, selfie: sm.selfieIn, map: sm.mapIn };
+  });
 
-  // Today checklist
-  let chkDue = 0, chkDone = 0;
-  staff.forEach(s => checklistFor_(str_(s['User ID']), now).forEach(c => { chkDue++; if (c.done) chkDone++; }));
+  // Checklist today
+  const ct = table_('checklist', 'Master');
+  let due = 0, done = 0;
+  ct.rows.forEach(r => { if (day_(r[ct.c('Planned')]) === t) { due++; if (str_(r[ct.c('Actual')])) done++; } });
 
-  // Delegation
-  const dels = rows_('Delegation').map(delOut_);
-  const delPending = dels.filter(d => d.status !== 'Done');
+  // Delegation open
+  const dt = table_('delegation', 'Master');
+  const open = dt.rows.filter(r => str_(r[dt.c('Task ID')]) && low_(r[dt.c('Status')]) !== 'completed').map(r => delOut_(dt, r));
 
-  // FMS
-  const fms = fmsBoard_();
-
-  // MIS per user for range
-  const days = [];
-  for (let d = parseDay_(from); day_(d) <= to; d.setDate(d.getDate() + 1)) days.push(new Date(d));
+  // Scores for the period
   const mis = {};
-  users.forEach(x => mis[x.id.toUpperCase()] = { id: x.id, name: x.name, dept: x.dept, chk: { p: 0, d: 0 }, del: { p: 0, d: 0, ot: 0 }, fms: { p: 0, d: 0, ot: 0 }, att: { w: 0, p: 0, l: 0 } });
-  const get = id => mis[str_(id).toUpperCase()];
-
-  const logKey = {};
-  rows_('Checklist_Log').forEach(r => logKey[day_(r.Date) + '|' + str_(r['Task ID'])] = true);
-  const tasks = rows_('Checklist_Master').filter(x => active_(x.Active));
-  const attKey = {};
-  rows_('Attendance').forEach(r => attKey[day_(r.Date) + '|' + str_(r['User ID']).toUpperCase()] = str_(r.Status));
-
-  days.forEach(d => {
-    const k = day_(d);
-    tasks.forEach(tk => {
-      const m = get(tk['User ID']); if (!m || !isDue_(tk, d)) return;
-      m.chk.p++; if (logKey[k + '|' + str_(tk['Task ID'])]) m.chk.d++;
-    });
-    if (!offReason_(d)) Object.keys(mis).forEach(id => {
-      const m = mis[id]; m.att.w++;
-      const s = attKey[k + '|' + id];
-      if (s) { m.att.p++; if (s === 'Late') m.att.l++; }
-    });
+  const P = (key, name) => mis[key] || (mis[key] = { name: name, chk: { p: 0, d: 0, ot: 0 }, del: { p: 0, d: 0, ot: 0 }, fms: { p: 0, d: 0, ot: 0 }, att: { p: 0, l: 0 } });
+  const byEmail = D.byEmail;
+  const keyOfEmail = e => { const x = byEmail[e]; return x ? (x.attId || x.email) : e; };
+  const nameOfEmail = e => { const x = byEmail[e]; return x ? (x.attName || x.chkName || x.name) : e; };
+  ct.rows.forEach(r => {
+    const pd = day_(r[ct.c('Planned')]); if (!pd || pd < from || pd > to) return;
+    const e = rowEmail_(ct, r); if (!e) return;
+    const m = P(keyOfEmail(e), nameOfEmail(e)); m.chk.p++;
+    const ac = r[ct.c('Actual')];
+    if (str_(ac)) { m.chk.d++; if (day_(ac) <= pd) m.chk.ot++; }
   });
-  dels.forEach(dl => {
-    const m = get(dl.userId); if (!m || !dl.due || dl.due < from || dl.due > to) return;
-    m.del.p++;
-    if (dl.status === 'Done') { m.del.d++; if (dl.doneAt.slice(0, 10) <= dl.due) m.del.ot++; }
+  dt.rows.forEach(r => {
+    const fd = day_(r[dt.c('First Date')]); if (!fd || fd < from || fd > to) return;
+    const nm = str_(r[dt.c('Name')]); if (!nm) return;
+    const e = Object.keys(byEmail).find(k => same_(byEmail[k].delName, nm));
+    const m = P(e ? keyOfEmail(e) : 'del:' + low_(nm), e ? nameOfEmail(e) : nm); m.del.p++;
+    if (low_(r[dt.c('Status')]) === 'completed') { m.del.d++; if (!(Number(r[dt.c('Total Revisions')]) > 0)) m.del.ot++; }
   });
-  rows_('FMS_Log').forEach(r => {
-    const m = get(r['Doer User ID']); const pd = day_(r.Planned);
-    if (!m || !pd || pd < from || pd > to) return;
-    m.fms.p++;
-    if (r.Actual) { m.fms.d++; if (asDate_(r.Actual) <= asDate_(r.Planned)) m.fms.ot++; }
+  const fm = fmsModel_();
+  fm.orders.forEach(r => fm.steps.forEach(s => {
+    const pl = asDate_(r[s.planned]); if (!pl || !s.doerEmail) return;
+    const pd = day_(pl); if (pd < from || pd > to) return;
+    const m = P(keyOfEmail(s.doerEmail), nameOfEmail(s.doerEmail)); m.fms.p++;
+    const ac = asDate_(r[s.actual]); if (ac) { m.fms.d++; if (ac <= pl) m.fms.ot++; }
+  }));
+  const at = table_('attendance', 'Attendance');
+  const firstIns = {};
+  at.rows.forEach(r => {
+    const d = day_(r[at.c('Date')] || r[at.c('Timestamp')]); if (d < from || d > to || str_(r[at.c('Type')]).toUpperCase() !== 'IN') return;
+    const k = str_(r[at.c('Employee ID')]) + '|' + d;
+    const tm = r[at.c('Time')] instanceof Date ? hm_(r[at.c('Time')]) : str_(r[at.c('Time')]).slice(0, 5);
+    if (!firstIns[k] || tm < firstIns[k].tm) firstIns[k] = { id: str_(r[at.c('Employee ID')]), name: str_(r[at.c('Name')]), tm: tm };
   });
+  Object.keys(firstIns).forEach(k => { const f = firstIns[k]; const m = P(f.id, f.name); m.att.p++; if (f.tm > set.lateAfter) m.att.l++; });
 
   return {
-    from: from, to: to, today: t, offToday: offReason_(now),
-    attendance: { total: staff.length, present: attToday.length, late: late, absent: absent },
-    checklist: { due: chkDue, done: chkDone },
-    delegation: { pending: delPending.length, overdue: delPending.filter(d => d.overdue).length, list: delPending.sort((a, b) => a.due < b.due ? -1 : 1).slice(0, 50) },
-    fms: fms,
-    mis: Object.keys(mis).map(k => mis[k])
+    from: from, to: to, today: t, lateAfter: set.lateAfter,
+    attendance: attRows,
+    checklist: { due: due, done: done },
+    delegation: { pending: open.length, overdue: open.filter(x => x.overdue).length, list: open.sort((a, b) => a.due < b.due ? -1 : 1).slice(0, 40) },
+    fms: fmsBoard_(),
+    mis: Object.keys(mis).map(k => mis[k]).filter(m => m.name)
   };
 }
 
-// ---------- One-time setup ----------
-function setup() {
-  const book = ss_();
-  Object.keys(SHEETS).forEach(name => {
-    let s = book.getSheetByName(name);
-    if (!s) s = book.insertSheet(name);
-    if (s.getLastRow() === 0) {
-      s.getRange(1, 1, 1, SHEETS[name].length).setValues([SHEETS[name]])
-        .setFontWeight('bold').setBackground('#0f5c4d').setFontColor('#ffffff');
-      s.setFrozenRows(1);
-    }
-  });
-  // Keep PIN and IDs as plain text (so 0123 stays 0123)
-  sh_('Users').getRange('A:A').setNumberFormat('@');
-  sh_('Users').getRange('E:E').setNumberFormat('@');
-
-  const sample = (name, data) => { const s = sh_(name); if (s.getLastRow() <= 1 && data.length) s.getRange(2, 1, data.length, data[0].length).setValues(data); };
-  sample('Users', [
-    ['ADMIN', 'Owner', 'Management', 'Admin', '1234', 'Yes', '09:30'],
-    ['E001', 'Ramesh', 'Production', 'Staff', '1111', 'Yes', '09:00'],
-    ['E002', 'Priya', 'Accounts', 'Staff', '2222', 'Yes', '10:00'],
-    ['E003', 'Suresh', 'Dispatch', 'Staff', '3333', 'Yes', '09:30']
-  ]);
-  sample('Checklist_Master', [
-    ['C-0001', 'Check raw material stock and update IMS', 'E001', 'Daily', '', 'Yes'],
-    ['C-0002', 'Clean and sanitise production area', 'E001', 'Daily', '', 'Yes'],
-    ['C-0003', 'Bank reconciliation', 'E002', 'Weekly', 'Mon', 'Yes'],
-    ['C-0004', 'Send payment reminders to parties', 'E002', 'Daily', '', 'Yes'],
-    ['C-0005', 'GST return data ready', 'E002', 'Monthly', '5', 'Yes'],
-    ['C-0006', 'Update dispatch register', 'E003', 'Daily', '', 'Yes']
-  ]);
-  sample('FMS_Steps', [
-    [1, 'Order Confirmation', 'E002', 4],
-    [2, 'Production', 'E001', 24],
-    [3, 'Quality Check & Packing', 'E001', 8],
-    [4, 'Invoice', 'E002', 4],
-    [5, 'Dispatch', 'E003', 24]
-  ]);
-  sample('Settings', [
-    ['Company Name', 'ROBUST', 'Shown at the top of the app'],
-    ['Weekly Off', 'Sunday', 'Comma separated, e.g. Sunday or Saturday,Sunday'],
-    ['Late Grace Minutes', 10, 'Minutes after Shift Start before marked Late'],
-    ['Office Latitude', '', 'Optional. Fill all 3 to allow punch only near office'],
-    ['Office Longitude', '', 'Optional'],
-    ['Allowed Radius (m)', '', 'Optional, e.g. 200']
-  ]);
-  const extra = book.getSheetByName('Sheet1');
-  if (extra && extra.getLastRow() === 0 && book.getSheets().length > 1) book.deleteSheet(extra);
-  Logger.log('Setup done. Now Deploy > New deployment > Web app.');
+// ---------------- Admin helpers (run from the editor) ----------------
+/** Run once after pasting: checks every sheet and tab can be opened. See View > Logs. */
+function testSetup() {
+  const checks = [['attendance', 'Attendance'], ['attendance', 'Employees'], ['attendance', 'Settings'], ['checklist', 'Master'], ['checklist', 'Consolidated'],
+    ['checklist', 'Doer List'], ['delegation', 'Master'], ['delegation', 'Doer List'], ['o2d', 'FMS'], ['o2d', 'Data'], ['o2d', 'Doer Emails']];
+  checks.forEach(c => { tab_(c[0], c[1]); Logger.log('OK  ' + c[0] + ' → ' + c[1]); });
+  const d = directory_();
+  const people = Object.keys(d.byEmail).map(e => profile_(e));
+  Logger.log('People who can log in: ' + people.length);
+  people.forEach(p => Logger.log((p.role === 'admin' ? '[admin] ' : '') + p.email + ' | ' + p.name + ' | attendance ID: ' + (p.attId || '— (add Email in Employees tab)') + ' | delegation name: ' + (p.delName || '—')));
+  Logger.log('FMS steps: ' + fmsModel_().steps.map(s => s.code + ' ' + s.name + ' → ' + (s.doerEmail || 'no doer')).join(', '));
+}
+/** Logs everyone out of the app (e.g. after a phone is lost). */
+function logoutEveryone() {
+  const props = PropertiesService.getScriptProperties();
+  Object.keys(props.getProperties()).filter(k => k.indexOf('s_') === 0).forEach(k => props.deleteProperty(k));
 }
