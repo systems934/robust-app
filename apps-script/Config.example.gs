@@ -29,7 +29,7 @@ const CONFIG = {
   // Emails found in the sheets see their tasks straight away; a new email gives its name once
   // and is saved in the "App Users" tab of Checklist Running. Write "Blocked" in its Status to stop someone.
   NEW_USERS: true,            // false = only emails already in the sheets can log in
-  NEW_USER_DOMAINS: [],       // [] = any email. e.g. ['robustpetcare.com', 'gmail.com'] to allow only these
+  NEW_USER_DOMAINS: [],       // [] = any email. e.g. ['yourcompany.com', 'gmail.com'] to allow only these
 
   LOGIN_OTP: true,            // email a 6-digit code on first login on a phone
   SESSION_DAYS: 180,          // stay logged in on a phone this long (the app PIN is asked every time it opens)
