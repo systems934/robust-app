@@ -123,6 +123,15 @@ function hm_(v) { // -> 'HH:mm'
 function parseDay_(s) { const p = String(s).split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); }
 function asDate_(v) { if (v instanceof Date) return v; if (!v) return null; const x = new Date(String(v).replace(' ', 'T')); return isNaN(x) ? null : x; }
 function today_() { return day_(new Date()); }
+/** Time of the action: the phone's time for actions saved offline (max 72 h old), else now */
+function when_(p) {
+  const now = new Date();
+  if (!p || !p.at) return now;
+  const t = new Date(p.at);
+  if (isNaN(t) || t > new Date(now.getTime() + 5 * 60000) || now - t > 72 * 36e5) return now;
+  return t;
+}
+function offTag_(p) { return p && p.at ? ' [offline]' : ''; }
 function active_(v) { const s = str_(v).toLowerCase(); return s === '' || s === 'yes' || s === 'true' || s === 'y' || s === '1'; }
 function nextId_(sheet, col, prefix) {
   let max = 0;
@@ -213,19 +222,19 @@ function isLate_(shift, now) {
   return now > limit;
 }
 function punchIn_(u, p) {
-  const t = today_(), now = new Date();
+  const now = when_(p), t = day_(now);
   const ex = rows_('Attendance').find(r => day_(r.Date) === t && same_(r['User ID'], u.id));
   if (ex) throw new Error('Already punched in today at ' + hm_(ex['In Time']));
-  const loc = checkLocation_(p);
+  const loc = checkLocation_(p) + offTag_(p);
   append_('Attendance', { 'Date': t, 'User ID': u.id, 'Name': u.name, 'In Time': now, 'In Location': loc, 'Status': isLate_(u.shift, now) ? 'Late' : 'Present' });
   return home_(u);
 }
 function punchOut_(u, p) {
-  const t = today_(), now = new Date();
+  const now = when_(p), t = day_(now);
   const ex = rows_('Attendance').find(r => day_(r.Date) === t && same_(r['User ID'], u.id));
   if (!ex) throw new Error('Punch in first');
   if (ex['Out Time']) throw new Error('Already punched out at ' + hm_(ex['Out Time']));
-  const loc = checkLocation_(p);
+  const loc = checkLocation_(p) + offTag_(p);
   const inT = asDate_(ex['In Time']);
   set_('Attendance', ex._row, 'Out Time', now);
   set_('Attendance', ex._row, 'Out Location', loc);
@@ -254,11 +263,11 @@ function checklistFor_(uid, date) {
     });
 }
 function tickChecklist_(u, p) {
-  const now = new Date(), t = today_();
+  const now = when_(p), t = day_(now);
   const item = checklistFor_(u.id, now).find(x => x.id === str_(p.taskId));
-  if (!item) throw new Error('This task is not due for you today');
+  if (!item) throw new Error('This task is not due for you on ' + t);
   if (item.done) throw new Error('Already marked done');
-  append_('Checklist_Log', { 'Date': t, 'Task ID': item.id, 'User ID': u.id, 'Task': item.task, 'Done At': now, 'Remark': str_(p.remark) });
+  append_('Checklist_Log', { 'Date': t, 'Task ID': item.id, 'User ID': u.id, 'Task': item.task, 'Done At': now, 'Remark': str_(p.remark) + offTag_(p) });
   return home_(u);
 }
 
@@ -276,7 +285,7 @@ function addDelegation_(u, p) {
   if (!task) throw new Error('Write the task');
   if (!userList_().some(x => same_(x.id, to))) throw new Error('Pick a valid person');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) throw new Error('Pick a due date');
-  append_('Delegation', { 'Task ID': nextId_('Delegation', 'Task ID', 'D-'), 'Task': task, 'User ID': to, 'Assigned By': u.id, 'Created At': new Date(), 'Due Date': due, 'Status': 'Pending' });
+  append_('Delegation', { 'Task ID': nextId_('Delegation', 'Task ID', 'D-'), 'Task': task, 'User ID': to, 'Assigned By': u.id, 'Created At': when_(p), 'Due Date': due, 'Status': 'Pending' });
   return home_(u);
 }
 function doneDelegation_(u, p) {
@@ -285,8 +294,8 @@ function doneDelegation_(u, p) {
   if (!same_(r['User ID'], u.id) && u.role !== 'admin') throw new Error('This task is not assigned to you');
   if (str_(r.Status) === 'Done') throw new Error('Already done');
   set_('Delegation', r._row, 'Status', 'Done');
-  set_('Delegation', r._row, 'Done At', new Date());
-  set_('Delegation', r._row, 'Remark', str_(p.remark));
+  set_('Delegation', r._row, 'Done At', when_(p));
+  set_('Delegation', r._row, 'Remark', str_(p.remark) + offTag_(p));
   return home_(u);
 }
 
@@ -314,7 +323,7 @@ function fmsNew_(u, p) {
   if (!customer) throw new Error('Write the customer / party name');
   const st = steps_();
   if (!st.length) throw new Error('Add steps in FMS_Steps sheet first');
-  const now = new Date(), id = nextId_('FMS_Orders', 'Order ID', 'ORD-');
+  const now = when_(p), id = nextId_('FMS_Orders', 'Order ID', 'ORD-');
   append_('FMS_Orders', { 'Order ID': id, 'Customer': customer, 'Details': str_(p.details), 'Created At': now, 'Created By': u.id, 'Current Step': st[0].name, 'Status': 'In Progress' });
   append_('FMS_Log', { 'Order ID': id, 'Step No': st[0].no, 'Step Name': st[0].name, 'Doer User ID': st[0].doer, 'Planned': addHours_(now, st[0].tat) });
   return fmsBoard_();
@@ -323,10 +332,10 @@ function fmsDone_(u, p) {
   const r = rows_('FMS_Log').find(x => same_(x['Order ID'], p.orderId) && Number(x['Step No']) === Number(p.stepNo) && !x.Actual);
   if (!r) throw new Error('Step not found or already done');
   if (!same_(r['Doer User ID'], u.id) && u.role !== 'admin') throw new Error('This step is not assigned to you');
-  const now = new Date();
+  const now = when_(p);
   set_('FMS_Log', r._row, 'Actual', now);
   set_('FMS_Log', r._row, 'Done By', u.id);
-  set_('FMS_Log', r._row, 'Remark', str_(p.remark));
+  set_('FMS_Log', r._row, 'Remark', str_(p.remark) + offTag_(p));
   const o = rows_('FMS_Orders').find(x => same_(x['Order ID'], p.orderId));
   const next = steps_().find(s => s.no > Number(p.stepNo));
   if (next) {

@@ -76,6 +76,15 @@ It works in a browser, but it can't be installed with the icon.
 - Change in `Code.gs`: **Deploy → Manage deployments → ✏ Edit → Version: New version → Deploy**. The URL stays the same.
 - Change in the app look (`docs/index.html`): commit the new file to GitHub. Phones pick it up the next time the app is opened.
 
+## Works offline
+
+- After the **first login with internet**, the app opens even with no network. It shows the last saved data with a grey **Offline** bar.
+- **Punch In/Out, checklist ticks, task done, FMS step done, assigning tasks and new orders** all work offline. They are saved on the phone, shown with an orange *"Waiting to sync"* label, and uploaded automatically when the internet comes back. Tapping the bar or ↻ also syncs.
+- Each action keeps the **time it was actually done** on the phone, not the sync time. Rows that came from offline are tagged `[offline]` in the Location / Remark column, so the admin can see them.
+- Offline actions older than **72 hours** get the sync time instead, so old times can't be back-dated.
+- The **Dashboard** and the **All orders** view show the last saved copy when offline. Fresh numbers need internet.
+- GPS location still works offline. Geofencing (office radius) is checked when the action syncs.
+
 ## How the MIS score works
 
 For the selected period (Today / This week / Last week / This month), per employee:

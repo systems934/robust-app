@@ -177,6 +177,12 @@ input,select,textarea{font:inherit;color:inherit}
 .toast.ok{background:var(--green)}
 .spin{width:20px;height:20px;border:2.5px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:rot .7s linear infinite}
 .skel{background:linear-gradient(90deg,#e9eeec 25%,#f4f7f6 50%,#e9eeec 75%);background-size:200% 100%;animation:sh 1.2s infinite;border-radius:16px}
+.netbarwrap{position:sticky;top:0;z-index:30}
+.netbar{display:flex;align-items:center;gap:8px;width:100%;padding:calc(8px + var(--safe-t)) 16px 8px;font-size:12.5px;font-weight:600;color:#fff;text-align:left}
+.netbar i{width:8px;height:8px;border-radius:50%;background:#fff;flex-shrink:0}
+.netbar.off{background:#3d4a47}.netbar.off i{background:#f4a52b}
+.netbar.wait{background:var(--amber)}.netbar.wait i{animation:pulse2 1.2s infinite}
+@keyframes pulse2{50%{opacity:.3}}
 .topload{position:fixed;top:0;left:0;height:3px;background:var(--accent);z-index:90;width:0;transition:width .3s}
 
 @keyframes up{from{transform:translateY(100%)}to{transform:none}}
@@ -228,33 +234,139 @@ const pct = (a,b) => b ? Math.round(a*100/b) : 0;
 const AV_COLORS = [['#e3f3ee','#0b4f43'],['#fff4e0','#9a5d00'],['#e8eefc','#2b4fae'],['#fbe9f1','#a3245e'],['#eee9fb','#5b33b0'],['#e3f5f8','#0d6a7d']];
 const avc = s => AV_COLORS[[...String(s)].reduce((a,c)=>a+c.charCodeAt(0),0) % AV_COLORS.length];
 
-/* ================= API ================= */
+/* ================= API (with offline cache + queue) ================= */
 let loading = 0;
 function setLoad(on){ loading += on?1:-1; const b=$('#topload'); b.style.width = loading>0 ? '70%' : '100%'; if(loading<=0) setTimeout(()=>{ b.style.width='0'; },300); }
-async function call(action, payload){
+const LS = {
+  get(k,d){ try{ const v=JSON.parse(localStorage.getItem(k)); return v==null?d:v; }catch(e){ return d; } },
+  set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+const ck = k => 'robust_'+k+'_'+(S.auth?S.auth.id:'');
+const RETURNS_HOME = ['home','punchIn','punchOut','tickChecklist','addDelegation','doneDelegation','fmsDone'];
+const QUEUEABLE = ['punchIn','punchOut','tickChecklist','addDelegation','doneDelegation','fmsDone','fmsNew'];
+class NetError extends Error {}
+const isLive = () => !!window.API_URL && !(window.google && google.script && google.script.run);
+
+/* one request to the server; throws NetError when there is no connection */
+async function rawCall(action, payload){
+  if (window.google && google.script && google.script.run)
+    return new Promise((ok,bad)=>google.script.run.withSuccessHandler(ok).withFailureHandler(e=>bad(new NetError(e&&e.message))).api(action,payload||{},S.auth));
+  if (window.API_URL) {
+    if (navigator.onLine === false) throw new NetError('offline');
+    let r;
+    try {
+      const ctl = new AbortController(); const tm = setTimeout(()=>ctl.abort(), 25000);
+      r = await fetch(window.API_URL, { method:'POST', signal:ctl.signal, headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, payload:payload||{}, auth:S.auth}) });
+      clearTimeout(tm);
+      return await r.json();
+    } catch(e){ throw new NetError(e.message); }
+  }
+  await new Promise(r=>setTimeout(r,350));
+  return Demo.api(action, payload||{}, S.auth);
+}
+function saveCache(action, data){
+  const at = Date.now();
+  if (RETURNS_HOME.includes(action)) LS.set(ck('home'), {data, at});
+  if (action==='fmsBoard' || action==='fmsNew') LS.set(ck('board'), {data, at});
+  if (action==='dashboard') LS.set(ck('dash_'+S.range), {data, at});
+}
+function cached(action){
+  if (RETURNS_HOME.includes(action)) return LS.get(ck('home'));
+  if (action==='fmsBoard') return LS.get(ck('board'));
+  if (action==='dashboard') return LS.get(ck('dash_'+S.range));
+  return null;
+}
+async function call(action, payload, quiet){
   setLoad(true);
   try{
-    let res;
-    if (window.google && google.script && google.script.run) {
-      res = await new Promise((ok,bad)=>google.script.run.withSuccessHandler(ok).withFailureHandler(bad).api(action,payload||{},S.auth));
-    } else if (window.API_URL) {
-      const r = await fetch(window.API_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, payload:payload||{}, auth:S.auth}) });
-      res = await r.json();
-    } else {
-      res = Demo.api(action, payload||{}, S.auth);
-      await new Promise(r=>setTimeout(r,350));
-    }
+    const res = await rawCall(action, payload);
     if (!res.ok) throw new Error(res.error);
+    S.offline = false; saveCache(action, res.data);
+    if (action==='home') S.dataAt = Date.now();
+    syncSoon();
     return res.data;
   } catch(e){
-    const msg = (e && e.message) || 'Network problem. Check internet.';
-    toast(msg.includes('Failed to fetch') ? 'No internet connection' : msg, 'err'); vib([40,60,40]);
+    if (e instanceof NetError) {
+      S.offline = true;
+      if (QUEUEABLE.includes(action)) return queueAction(action, payload||{});
+      const c = cached(action);
+      if (c) { if (action==='home') S.dataAt = c.at; if (!quiet) toast('Offline · showing saved data'); return c.data; }
+      if (!quiet) toast(action==='home' ? 'No internet. Connect once to log in.' : 'No internet. This screen needs internet the first time.', 'err');
+    } else if (!quiet) { toast(e.message, 'err'); vib([40,60,40]); }
     throw e;
   } finally { setLoad(false); }
 }
 
+/* ----- offline queue ----- */
+const queue = () => LS.get(ck('queue'), []);
+const hhmm = d => String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+function queueAction(action, payload){
+  const now = new Date();
+  const q = queue(); q.push({action, payload, at: now.toISOString()}); LS.set(ck('queue'), q);
+  const h = S.home;
+  // show the change straight away on this phone
+  if (action==='punchIn') h.attendance = {date:ymd(now), inTime:hhmm(now), outTime:'', status:'Pending sync', hours:''};
+  if (action==='punchOut' && h.attendance && h.attendance.date===ymd(now)) {
+    h.attendance.outTime = hhmm(now);
+    const [a,b] = h.attendance.inTime.split(':').map(Number);
+    h.attendance.hours = Math.round(((now.getHours()*60+now.getMinutes())-(a*60+b))/60*100)/100;
+  }
+  if (action==='tickChecklist') { const c=h.checklist.find(x=>x.id===payload.taskId); if(c){ c.done=true; c.doneAt=hhmm(now); c.pending=true; } }
+  if (action==='doneDelegation') h.delegations = h.delegations.filter(x=>x.id!==payload.taskId);
+  if (action==='fmsDone') {
+    h.fms = h.fms.filter(x=>!(x.orderId===payload.orderId && x.stepNo===payload.stepNo));
+    if (S.board) S.board.pending = S.board.pending.filter(x=>!(x.orderId===payload.orderId && x.stepNo===payload.stepNo));
+  }
+  LS.set(ck('home'), {data:h, at:S.dataAt||Date.now()});
+  toast('Saved offline ✓ Will sync when internet is back');
+  return action==='fmsNew' ? (S.board || {steps:[],pending:[],totals:{open:0,completed:0}}) : h;
+}
+let syncing = false, syncT;
+function syncSoon(){ clearTimeout(syncT); syncT = setTimeout(syncQueue, 300); }
+async function syncQueue(){
+  if (syncing || !S.auth || !queue().length || navigator.onLine === false) return;
+  syncing = true; S.syncing = true; paintNet();
+  let sent = 0; const problems = [];
+  try {
+    let q = queue();
+    while (q.length) {
+      const it = q[0];
+      let res;
+      try { res = await rawCall(it.action, Object.assign({}, it.payload, {at: it.at})); }
+      catch(e){ break; }                       // still offline: try again later
+      if (!res.ok && !/^Already/i.test(res.error)) problems.push(res.error);
+      q.shift(); LS.set(ck('queue'), q); sent++;
+    }
+  } finally { syncing = false; S.syncing = false; }
+  if (sent) {
+    try { const h = await rawCall('home'); if (h.ok){ S.home = h.data; S.dataAt = Date.now(); S.offline = false; saveCache('home', h.data); S.dash = null; S.board = null; } } catch(e){}
+    if (problems.length) toast(problems.length+' offline action(s) could not be saved: '+problems[0], 'err');
+    else toast('Synced '+sent+' offline action'+(sent>1?'s':'')+' ✓', 'ok');
+    render();
+  } else paintNet();
+}
+window.addEventListener('online', ()=>{ S.offline=false; paintNet(); syncQueue(); });
+window.addEventListener('offline', ()=>{ S.offline=true; paintNet(); });
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) syncQueue(); });
+setInterval(syncQueue, 30000);
+
+/* offline / sync bar */
+function netBar(){
+  const n = S.auth ? queue().length : 0;
+  const off = S.offline || navigator.onLine === false;
+  if (!off && !n) return '';
+  const d = S.dataAt ? new Date(S.dataAt) : null;
+  const age = d ? (ymd(d)===ymd(new Date()) ? d.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}) : d.toLocaleDateString('en-IN',{day:'numeric',month:'short'})) : '';
+  const txt = S.syncing ? `Syncing ${n} action${n>1?'s':''}…`
+    : off ? `Offline${n?' · '+n+' to sync':''}${age?' · data of '+age:''}`
+    : `${n} action${n>1?'s':''} waiting to sync · tap to sync`;
+  return `<button class="netbar ${off?'off':'wait'}" onclick="syncQueue()"><i></i>${esc(txt)}</button>`;
+}
+function paintNet(){ const el=$('#netbar'); if(el) el.innerHTML = netBar(); }
+
 /* ================= UI HELPERS ================= */
 let toastT;
+function okToast(msg){ if(!S.offline) toast(msg,'ok'); }
 function toast(msg, kind){ const t=$('#toast'); t.className='toast '+(kind||''); t.innerHTML=esc(msg); requestAnimationFrame(()=>t.classList.add('show')); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),2600); }
 function sheet(html){
   const sc=$('#scrim'), b=$('#bsheet');
@@ -291,7 +403,10 @@ function showLogin(){
     catch(e){ S.auth=null; btn.disabled=false; btn.textContent='Log in'; }
   };
 }
-function logout(){ closeSheet(); localStorage.removeItem('robust_auth'); Object.assign(S,{auth:null,home:null,dash:null,board:null}); showLogin(); }
+function logout(){
+  const n = queue().length;
+  if (n && !confirm(n+' offline action(s) are not synced yet. If you log out now they stay saved on this phone and sync when you log in again. Log out?')) return;
+  closeSheet(); localStorage.removeItem('robust_auth'); Object.assign(S,{auth:null,home:null,dash:null,board:null}); showLogin(); }
 
 /* ================= RENDER ================= */
 function isAdmin(){ return S.home && S.home.user.role==='admin'; }
@@ -301,22 +416,27 @@ function render(){
   const tabs = [['home','Home',I.home,0],['checklist','Checklist',I.check,pendingChk],['tasks','Tasks',I.task,h.delegations.length],['fms','FMS',I.flow,h.fms.length]];
   if (isAdmin()) tabs.push(['dash','Dashboard',I.chart,0]);
   const view = {home:vHome, checklist:vChecklist, tasks:vTasks, fms:vFms, dash:vDash}[S.tab]();
-  $('#app').innerHTML = view + `<nav class="tabbar">${tabs.map(t=>`<button class="${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${t[2]}${t[3]?`<span class="badge">${t[3]}</span>`:''}${t[1]}</button>`).join('')}</nav>`
+  $('#app').innerHTML = `<div class="netbarwrap" id="netbar">${netBar()}</div>` + view + `<nav class="tabbar">${tabs.map(t=>`<button class="${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${t[2]}${t[3]?`<span class="badge">${t[3]}</span>`:''}${t[1]}</button>`).join('')}</nav>`
     + (S.tab==='tasks' ? `<button class="fab" onclick="assignSheet()">${I.plus}</button>` : '')
     + (S.tab==='fms' && isAdmin() ? `<button class="fab" onclick="newOrderSheet()">${I.plus}</button>` : '');
   if (S.tab==='home') tickClock();
 }
 async function go(tab){
   S.tab=tab; window.scrollTo(0,0); vib(8);
-  if (tab==='dash' && !S.dash) { render(); S.dash = await call('dashboard', rangeDates()); }
-  if (tab==='fms' && isAdmin() && !S.board) { render(); S.board = await call('fmsBoard'); }
+  try {
+    if (tab==='dash' && !S.dash) { render(); S.dash = await call('dashboard', rangeDates()); }
+    if (tab==='fms' && isAdmin() && !S.board) { render(); S.board = await call('fmsBoard', {}, true); }
+  } catch(e){ if (tab==='dash') { S.tab='home'; } }
   render();
 }
 async function refresh(){
-  S.home = await call('home');
-  if (S.tab==='dash') S.dash = await call('dashboard', rangeDates());
-  if (S.tab==='fms' && isAdmin()) S.board = await call('fmsBoard');
-  render(); toast('Updated','ok');
+  await syncQueue();
+  try {
+    S.home = await call('home', {}, true);
+    if (S.tab==='dash') S.dash = await call('dashboard', rangeDates(), true);
+    if (S.tab==='fms' && isAdmin()) S.board = await call('fmsBoard', {}, true);
+  } catch(e){}
+  render(); toast(S.offline ? "You're offline · showing saved data" : 'Updated', S.offline ? '' : 'ok');
 }
 function header(title, sub, extra){
   const u=S.home.user;
@@ -329,12 +449,12 @@ let clockT;
 function tickClock(){ clearInterval(clockT); const f=()=>{ const el=$('#clk'); if(!el) return clearInterval(clockT); const d=new Date();
   el.innerHTML = d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:true}).replace(/\s?(am|pm)/i,(m,p)=>`<small>${p.toUpperCase()}</small>`); }; f(); clockT=setInterval(f,1000); }
 function vHome(){
-  const h=S.home, u=h.user, a=h.attendance;
+  const h=S.home, u=h.user, a=(h.attendance && h.attendance.date===ymd(new Date())) ? h.attendance : null;
   const done = h.checklist.filter(c=>c.done).length, total=h.checklist.length, p=pct(done,total);
   let state='in', label='Punch In', icon=I.finger;
   if (a && !a.outTime){ state='out'; label='Punch Out'; icon=I.out; }
   if (a && a.outTime){ state='done'; label='Day Complete'; icon=I.tick; }
-  const statusChip = a ? (a.status==='Late' ? '<span class="chip amber">Late</span>' : '<span class="chip green">On time</span>') : (h.offToday ? `<span class="chip brand">${esc(h.offToday)}</span>` : '<span class="chip">Not marked</span>');
+  const statusChip = a && a.status==='Pending sync' ? '<span class="chip amber">Saved offline · will sync</span>' : a ? (a.status==='Late' ? '<span class="chip amber">Late</span>' : '<span class="chip green">On time</span>') : (h.offToday ? `<span class="chip brand">${esc(h.offToday)}</span>` : '<span class="chip">Not marked</span>');
   const overdue = h.delegations.filter(d=>d.overdue);
   const next = [
     ...overdue.map(d=>({t:d.task, m:`<span class="chip red">Overdue · ${niceDate(d.due)}</span>`, go:'tasks', c:['#fdecea','#d6453d'], l:'!'})),
@@ -374,7 +494,7 @@ async function punch(state){
   if (S.home.offToday && state==='in' && !confirm(S.home.offToday+' today. Still punch in?')) return;
   toast('Getting your location…');
   const pos = await getPos();
-  try { S.home = await call(state==='in'?'punchIn':'punchOut', pos); vib([30,40,30]); toast(state==='in'?'Punched in. Have a great day!':'Punched out. See you tomorrow!','ok'); render(); } catch(e){}
+  try { S.home = await call(state==='in'?'punchIn':'punchOut', pos); vib([30,40,30]); if(!S.offline) toast(state==='in'?'Punched in. Have a great day!':'Punched out. See you tomorrow!','ok'); render(); } catch(e){}
 }
 function profileSheet(){
   const u=S.home.user;
@@ -393,7 +513,7 @@ function vChecklist(){
     ${S.home.offToday && !c.length ? `<div class="card empty"><div class="big">🌴</div><b>${esc(S.home.offToday)}</b><div>Enjoy your day off.</div></div>` : ''}
     ${list.length ? list.map((x,i)=>`<button class="item ${x.done?'done':''}" style="width:100%;text-align:left;animation-delay:${i*30}ms" onclick="${x.done?'':`tickSheet('${esc(x.id)}')`}">
       <div class="chk ${x.done?'on':''}">${x.done?I.tick:''}</div>
-      <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.done?`<span class="chip green">Done ${esc(x.doneAt)}</span>`:''}</div></div></button>`).join('')
+      <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.done?`<span class="chip green">Done ${esc(x.doneAt)}</span>`:''}${x.pending?'<span class="chip amber">Waiting to sync</span>':''}</div></div></button>`).join('')
     : (S.home.offToday?'':`<div class="card empty"><div class="big">📋</div><b>No checklist today</b><div>Nothing is scheduled for you.</div></div>`)}
   </main>`;
 }
@@ -402,7 +522,7 @@ function tickSheet(id){
   sheet(`<h3>Mark as done?</h3><p class="sub">${esc(x.task)}</p>
   <div class="field"><label>Remark (optional)</label><input id="rm" placeholder="Any note…"></div>
   <button class="btn" id="go">${I.tick.replace('<svg','<svg width="20" height="20"')} Mark done</button>`);
-  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('tickChecklist',{taskId:id,remark:$('#rm').value}); closeSheet(); vib(25); toast('Great job! ✔','ok'); render(); }catch(e){ $('#go').disabled=false; } };
+  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('tickChecklist',{taskId:id,remark:$('#rm').value}); closeSheet(); vib(25); okToast('Great job! ✔'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
 /* ---------- TASKS (Delegation) ---------- */
@@ -422,7 +542,7 @@ function doneTaskSheet(id){
   sheet(`<h3>Complete task</h3><p class="sub">${esc(x.task)}</p>
   <div class="field"><label>Remark (optional)</label><textarea id="rm" rows="2" placeholder="What was done?"></textarea></div>
   <button class="btn" id="go">Mark complete</button>`);
-  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('doneDelegation',{taskId:id,remark:$('#rm').value}); S.dash=null; closeSheet(); vib(25); toast('Task completed ✔','ok'); render(); }catch(e){ $('#go').disabled=false; } };
+  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('doneDelegation',{taskId:id,remark:$('#rm').value}); S.dash=null; closeSheet(); vib(25); okToast('Task completed ✔'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 function assignSheet(){
   const tmr=new Date(Date.now()+864e5); const dv=tmr.getFullYear()+'-'+String(tmr.getMonth()+1).padStart(2,'0')+'-'+String(tmr.getDate()).padStart(2,'0');
@@ -431,7 +551,7 @@ function assignSheet(){
   <div class="field"><label>Assign to</label><select id="au">${S.home.users.map(u=>`<option value="${esc(u.id)}">${esc(u.name)} · ${esc(u.dept)}</option>`).join('')}</select></div>
   <div class="field"><label>Due date</label><input id="ad" type="date" value="${dv}"></div>
   <button class="btn" id="go">Assign task</button>`);
-  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('addDelegation',{task:$('#at').value,userId:$('#au').value,due:$('#ad').value}); S.dash=null; closeSheet(); vib(25); toast('Task assigned','ok'); render(); }catch(e){ $('#go').disabled=false; } };
+  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('addDelegation',{task:$('#at').value,userId:$('#au').value,due:$('#ad').value}); S.dash=null; closeSheet(); vib(25); okToast('Task assigned'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
 /* ---------- FMS ---------- */
@@ -464,14 +584,14 @@ function fmsDoneSheet(orderId, stepNo){
   sheet(`<h3>Complete step</h3><p class="sub"><b>${esc(f.step)}</b> for ${esc(f.customer)} (${esc(orderId)}). The next step is assigned automatically.</p>
   <div class="field"><label>Remark (optional)</label><input id="rm" placeholder="Any note…"></div>
   <button class="btn" id="go">Mark step done</button>`);
-  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('fmsDone',{orderId,stepNo,remark:$('#rm').value}); if(isAdmin()) S.board=await call('fmsBoard'); S.dash=null; closeSheet(); vib(25); toast('Step done → moved to next step','ok'); render(); }catch(e){ $('#go').disabled=false; } };
+  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('fmsDone',{orderId,stepNo,remark:$('#rm').value}); if(isAdmin() && !S.offline) S.board=await call('fmsBoard',{},true); S.dash=null; closeSheet(); vib(25); okToast('Step done → moved to next step'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 function newOrderSheet(){
   sheet(`<h3>New order</h3><p class="sub">Starts the flow at Step 1. Each step's doer gets it in their app.</p>
   <div class="field"><label>Customer / Party</label><input id="oc" placeholder="Party name"></div>
   <div class="field"><label>Details</label><textarea id="od" rows="2" placeholder="Product, qty, notes"></textarea></div>
   <button class="btn" id="go">Start order</button>`);
-  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.board=await call('fmsNew',{customer:$('#oc').value,details:$('#od').value}); S.home=await call('home'); S.fmsSeg='all'; S.dash=null; closeSheet(); vib(25); toast('Order started','ok'); render(); }catch(e){ $('#go').disabled=false; } };
+  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.board=await call('fmsNew',{customer:$('#oc').value,details:$('#od').value}); if(!S.offline) S.home=await call('home',{},true); S.fmsSeg='all'; S.dash=null; closeSheet(); vib(25); okToast('Order started'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
 /* ---------- DASHBOARD (admin) ---------- */
@@ -483,7 +603,7 @@ function rangeDates(){
   if (S.range==='month') return {from:ymd(new Date(n.getFullYear(),n.getMonth(),1)),to:ymd(n)};
   return {from:ymd(mon),to:ymd(n)};
 }
-async function setRange(r){ S.range=r; S.dash=null; render(); S.dash=await call('dashboard',rangeDates()); render(); }
+async function setRange(r){ const old=S.range; S.range=r; S.dash=null; render(); try{ S.dash=await call('dashboard',rangeDates()); }catch(e){ S.range=old; S.dash=(cached('dashboard')||{}).data||null; } render(); }
 function vDash(){
   const ranges=[['today','Today'],['week','This week'],['lastweek','Last week'],['month','This month']];
   const hdr = header('Dashboard', S.dash?`${niceDate(S.dash.from)} – ${niceDate(S.dash.to)}`:'Loading…', `<div class="range">${ranges.map(r=>`<button class="${S.range===r[0]?'on':''}" onclick="setRange('${r[0]}')">${r[1]}</button>`).join('')}</div>`);
@@ -579,14 +699,23 @@ const Demo = (()=>{
 
 /* ================= BOOT ================= */
 (async function boot(){
-  if ('serviceWorker' in navigator && location.protocol==='https:' && !(window.google&&google.script)) navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if ('serviceWorker' in navigator && (location.protocol==='https:'||location.hostname==='localhost') && !(window.google&&google.script)) navigator.serviceWorker.register('sw.js').catch(()=>{});
   const saved = localStorage.getItem('robust_auth');
   await new Promise(r=>setTimeout(r,700));
+  const hideSplash = () => { const sp=$('#splash'); if(!sp) return; sp.style.opacity='0'; setTimeout(()=>sp.remove(),400); };
   if (saved) {
     S.auth = JSON.parse(saved);
-    try { S.home = await call('home'); render(); } catch(e){ S.auth=null; localStorage.removeItem('robust_auth'); showLogin(); }
+    const c = LS.get(ck('home'));
+    if (c) { S.home = c.data; S.dataAt = c.at; render(); hideSplash(); }   // open instantly with saved data
+    try { S.home = await call('home', {}, true); render(); }
+    catch(e){
+      if (!(e instanceof NetError)) { S.auth=null; localStorage.removeItem('robust_auth'); showLogin(); }
+      else if (!c) { S.auth=null; showLogin(); toast('No internet. Connect once to log in.','err'); }
+      else paintNet();
+    }
+    syncQueue();
   } else showLogin();
-  const sp=$('#splash'); sp.style.opacity='0'; setTimeout(()=>sp.remove(),400);
+  hideSplash();
 })();
 </script>
 </body>
