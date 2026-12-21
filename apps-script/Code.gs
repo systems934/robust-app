@@ -196,7 +196,7 @@ function profile_(email) {
   const p = directory_().byEmail[low_(email)];
   if (!p) return null;
   return { email: p.email, name: p.attName || p.chkName || p.name || p.email.split('@')[0], dept: p.dept, role: p.role, attId: p.attId || '', delName: p.delName || '',
-    inSheets: !!p.sheet, appUser: !!p.appUser };
+    inSheets: !!p.sheet, appUser: !!p.appUser, chkName: str_(p.chkName) };
 }
 /** A new email that is not in any ROBUST sheet yet: can log in, then gives a name */
 function newUsersOk_(email) {
@@ -291,7 +291,8 @@ function session_(auth) {
 // ---------------- Home ----------------
 function home_(u) {
   const now = new Date();
-  const fill = x => String(x || '').replace(/\{email\}/g, encodeURIComponent(u.email));
+  // {email} / {name} in a report link = this person's email / checklist name (pre-sets the report's filter)
+  const fill = x => String(x || '').replace(/\{email\}/g, encodeURIComponent(u.email)).replace(/\{name\}/g, encodeURIComponent(u.chkName || u.name));
   const mine = x => x && x.url && (!x.admin || u.role === 'admin');
   const reports = (CONFIG.REPORTS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
   if (!reports.length && CONFIG.REPORT_URL) reports.push({ name: 'My report', url: fill(CONFIG.REPORT_URL) });
