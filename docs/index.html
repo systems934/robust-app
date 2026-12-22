@@ -650,7 +650,22 @@ function vHome(){
     <div class="sec"><h3>Up next</h3></div>
     ${next.length ? next.slice(0,6).map((n,i)=>`<button class="item" style="width:100%;text-align:left;animation-delay:${i*40}ms" onclick="go('${n.go}')"><div class="lead" style="background:${n.c[0]};color:${n.c[1]}">${n.l}</div><div class="body"><div class="t">${esc(n.t)}</div><div class="m">${n.m}</div></div></button>`).join('')
       : `<div class="card empty"><div class="big">🎉</div><b>All clear!</b><div>Nothing pending for you right now.</div></div>`}
+    ${homeReports()}
   </main>`;
+}
+/* Home: one tap to each Data Studio report (opens it in its own tab) */
+function homeReports(){
+  const reps = (S.home.config.reports||[]).filter(r=>r.url);
+  if (!reps.length) return '';
+  return `<div class="sec"><h3>My reports</h3></div>` + reps.map((r,i)=>`<button class="item" style="width:100%;text-align:left" onclick="openReport(${i})">
+    <div class="lead" style="background:#efe9fb;color:#6a43b5">${sm(I.chart)}</div>
+    <div class="body"><div class="t">${esc(r.name)} report</div><div class="m"><span>Data Studio</span></div></div></button>`).join('');
+}
+function openReport(i){
+  const r = (S.home.config.reports||[]).filter(x=>x.url)[i]; if (!r) return;
+  if (/checklist/i.test(r.name)) { S.chkSeg='report'; return go('checklist'); }
+  if (/fms|o2d/i.test(r.name)) { S.fmsSeg='report'; return go('fms'); }
+  S.dashSeg='report'; S.rep=(S.home.config.reports||[]).indexOf(r); go('dash');
 }
 /* Selfie: opens the FRONT camera directly (capture="user"), never the gallery */
 let punchType = 'IN', posP = null;
