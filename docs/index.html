@@ -701,7 +701,11 @@ function vChecklist(){
       <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>
       ${x.done?`<span class="chip green">Done ${esc(x.doneAt)}</span>`:x.overdue?`<span class="chip red">Was due ${niceDate(x.day)}</span>`:`<span class="chip brand">By ${niceTime(x.planned)}</span>`}
       ${x.pending?'<span class="chip amber">Waiting to sync</span>':''}</div></div></button>`;
-  return header('Checklist', `${done} of ${today.length} done today${pend.length?' · '+pend.length+' pending from before':''}`, `<div class="pbar"><i style="width:${p}%"></i></div>`) + `
+  const rp = findRep(/checklist/i);
+  const seg = rp ? `<div class="seg" style="margin-top:12px"><button class="${S.chkSeg!=='report'?'on':''}" onclick="S.chkSeg='tasks';render()">My tasks</button><button class="${S.chkSeg==='report'?'on':''}" onclick="S.chkSeg='report';render()">Report</button></div>` : '';
+  const hd = header('Checklist', `${done} of ${today.length} done today${pend.length?' · '+pend.length+' pending from before':''}`, `<div class="pbar"><i style="width:${p}%"></i></div>` + seg);
+  if (rp && S.chkSeg==='report') return hd + `<main class="page" style="padding-top:16px">${reportView(rp)}</main>`;
+  return hd + `
   <main class="page" style="padding-top:16px">
     ${pend.length?`<div class="sec" style="margin-top:4px"><h3 style="color:var(--red)">Pending from earlier</h3></div>${pend.map(row).join('')}<div class="sec"><h3>Today</h3></div>`:''}
     ${list.length ? list.map(row).join('') : `<div class="card empty"><div class="big">📋</div><b>No checklist today</b><div>Nothing is planned for you today.</div></div>`}
@@ -761,9 +765,12 @@ function fmsItem(f,i,all){
 }
 function vFms(){
   const mine=S.home.fms, adm=isAdmin();
-  const seg = adm ? `<div class="seg"><button class="${S.fmsSeg==='mine'?'on':''}" onclick="S.fmsSeg='mine';render()">My steps</button><button class="${S.fmsSeg==='all'?'on':''}" onclick="S.fmsSeg='all';go('fms')">All orders</button></div>` : '';
+  const rp = findRep(/fms|o2d/i);
+  const seg = (adm || rp) ? `<div class="seg"><button class="${S.fmsSeg==='mine'?'on':''}" onclick="S.fmsSeg='mine';render()">My steps</button>${adm?`<button class="${S.fmsSeg==='all'?'on':''}" onclick="S.fmsSeg='all';go('fms')">All orders</button>`:''}${rp?`<button class="${S.fmsSeg==='report'?'on':''}" onclick="S.fmsSeg='report';render()">Report</button>`:''}</div>` : '';
   let body;
-  if (adm && S.fmsSeg==='all') {
+  if (rp && S.fmsSeg==='report') {
+    body = reportView(rp);
+  } else if (adm && S.fmsSeg==='all') {
     const b=S.board;
     body = !b ? `<div class="skel" style="height:110px;margin-bottom:10px"></div><div class="skel" style="height:70px"></div>` : `
       <div class="sec" style="margin-top:4px"><h3>O2D pipeline</h3><span class="muted" style="font-size:13px">${b.totals.open} open orders</span></div>
@@ -805,6 +812,15 @@ function rangeDates(){
 async function setRange(r){ const old=S.range; S.range=r; S.dash=null; render(); try{ S.dash=await call('dashboard',rangeDates()); }catch(e){ S.range=old; S.dash=(cached('dashboard')||{}).data||null; } render(); }
 async function setDashSeg(s){ S.dashSeg=s; if(s==='team' && !S.dash){ render(); try{ S.dash=await call('dashboard',rangeDates()); }catch(e){} } render(); }
 function embedUrl(u){ return u.replace('/reporting/','/embed/reporting/').replace('/embed/embed/','/embed/'); }
+/* A Data Studio report inside the app (Dashboard, Checklist and FMS tabs) */
+function reportView(r){
+  if (!r || !r.url) return `<div class="card empty"><div class="big">📊</div><b>Report link not added yet</b><div>MIS adds the Data Studio links in Config.gs (REPORTS).</div></div>`;
+  if (S.offline || navigator.onLine===false) return `<div class="card empty"><div class="big">📶</div><b>Report needs internet</b><div>Your tasks are still in the Checklist, Tasks and FMS tabs.</div></div>`;
+  return `<div class="report"><iframe src="${esc(embedUrl(r.url))}" title="${esc(r.name)} report" allowfullscreen sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-storage-access-by-user-activation"></iframe></div>
+    <button class="btn ghost" style="margin-top:12px" onclick="openLink('${esc(r.url)}')">${sm(I.ext)} Open full report</button>
+    <p class="demo-note">Report not loading? Tap "Open full report" and sign in with ${esc(S.home.user.email)}.</p>`;
+}
+const findRep = re => (S.home.config.reports||[]).find(r => re.test(r.name));
 function vDash(){
   const cf=S.home.config, adm=isAdmin();
   const reps = cf.reports || (cf.reportUrl ? [{name:'My report', url:cf.reportUrl}] : []);
@@ -813,11 +829,7 @@ function vDash(){
   const linkBtns = (cf.links||[]).map(l=>`<button class="btn ghost" style="margin-top:10px" onclick="openLink('${esc(l.url)}')">${sm(I.ext)} ${esc(l.name)}</button>`).join('');
   const seg = adm ? `<div class="seg"><button class="${S.dashSeg==='report'?'on':''}" onclick="setDashSeg('report')">Reports</button><button class="${S.dashSeg==='team'?'on':''}" onclick="setDashSeg('team')">Team today</button></div>` : '';
   if (!adm || S.dashSeg==='report') {
-    const body = !url ? `<div class="card empty"><div class="big">📊</div><b>Report link not added yet</b><div>MIS adds the Data Studio links in Config.gs (REPORTS).</div></div>`
-      : S.offline || navigator.onLine===false ? `<div class="card empty"><div class="big">📶</div><b>Report needs internet</b><div>Your tasks are still in the Checklist, Tasks and FMS tabs.</div></div>`
-      : `<div class="report"><iframe src="${esc(embedUrl(url))}" title="${esc(reps[ri].name)} report" allowfullscreen sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-storage-access-by-user-activation"></iframe></div>
-         <button class="btn ghost" style="margin-top:12px" onclick="openLink('${esc(url)}')">${sm(I.ext)} Open full report</button>
-         <p class="demo-note">Report not loading? Tap "Open full report" and sign in with ${esc(S.home.user.email)}.</p>`;
+    const body = reportView(url ? reps[ri] : null);
     return header('Dashboard', 'Your Data Studio reports', seg + repTabs) + `<main class="page" style="padding-top:16px">${body}${linkBtns}</main>`;
   }
   const ranges=[['today','Today'],['week','This week'],['lastweek','Last week'],['month','This month']];
