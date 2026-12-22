@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-22c';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-22d';   // shown at the backend link, so you can check which code is deployed
 function doGet() {
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
   return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n);
@@ -46,7 +46,11 @@ function api(action, payload, auth) {
     let lock = null;
     if (WRITE_ACTIONS.indexOf(action) >= 0) { lock = LockService.getScriptLock(); lock.waitLock(25000); }
     try {
+      // The phone sends the same id when it tries again after a lost reply: do not save twice
+      const rid = lock && payload.rid ? 'rid_' + String(payload.rid).slice(0, 60) : '';
+      if (rid && CacheService.getScriptCache().get(rid)) return { ok: true, data: home_(user) };
       const data = fn(user, payload);
+      if (rid) CacheService.getScriptCache().put(rid, '1', 21600);
       // Speed: keep this person's latest screen data for 1 minute (any change below refreshes it)
       if (RETURNS_HOME_.indexOf(action) >= 0 && data && data.user) putHome_(user.email, data);
       return { ok: true, data: data };

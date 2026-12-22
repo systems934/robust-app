@@ -298,23 +298,46 @@ const RETURNS_HOME = ['home','punch','tickChecklist','doneDelegation','reviseDel
 const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone'];  // attendance needs internet
 // Speed: these update the screen at once and save to the sheet in the background
 const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','fmsDone'];
-class NetError extends Error {}
+// kind 'offline' = the phone really has no internet; 'busy' = internet is fine but Google Sheets did not answer properly
+class NetError extends Error { constructor(m, kind){ super(m); this.kind = kind || 'busy'; } }
+const READS = ['home','fmsBoard','dashboard'];          // safe to ask again
+const LOGIN_ACTIONS = ['requestCode','verifyCode'];
+const BUSY = /lock timeout|holding the lock|timed out|too many simultaneous|try again later|server error occurred|service .*(unavailable|failed)|^Bad request/i;
+const wait = ms => new Promise(r=>setTimeout(r,ms));
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2,10);
 
+/* Is there really internet? One failed request, or the phone's own online/offline flag, is not proof. */
+async function hasInternet(){
+  const probe = (url, opt) => { const c = new AbortController(), t = setTimeout(()=>c.abort(), 6000);
+    return fetch(url, Object.assign({cache:'no-store', signal:c.signal}, opt)).finally(()=>clearTimeout(t)); };
+  try { await Promise.any([ probe('./manifest.json?ping='+Date.now(), {method:'HEAD'}), probe('https://www.gstatic.com/generate_204', {mode:'no-cors'}) ]); return true; }
+  catch(e){ return false; }
+}
 async function rawCall(action, payload){
   if (window.google && google.script && google.script.run)
     return new Promise((ok,bad)=>google.script.run.withSuccessHandler(ok).withFailureHandler(e=>bad(new NetError(e&&e.message))).api(action,payload||{},S.auth));
   if (window.API_URL) {
-    if (navigator.onLine === false) throw new NetError('offline');
-    try {
-      const ctl = new AbortController(); const tm = setTimeout(()=>ctl.abort(), 45000);
-      const r = await fetch(window.API_URL, { method:'POST', signal:ctl.signal, headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, payload:payload||{}, auth:S.auth}) });
-      clearTimeout(tm);
-      return await r.json();
-    } catch(e){ throw new NetError(e.message); }
+    const tries = READS.includes(action) ? 3 : 1;
+    let err;
+    for (let i=0; i<tries; i++) {
+      if (i) await wait(i*1200);
+      const ctl = new AbortController(), tm = setTimeout(()=>ctl.abort(), 45000);
+      try {
+        const r = await fetch(window.API_URL, { method:'POST', signal:ctl.signal, headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, payload:payload||{}, auth:S.auth}) });
+        const res = await r.json();                      // Google sometimes sends an error page instead: also caught below
+        if (!res.ok && !LOGIN_ACTIONS.includes(action) && BUSY.test(res.error||'')) throw new Error(res.error);
+        return res;
+      } catch(e){ err = e; } finally { clearTimeout(tm); }
+      if (ctl.signal.aborted) break;                     // already waited long enough
+      if (!(await hasInternet())) throw new NetError('offline', 'offline');
+    }
+    throw new NetError(err.message, (await hasInternet()) ? 'busy' : 'offline');
   }
-  await new Promise(r=>setTimeout(r,350));
+  await wait(350);
   return Demo.api(action, payload||{}, S.auth);
 }
+function netOk(){ S.offline = false; S.slow = false; }
+function netFail(e){ S.offline = e.kind==='offline'; S.slow = !S.offline; }
 function saveCache(action, data){
   const at = Date.now();
   if (RETURNS_HOME.includes(action)) LS.set(ck('home'), {data, at});
@@ -328,23 +351,25 @@ function cached(action){
   return null;
 }
 async function call(action, payload, quiet){
-  if (INSTANT.includes(action) && S.home && navigator.onLine !== false) { const h = queueAction(action, payload||{}, true); syncSoon(); return h; }
+  if (!READS.includes(action) && !LOGIN_ACTIONS.includes(action)) payload = Object.assign({rid:newId()}, payload);  // same id on a retry = saved only once
+  if (INSTANT.includes(action) && S.home) { const h = queueAction(action, payload, !S.offline); syncSoon(); return h; }
   setLoad(true);
   try{
     const res = await rawCall(action, payload);
     if (!res.ok) throw new Error(res.error);
-    S.offline = false; saveCache(action, res.data);
+    netOk(); saveCache(action, res.data);
     if (RETURNS_HOME.includes(action)) S.dataAt = Date.now();
     syncSoon();
     return res.data;
   } catch(e){
     if (e instanceof NetError) {
-      S.offline = true;
-      if (QUEUEABLE.includes(action)) return queueAction(action, payload||{});
-      if (action==='punch') { toast('Attendance needs internet. Connect and try again.', 'err'); throw e; }
+      if (!LOGIN_ACTIONS.includes(action)) netFail(e);
+      const off = e.kind==='offline';
+      if (QUEUEABLE.includes(action)) return queueAction(action, payload||{}, !off);
+      if (action==='punch') { toast(off ? 'Attendance needs internet. Connect and try again.' : 'Google Sheets is slow right now. Tap Try again.', 'err'); throw e; }
       const c = cached(action);
-      if (c) { if (action==='home') S.dataAt = c.at; if (!quiet) toast('Offline · showing saved data'); return c.data; }
-      if (!quiet) toast('No internet. This screen needs internet the first time.', 'err');
+      if (c) { if (action==='home') S.dataAt = c.at; if (!quiet) toast(off ? 'Offline · showing saved data' : 'Google Sheets is slow · showing saved data'); return c.data; }
+      if (!quiet) toast(off ? 'No internet. This screen needs internet the first time.' : 'Google Sheets is slow right now. Please try again.', 'err');
     } else if (/^LOGIN:/.test(e.message)) { toast(e.message.replace(/^LOGIN:\s*/,''), 'err'); setTimeout(()=>logout(true), 600); }
     else if (!quiet) { toast(e.message, 'err'); vib([40,60,40]); }
     throw e;
@@ -372,14 +397,17 @@ function queueAction(action, payload, online){
 let syncing = false, syncT;
 function syncSoon(){ clearTimeout(syncT); syncT = setTimeout(syncQueue, 300); }
 async function syncQueue(){
-  if (syncing || !S.auth || S.locked || !queue().length || navigator.onLine === false) return;
-  syncing = true; S.syncing = true; paintNet();
+  if (syncing || !S.auth || S.locked || !queue().length) return;
+  syncing = true;
+  if (S.offline) { if (!(await hasInternet())) { syncing = false; return; } S.offline = false; }
+  S.syncing = true; paintNet();
   let sent = 0, offlineSent = 0, last = null; const problems = [];
   try {
     let q = queue();
     while (q.length) {
       const it = q[0]; let res;
-      try { res = await rawCall(it.action, Object.assign({}, it.payload, {at: it.at})); } catch(e){ break; }
+      try { res = await rawCall(it.action, Object.assign({}, it.payload, {at: it.at})); netOk(); } catch(e){ netFail(e); break; }
+      if (!res.ok && /^LOGIN:/.test(res.error)) break;     // keep it; it is sent after the next login
       if (!res.ok && !/^Already/i.test(res.error)) problems.push(res.error);
       if (res.ok && res.data && res.data.user) last = res.data;   // actions send back fresh screen data
       q = queue(); q.shift(); LS.set(ck('queue'), q); sent++; if (!it.online) offlineSent++;
@@ -388,24 +416,45 @@ async function syncQueue(){
   if (sent) {
     if (!queue().length) {
       try { if (!last || problems.length) { const h = await rawCall('home', {fresh:true}); if (h.ok) last = h.data; } } catch(e){}
-      if (last) { S.home = last; S.dataAt = Date.now(); S.offline = false; saveCache('home', last); S.dash = null; }
+      if (last) { S.home = last; S.dataAt = Date.now(); netOk(); saveCache('home', last); S.dash = null; }
     }
     if (problems.length) toast(problems.length+' action(s) could not be saved: '+problems[0], 'err');
     else if (offlineSent) toast('Synced '+offlineSent+' offline action'+(offlineSent>1?'s':'')+' ✓', 'ok');
     if (!S.locked) render();
   } else paintNet();
 }
-window.addEventListener('online', ()=>{ S.offline=false; paintNet(); syncQueue(); });
-window.addEventListener('offline', ()=>{ S.offline=true; paintNet(); });
+/* Check again by itself: when the phone says something changed, when the app is opened again, and every 10 s while there is a problem */
+let checking = false;
+async function checkNet(){
+  if (checking || syncing || document.hidden || !S.auth) return;
+  checking = true;
+  try {
+    const was = S.offline, on = await hasInternet();
+    S.offline = !on; if (!on) S.slow = false;
+    if (was !== S.offline) paintNet();
+    if (on) {
+      if (queue().length) await syncQueue();
+      if ((was || S.slow) && !S.locked && S.home) await refreshQuiet(was);
+    }
+  } finally { checking = false; }
+}
+window.addEventListener('online', checkNet);
+window.addEventListener('offline', ()=>setTimeout(checkNet, 1500));   // wifi <-> mobile data switch is not a loss
+document.addEventListener('visibilitychange', ()=>{ if (document.hidden) return;
+  if (S.offline || S.slow || (S.auth && queue().length)) checkNet();
+  else if (S.auth && S.home && !S.locked && Date.now()-(S.dataAt||0) > 120000) refreshQuiet(); });
+setInterval(()=>{ if (S.offline || S.slow) checkNet(); }, 10000);
 setInterval(syncQueue, 30000);
 function netBar(){
   const n = S.auth ? queue().length : 0;
-  const off = S.offline || navigator.onLine === false;
-  if (!off && !n) return '';
+  const off = S.offline;
+  if (!off && !n && !S.slow) return '';
   const d = S.dataAt ? new Date(S.dataAt) : null;
   const age = d ? (ymd(d)===ymd(new Date()) ? d.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}) : d.toLocaleDateString('en-IN',{day:'numeric',month:'short'})) : '';
-  const txt = S.syncing ? (off ? `Syncing ${n} action${n>1?'s':''}…` : 'Saving to sheet…') : off ? `Offline${n?' · '+n+' to sync':''}${age?' · data of '+age:''}` : `${n} action${n>1?'s':''} waiting to sync · tap to sync`;
-  return `<button class="netbar ${off?'off':'wait'}" onclick="syncQueue()"><i></i>${esc(txt)}</button>`;
+  const txt = S.syncing ? (off ? `Syncing ${n} action${n>1?'s':''}…` : 'Saving to sheet…') 
+    : S.slow && !off ? `Google Sheets is slow · trying again${n?' · '+n+' to save':''}`
+    : off ? `Offline${n?' · '+n+' to sync':''}${age?' · data of '+age:''}` : `${n} action${n>1?'s':''} waiting to sync · tap to sync`;
+  return `<button class="netbar ${off?'off':'wait'}" onclick="checkNet()"><i></i>${esc(txt)}</button>`;
 }
 function paintNet(){ const el=$('#netbar'); if(el) el.innerHTML = netBar(); }
 
@@ -589,7 +638,7 @@ async function logout(force){
 /* ================= RENDER ================= */
 function isAdmin(){ return S.home && S.home.user.role==='admin'; }
 function enterApp(){ S.tab = S.tab || 'home'; render(); refreshQuiet(); }
-async function refreshQuiet(){ try { S.home = await call('home', {}, true); if(!S.locked) render(); } catch(e){ paintNet(); } }
+async function refreshQuiet(force){ try { S.home = await call('home', {}, true); if(S.locked) return; if (!force && $('.report iframe')) paintNet(); else render(); } catch(e){ paintNet(); } }   // do not reload a report someone is reading
 function render(){
   const h=S.home; if(!h || S.locked) return;
   if (h.user.isNew) return showName(render);
@@ -616,7 +665,7 @@ async function refresh(){
     if (S.tab==='dash' && S.dashSeg==='team' && isAdmin()) S.dash = await call('dashboard', rangeDates(), true);
     if (S.tab==='fms' && isAdmin() && S.fmsSeg==='all') S.board = await call('fmsBoard', {}, true);
   } catch(e){}
-  render(); toast(S.offline ? "You're offline · showing saved data" : 'Updated', S.offline ? '' : 'ok');
+  render(); toast(S.offline ? "You're offline · showing saved data" : S.slow ? 'Google Sheets is slow · showing saved data' : 'Updated', S.offline||S.slow ? '' : 'ok');
 }
 function header(title, sub, extra){
   return `<header class="hdr slim"><div class="row"><div class="hi"><h1>${title}</h1>${sub?`<div class="subt">${sub}</div>`:''}</div>
@@ -687,8 +736,8 @@ function openReport(i){
 }
 /* Selfie: opens the FRONT camera directly (capture="user"), never the gallery */
 let punchType = 'IN', posP = null;
-function punchStart(type){
-  if (navigator.onLine === false) { toast('Attendance needs internet. Connect and try again.','err'); vib([40,60,40]); return; }
+async function punchStart(type){
+  if (S.offline && !(await hasInternet())) { toast('Attendance needs internet. Connect and try again.','err'); vib([40,60,40]); return; }
   punchType = type; posP = getPos();
   if (!S.home.config.selfie) return punchSheet('');      // no camera: location only
   let inp = $('#selfie');
@@ -709,7 +758,7 @@ async function punchSheet(photo){
   sheet(`<h3>${punchType==='IN'?'Check IN':'Check OUT'} at ${now}?</h3><p class="sub" id="locmsg">Getting your location…</p>
     ${photo?`<img class="selfie" src="${photo}" alt="Selfie">`:''}
     <button class="btn ${punchType==='OUT'?'orange':''}" id="go" disabled>${punchType==='IN'?'Confirm Check IN':'Confirm Check OUT'}</button>`);
-  const pos = await posP;
+  const pos = await posP, rid = newId();
   if (pos.lat === undefined) {
     $('#locmsg').innerHTML = '<b style="color:var(--red)">Location is off.</b> Turn on location (GPS) for this app and try again.';
     $('#go').textContent='Try again'; $('#go').disabled=false; $('#go').onclick=()=>{ closeSheet(); setTimeout(()=>punchStart(punchType),300); }; return;
@@ -717,8 +766,10 @@ async function punchSheet(photo){
   $('#locmsg').innerHTML = `📍 Location found (±${Math.round(pos.acc)} m)`;
   $('#go').disabled = false;
   $('#go').onclick = async ()=>{ $('#go').disabled=true; $('#go').innerHTML='<div class="spin"></div>';
-    try { S.home = await call('punch', Object.assign({type:punchType, lat:pos.lat, lng:pos.lng, acc:pos.acc}, photo?{photo}:{})); closeSheet(); vib([30,40,30]); toast(punchType==='IN'?'Checked IN. Thank you!':'Checked OUT. Thank you!','ok'); render(); }
+    try { S.home = await call('punch', Object.assign({rid, type:punchType, lat:pos.lat, lng:pos.lng, acc:pos.acc}, photo?{photo}:{})); closeSheet(); vib([30,40,30]); toast(punchType==='IN'?'Checked IN. Thank you!':'Checked OUT. Thank you!','ok'); render(); }
     catch(x){
+      // The first try was saved but its reply got lost: show it as done
+      if (new RegExp('already checked '+punchType,'i').test(x.message||'')) { try { S.home = await call('home', {fresh:true}, true); } catch(e){} closeSheet(); toast('Already saved ✓','ok'); render(); return; }
       // Older backend still asks for a selfie: fall back to the camera once
       if (!photo && /selfie/i.test(x.message||'')) { S.home.config.selfie = true; closeSheet(); setTimeout(()=>punchStart(punchType),300); return; }
       $('#go').disabled=false; $('#go').textContent='Try again'; } };
@@ -741,7 +792,7 @@ function vChecklist(){
       <div class="chk ${x.done?'on':''}">${x.done?I.tick:''}</div>
       <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.auto?'<span class="chip">Auto by Check IN/OUT</span>':''}
       ${x.done?`<span class="chip green">Done ${esc(x.doneAt)}</span>`:x.overdue?`<span class="chip red">Was due ${niceDate(x.day)}</span>`:`<span class="chip brand">By ${niceTime(x.planned)}</span>`}
-      ${x.pending?`<span class="chip amber">${navigator.onLine===false?'Waiting to sync':'Saving…'}</span>`:''}</div></div></button>`;
+      ${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div></div></button>`;
   const rp = findRep(/checklist/i);
   const seg = rp ? `<div class="seg" style="margin-top:12px"><button class="${S.chkSeg!=='report'?'on':''}" onclick="S.chkSeg='tasks';render()">My tasks</button><button class="${S.chkSeg==='report'?'on':''}" onclick="S.chkSeg='report';render()">Report</button></div>` : '';
   const hd = header('Checklist', `${done} of ${today.length} done today${pend.length?' · '+pend.length+' pending from before':''}`, `<div class="pbar"><i style="width:${p}%"></i></div>` + seg);
@@ -767,7 +818,7 @@ function vTasks(){
     ${d.length ? d.map((x,i)=>`<div class="item" style="animation-delay:${i*30}ms;align-items:flex-start">
       <div class="lead" style="background:${x.overdue?'#FDE3D6':'#F6E6D6'};color:${x.overdue?'#C83C0A':'#8F5A2C'}">${sm(I.task)}</div>
       <div class="body"><div class="t" style="white-space:pre-line">${esc(x.task)}</div>
-        <div class="m"><span class="chip ${x.overdue?'red':'amber'}">${x.overdue?'Overdue':'Due'} ${niceDate(x.due)}</span>${x.revisions?`<span class="chip">${x.revisions} date change${x.revisions>1?'s':''}</span>`:''}${x.pending?`<span class="chip amber">${navigator.onLine===false?'Waiting to sync':'Saving…'}</span>`:''}</div>
+        <div class="m"><span class="chip ${x.overdue?'red':'amber'}">${x.overdue?'Overdue':'Due'} ${niceDate(x.due)}</span>${x.revisions?`<span class="chip">${x.revisions} date change${x.revisions>1?'s':''}</span>`:''}${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div>
         <div class="acts"><button class="btn sm ghost" onclick="doneTaskSheet('${esc(x.id)}')">${sm(I.tick,16)} Done</button><button class="btn sm plain" onclick="reviseSheet('${esc(x.id)}')">Change date</button></div></div></div>`).join('')
     : `<div class="card empty"><div class="big">✅</div><b>No pending tasks</b><div>Tap + to give a task to someone.</div></div>`}
   </main>`;
@@ -856,7 +907,7 @@ function embedUrl(u){ return u.replace('/reporting/','/embed/reporting/').replac
 /* A Data Studio report inside the app (Dashboard, Checklist and FMS tabs) */
 function reportView(r){
   if (!r || !r.url) return `<div class="card empty"><div class="big">📊</div><b>Report link not added yet</b><div>MIS adds the Data Studio links in Config.gs (REPORTS).</div></div>`;
-  if (S.offline || navigator.onLine===false) return `<div class="card empty"><div class="big">📶</div><b>Report needs internet</b><div>Your tasks are still in the Checklist, Tasks and FMS tabs.</div></div>`;
+  if (S.offline) return `<div class="card empty"><div class="big">📶</div><b>Report needs internet</b><div>Your tasks are still in the Checklist, Tasks and FMS tabs.</div></div>`;
   return `<div class="report"><iframe src="${esc(embedUrl(r.url))}" title="${esc(r.name)} report" allowfullscreen sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-storage-access-by-user-activation"></iframe></div>
     <button class="btn ghost" style="margin-top:12px" onclick="openLink('${esc(r.url)}')">${sm(I.ext)} Open full report</button>
     <p class="demo-note">Report not loading? Tap "Open full report" and sign in with ${esc(S.home.user.email)}.</p>`;
