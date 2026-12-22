@@ -636,7 +636,7 @@ function vHome(){
     : `<div class="card att">
       <div class="clock" id="clk"></div>
       <div class="datel">${new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'})}</div>
-      <button class="punch ${isIn?'out':'in'}" onclick="punchStart('${isIn?'OUT':'IN'}')">${isIn?I.out:I.cam}${isIn?'Check OUT':'Check IN'}</button>
+      <button class="punch ${isIn?'out':'in'}" onclick="punchStart('${isIn?'OUT':'IN'}')">${isIn?I.out:(h.config.selfie?I.cam:I.tick)}${isIn?'Check OUT':'Check IN'}</button>
       ${isIn?'<span class="chip green">In office</span>':a.entries&&a.entries.length?'<span class="chip">Checked out</span>':'<span class="chip">Not checked in</span>'}
       <div class="attrow">
         <div><b>${a.firstIn||'--:--'}</b><span>First in</span></div>
@@ -690,6 +690,7 @@ let punchType = 'IN', posP = null;
 function punchStart(type){
   if (navigator.onLine === false) { toast('Attendance needs internet. Connect and try again.','err'); vib([40,60,40]); return; }
   punchType = type; posP = getPos();
+  if (!S.home.config.selfie) return punchSheet('');      // no camera: location only
   let inp = $('#selfie');
   if (!inp) { inp = document.createElement('input'); inp.type='file'; inp.accept='image/*'; inp.setAttribute('capture','user'); inp.id='selfie'; inp.style.display='none'; document.body.appendChild(inp); inp.onchange = onSelfie; }
   inp.value = ''; inp.click();
@@ -701,8 +702,12 @@ function compress(file){ return new Promise((ok,bad)=>{ const img=new Image(); c
 async function onSelfie(e){
   const f = e.target.files && e.target.files[0]; if (!f) return;
   let photo; try { photo = await compress(f); } catch(x){ return toast('Could not read the photo. Try again.','err'); }
-  sheet(`<h3>${punchType==='IN'?'Check IN':'Check OUT'}</h3><p class="sub" id="locmsg">Getting your location…</p>
-    <img class="selfie" src="${photo}" alt="Selfie">
+  punchSheet(photo);
+}
+async function punchSheet(photo){
+  const now = new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit',hour12:true});
+  sheet(`<h3>${punchType==='IN'?'Check IN':'Check OUT'} at ${now}?</h3><p class="sub" id="locmsg">Getting your location…</p>
+    ${photo?`<img class="selfie" src="${photo}" alt="Selfie">`:''}
     <button class="btn ${punchType==='OUT'?'orange':''}" id="go" disabled>${punchType==='IN'?'Confirm Check IN':'Confirm Check OUT'}</button>`);
   const pos = await posP;
   if (pos.lat === undefined) {
@@ -712,8 +717,11 @@ async function onSelfie(e){
   $('#locmsg').innerHTML = `📍 Location found (±${Math.round(pos.acc)} m)`;
   $('#go').disabled = false;
   $('#go').onclick = async ()=>{ $('#go').disabled=true; $('#go').innerHTML='<div class="spin"></div>';
-    try { S.home = await call('punch', {type:punchType, lat:pos.lat, lng:pos.lng, acc:pos.acc, photo}); closeSheet(); vib([30,40,30]); toast(punchType==='IN'?'Checked IN. Thank you!':'Checked OUT. Thank you!','ok'); render(); }
-    catch(x){ $('#go').disabled=false; $('#go').textContent='Try again'; } };
+    try { S.home = await call('punch', Object.assign({type:punchType, lat:pos.lat, lng:pos.lng, acc:pos.acc}, photo?{photo}:{})); closeSheet(); vib([30,40,30]); toast(punchType==='IN'?'Checked IN. Thank you!':'Checked OUT. Thank you!','ok'); render(); }
+    catch(x){
+      // Older backend still asks for a selfie: fall back to the camera once
+      if (!photo && /selfie/i.test(x.message||'')) { S.home.config.selfie = true; closeSheet(); setTimeout(()=>punchStart(punchType),300); return; }
+      $('#go').disabled=false; $('#go').textContent='Try again'; } };
 }
 function profileSheet(){
   const u=S.home.user;

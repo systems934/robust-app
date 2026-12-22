@@ -45,6 +45,7 @@ const CONFIG = {
   SESSION_DAYS: 180,          // stay logged in on a phone this long (the app PIN is asked every time it opens)
 
   // Punching IN/OUT also ticks these checklist tasks for the day
+  ATTENDANCE_SELFIE: false,   // true = Check IN / OUT also takes a selfie (camera). false = location only
   ATTENDANCE_TICKS_CHECKLIST: true,
   ATTENDANCE_TASK_IN: 'Attendance - LOG IN',
   ATTENDANCE_TASK_OUT: 'Attendance - LOG OUT',

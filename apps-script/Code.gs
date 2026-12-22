@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-22b';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-22c';   // shown at the backend link, so you can check which code is deployed
 function doGet() {
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
   return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n);
@@ -322,7 +322,7 @@ function home_(u) {
   const reports = (CONFIG.REPORTS || []).filter(mine).map(x => ({ name: x.name, url: u.role === 'admin' ? full(x) : fill(x.url) }));
   if (!reports.length && CONFIG.REPORT_URL) reports.push({ name: 'My report', url: fill(CONFIG.REPORT_URL) });
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
-  const cfg = { reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} };
+  const cfg = { reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} };
   // New email: ask the name first
   if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
@@ -379,19 +379,21 @@ function same_(a, b) { return low_(a) === low_(b); }
 function punch_(u, p) {
   if (!u.attId) throw new Error('Your email is not linked to an attendance ID. Ask MIS to add your email in the Employees tab.');
   if (p.lat === undefined || p.lat === null || p.lat === '') throw new Error('Turn on location to mark attendance');
-  if (!p.photo) throw new Error('Take a selfie to mark attendance');
+  if (CONFIG.ATTENDANCE_SELFIE === true && !p.photo) throw new Error('Take a selfie to mark attendance');
   const now = new Date(); // server time only
   const key = day_(now);
   const sm = summarise_(attEntries_(key).filter(e => same_(e.id, u.attId)), '99:99');
   const type = sm.state === 'in' ? 'OUT' : 'IN';
   if (p.type && p.type !== type) throw new Error('You are already checked ' + (type === 'IN' ? 'out' : 'in') + '. Refresh and try again.');
   const set = attSettings_();
-  // Selfie -> the same Drive folder the attendance system uses
+  // Selfie (only when ATTENDANCE_SELFIE is on) -> the same Drive folder the attendance system uses
   let link = '';
-  const name = u.attId + '_' + type + '_' + Utilities.formatDate(now, tz_(), 'yyyyMMdd_HHmmss') + '.jpg';
-  const blob = Utilities.newBlob(Utilities.base64Decode(String(p.photo).replace(/^data:image\/\w+;base64,/, '')), 'image/jpeg', name);
-  const folder = set.folder ? DriveApp.getFolderById(set.folder) : DriveApp.getRootFolder();
-  link = folder.createFile(blob).getUrl();
+  if (p.photo) {
+    const name = u.attId + '_' + type + '_' + Utilities.formatDate(now, tz_(), 'yyyyMMdd_HHmmss') + '.jpg';
+    const blob = Utilities.newBlob(Utilities.base64Decode(String(p.photo).replace(/^data:image\/\w+;base64,/, '')), 'image/jpeg', name);
+    const folder = set.folder ? DriveApp.getFolderById(set.folder) : DriveApp.getRootFolder();
+    link = folder.createFile(blob).getUrl();
+  }
   const lat = Number(p.lat), lng = Number(p.lng);
   const sh = tab_('attendance', 'Attendance');
   const r = sh.getLastRow() + 1;
