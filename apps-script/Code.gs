@@ -12,8 +12,10 @@
  */
 
 // ---------------- Entry points ----------------
+const APP_VERSION = '2026-12-22';   // shown at the backend link, so you can check which code is deployed
 function doGet() {
-  return ContentService.createTextOutput('ROBUST Work App API is running.');
+  const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
+  return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n);
 }
 
 function doPost(e) {
@@ -410,8 +412,10 @@ function checklistFor_(u, now) {
     const pd = day_(r[cPl]); if (!pd || pd > key) return;
     const done = !!str_(r[cAc]);
     if (pd < key && (done || pd < from)) return;          // older: only pending ones
-    if (hideAtt && isAttTask_(r[cTask])) return;          // handled by the attendance button
-    out.push({ id: str_(r[cId]), task: str_(r[cTask]), freq: freqName_(r[cF]), planned: dt_(r[cPl]), day: pd, done: done, doneAt: done ? hm_(r[cAc]) : '', overdue: !done && pd < key });
+    // Attendance tasks are ticked by the Check IN / OUT button: show today's, marked "auto"; skip older ones
+    const auto = hideAtt && isAttTask_(r[cTask]);
+    if (auto && pd < key) return;
+    out.push({ id: str_(r[cId]), task: str_(r[cTask]), freq: freqName_(r[cF]), planned: dt_(r[cPl]), day: pd, done: done, doneAt: done ? hm_(r[cAc]) : '', overdue: !done && pd < key, auto: auto });
   });
   return out.sort((a, b) => (a.done - b.done) || (a.planned < b.planned ? -1 : 1));
 }

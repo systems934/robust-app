@@ -711,9 +711,9 @@ function profileSheet(){
 function vChecklist(){
   const c=S.home.checklist, today=c.filter(x=>x.day===S.home.today), done=today.filter(x=>x.done).length, p=pct(done,today.length);
   const pend=c.filter(x=>x.overdue), list=[...today].sort((a,b)=>a.done-b.done);
-  const row=(x,i)=>`<button class="item ${x.done?'done':''}" style="width:100%;text-align:left;animation-delay:${i*25}ms" onclick="${x.done?'':`tickSheet('${esc(x.id)}')`}">
+  const row=(x,i)=>`<button class="item ${x.done?'done':''}" style="width:100%;text-align:left;animation-delay:${i*25}ms" onclick="${x.done?'':x.auto?`toast('This is ticked by Check IN / OUT on the Home screen')`:`tickSheet('${esc(x.id)}')`}">
       <div class="chk ${x.done?'on':''}">${x.done?I.tick:''}</div>
-      <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>
+      <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.auto?'<span class="chip">Auto by Check IN/OUT</span>':''}
       ${x.done?`<span class="chip green">Done ${esc(x.doneAt)}</span>`:x.overdue?`<span class="chip red">Was due ${niceDate(x.day)}</span>`:`<span class="chip brand">By ${niceTime(x.planned)}</span>`}
       ${x.pending?'<span class="chip amber">Waiting to sync</span>':''}</div></div></button>`;
   const rp = findRep(/checklist/i);
