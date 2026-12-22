@@ -658,7 +658,7 @@ function render(){
   const h=S.home; if(!h || S.locked) return;
   if (h.user.isNew) return showName(render);
   const pendingChk = h.checklist.filter(c=>!c.done).length;
-  const tabs = [['home','Home',I.home,0],['checklist','Checklist',I.check,pendingChk],['tasks','Tasks',I.task,h.delegations.length],['fms','FMS',I.flow,h.fms.length],['dash','Dashboard',I.chart,0]];
+  const tabs = [['home','Home',I.home,0],['checklist','Checklist',I.check,pendingChk],['fms','FMS',I.flow,h.fms.length],['tasks','All Tasks',I.task,h.delegations.length],['dash','Dashboard',I.chart,0]];
   const view = {home:vHome, checklist:vChecklist, tasks:vTasks, fms:vFms, dash:vDash}[S.tab]();
   $('#app').innerHTML = `<div class="netbarwrap" id="netbar">${netBar()}</div>` + view + `<nav class="tabbar">${tabs.map(t=>`<button class="${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${t[2]}${t[3]?`<span class="badge">${t[3]>99?'99+':t[3]}</span>`:''}${t[1]}</button>`).join('')}</nav>`
     + (S.tab==='tasks' && h.user.inSheets ? `<button class="fab" onclick="assignSheet()" aria-label="Assign task">${I.plus}</button>` : '')
@@ -728,8 +728,8 @@ function vHome(){
     <div class="instslot">${installBar()}</div>
     <div class="stats">
       <button class="stat" onclick="go('checklist')">${ring(p,'#5F6B22')}<b>${done}/${total}</b><span>Checklist</span></button>
-      <button class="stat" onclick="go('tasks')"><div class="ico" style="background:#F6E6D6;color:#8F5A2C">${I.task}</div><b>${h.delegations.length}</b><span>Tasks</span></button>
       <button class="stat" onclick="go('fms')"><div class="ico" style="background:#E2EEF0;color:#3F7279">${I.flow}</div><b>${h.fms.length}</b><span>FMS steps</span></button>
+      <button class="stat" onclick="go('tasks')"><div class="ico" style="background:#F6E6D6;color:#8F5A2C">${I.task}</div><b>${h.delegations.length}</b><span>All Tasks</span></button>
     </div>
     <div class="sec"><h3>Up next</h3></div>
     ${next.length ? next.slice(0,6).map((n,i)=>`<button class="item" style="width:100%;text-align:left;animation-delay:${i*40}ms" onclick="go('${n.go}')"><div class="lead" style="background:${n.c[0]};color:${n.c[1]}">${n.l}</div><div class="body"><div class="t">${esc(n.t)}</div><div class="m">${n.m}</div></div></button>`).join('')
@@ -830,7 +830,7 @@ function tickSheet(id){
 /* ---------- TASKS (Delegation) ---------- */
 function vTasks(){
   const d=S.home.delegations;
-  return header('My Tasks', `${d.length} pending · ${d.filter(x=>x.overdue).length} overdue`) + `
+  return header('All Tasks', `${d.length} pending · ${d.filter(x=>x.overdue).length} overdue`) + `
   <main class="page" style="padding-top:16px">
     ${d.length ? d.map((x,i)=>`<div class="item" style="animation-delay:${i*30}ms;align-items:flex-start">
       <div class="lead" style="background:${x.overdue?'#FDE3D6':'#F6E6D6'};color:${x.overdue?'#C83C0A':'#8F5A2C'}">${sm(I.task)}</div>
@@ -957,7 +957,7 @@ function embedUrl(u){ return u.replace('/reporting/','/embed/reporting/').replac
 /* A Data Studio report inside the app (Dashboard, Checklist and FMS tabs) */
 function reportView(r){
   if (!r || !r.url) return `<div class="card empty"><div class="big">📊</div><b>Report link not added yet</b><div>MIS adds the Data Studio links in Config.gs (REPORTS).</div></div>`;
-  if (S.offline) return `<div class="card empty"><div class="big">📶</div><b>Report needs internet</b><div>Your tasks are still in the Checklist, Tasks and FMS tabs.</div></div>`;
+  if (S.offline) return `<div class="card empty"><div class="big">📶</div><b>Report needs internet</b><div>Your tasks are still in the Checklist, FMS and All Tasks tabs.</div></div>`;
   return `<div class="report" id="repslot" data-url="${esc(embedUrl(r.url))}" data-name="${esc(r.name)}"></div>
     <p class="demo-note" style="margin:12px 0 0">A task you mark done shows here in up to 15 minutes (Data Studio's own refresh time).</p>
     <button class="btn ghost" style="margin-top:12px" onclick="S.repV=(S.repV||0)+1;placeReport();toast('Loading the report again')">${sm(I.refresh)} Reload report</button>
