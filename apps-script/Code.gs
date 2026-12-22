@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-22';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-22b';   // shown at the backend link, so you can check which code is deployed
 function doGet() {
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
   return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n);
@@ -46,7 +46,10 @@ function api(action, payload, auth) {
     let lock = null;
     if (WRITE_ACTIONS.indexOf(action) >= 0) { lock = LockService.getScriptLock(); lock.waitLock(25000); }
     try {
-      return { ok: true, data: fn(user, payload) };
+      const data = fn(user, payload);
+      // Speed: keep this person's latest screen data for 1 minute (any change below refreshes it)
+      if (RETURNS_HOME_.indexOf(action) >= 0 && data && data.user) putHome_(user.email, data);
+      return { ok: true, data: data };
     } finally {
       if (lock) lock.releaseLock();
     }
@@ -56,7 +59,7 @@ function api(action, payload, auth) {
 }
 
 const ACTIONS = {
-  home: (u) => home_(u),
+  home: (u, p) => cachedHome_(u, p),
   register: register_,
   punch: punch_,
   tickChecklist: tickChecklist_,
@@ -136,8 +139,11 @@ function forget_(key, name) { delete TABLES_[key + '|' + name]; }
 
 // ---------------- People directory (email -> person) ----------------
 let DIR_ = null;
+const DIR_CACHE_ = 'dir_v1';
 function directory_() {
   if (DIR_) return DIR_;
+  // Speed: who-is-who is kept for 10 minutes instead of reading 5 tabs on every request
+  try { const c = CacheService.getScriptCache().get(DIR_CACHE_); if (c) { DIR_ = JSON.parse(c); return DIR_; } } catch (e) {}
   const dir = {};
   const put = (email, data) => {
     const e = low_(email); if (!e || e.indexOf('@') < 0) return;
@@ -192,6 +198,7 @@ function directory_() {
     p.dept = p.dept || 'Team ROBUST';
   });
   DIR_ = { byEmail: dir, attList: attList, delNames: delNames, blocked: blocked };
+  try { CacheService.getScriptCache().put(DIR_CACHE_, JSON.stringify(DIR_), 600); } catch (e) {}
   return DIR_;
 }
 function profile_(email) {
@@ -230,7 +237,7 @@ function register_(u, p) {
   const i = v.findIndex((r, k) => k > 0 && low_(r[0]) === u.email);
   if (i > 0) s.getRange(i + 1, 2, 1, 2).setValues([[name, dept]]);
   else s.appendRow([u.email, name, dept, new Date(), 'Active']);
-  DIR_ = null;
+  DIR_ = null; clearCaches_();
   return home_(profile_(u.email) || newUser_(u.email));
 }
 
@@ -289,6 +296,20 @@ function session_(auth) {
   if (newUsersOk_(s.e)) return newUser_(s.e);
   throw new Error('LOGIN: Your email was removed from the sheets');
 }
+
+// ---------------- Speed: short caches ----------------
+const RETURNS_HOME_ = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'fmsDone'];
+function homeKey_(email) { return 'home_' + Utilities.base64EncodeWebSafe(low_(email)).slice(0, 200); }
+function putHome_(email, data) { try { CacheService.getScriptCache().put(homeKey_(email), JSON.stringify(data), 60); } catch (e) {} }
+function cachedHome_(u, p) {
+  if (!(p && p.fresh)) {
+    try { const c = CacheService.getScriptCache().get(homeKey_(u.email)); if (c) return JSON.parse(c); } catch (e) {}
+  }
+  const h = home_(u); putHome_(u.email, h); return h;
+}
+/** Run after changing the sheets by hand if the app must show it at once (else it shows within 10 minutes) */
+function clearCaches_() { try { CacheService.getScriptCache().remove(DIR_CACHE_); } catch (e) {} }
+function clearAppCache() { clearCaches_(); Logger.log('App cache cleared'); }
 
 // ---------------- Home ----------------
 function home_(u) {

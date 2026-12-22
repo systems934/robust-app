@@ -285,6 +285,8 @@ const LS = {
 const ck = k => 'robust_'+k+'_'+(S.auth?S.auth.email:'');
 const RETURNS_HOME = ['home','punch','tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone'];
 const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone'];  // attendance needs internet
+// Speed: these update the screen at once and save to the sheet in the background
+const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','fmsDone'];
 class NetError extends Error {}
 
 async function rawCall(action, payload){
@@ -315,6 +317,7 @@ function cached(action){
   return null;
 }
 async function call(action, payload, quiet){
+  if (INSTANT.includes(action) && S.home && navigator.onLine !== false) { const h = queueAction(action, payload||{}, true); syncSoon(); return h; }
   setLoad(true);
   try{
     const res = await rawCall(action, payload);
@@ -340,9 +343,9 @@ async function call(action, payload, quiet){
 /* ----- offline queue ----- */
 const queue = () => LS.get(ck('queue'), []);
 const hhmm = d => String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
-function queueAction(action, payload){
+function queueAction(action, payload, online){
   const now = new Date();
-  const q = queue(); q.push({action, payload, at: now.toISOString()}); LS.set(ck('queue'), q);
+  const q = queue(); q.push({action, payload, at: now.toISOString(), online: !!online}); LS.set(ck('queue'), q);
   const h = S.home;
   if (action==='tickChecklist') { const c=h.checklist.find(x=>x.id===payload.taskId); if(c){ c.done=true; c.doneAt=hhmm(now); c.pending=true; } }
   if (action==='doneDelegation') h.delegations = h.delegations.filter(x=>x.id!==payload.taskId);
@@ -352,7 +355,7 @@ function queueAction(action, payload){
     if (S.board) S.board.pending = S.board.pending.filter(x=>!(x.orderId===payload.orderId && x.stepCode===payload.stepCode));
   }
   LS.set(ck('home'), {data:h, at:S.dataAt||Date.now()});
-  toast('Saved offline ✓ Will sync when internet is back');
+  if (!online) toast('Saved offline ✓ Will sync when internet is back');
   return h;
 }
 let syncing = false, syncT;
@@ -360,21 +363,25 @@ function syncSoon(){ clearTimeout(syncT); syncT = setTimeout(syncQueue, 300); }
 async function syncQueue(){
   if (syncing || !S.auth || S.locked || !queue().length || navigator.onLine === false) return;
   syncing = true; S.syncing = true; paintNet();
-  let sent = 0; const problems = [];
+  let sent = 0, offlineSent = 0, last = null; const problems = [];
   try {
     let q = queue();
     while (q.length) {
       const it = q[0]; let res;
       try { res = await rawCall(it.action, Object.assign({}, it.payload, {at: it.at})); } catch(e){ break; }
       if (!res.ok && !/^Already/i.test(res.error)) problems.push(res.error);
-      q.shift(); LS.set(ck('queue'), q); sent++;
+      if (res.ok && res.data && res.data.user) last = res.data;   // actions send back fresh screen data
+      q = queue(); q.shift(); LS.set(ck('queue'), q); sent++; if (!it.online) offlineSent++;
     }
   } finally { syncing = false; S.syncing = false; }
   if (sent) {
-    try { const h = await rawCall('home'); if (h.ok){ S.home = h.data; S.dataAt = Date.now(); S.offline = false; saveCache('home', h.data); S.dash = null; S.board = null; } } catch(e){}
-    if (problems.length) toast(problems.length+' offline action(s) could not be saved: '+problems[0], 'err');
-    else toast('Synced '+sent+' offline action'+(sent>1?'s':'')+' ✓', 'ok');
-    render();
+    if (!queue().length) {
+      try { if (!last || problems.length) { const h = await rawCall('home', {fresh:true}); if (h.ok) last = h.data; } } catch(e){}
+      if (last) { S.home = last; S.dataAt = Date.now(); S.offline = false; saveCache('home', last); S.dash = null; }
+    }
+    if (problems.length) toast(problems.length+' action(s) could not be saved: '+problems[0], 'err');
+    else if (offlineSent) toast('Synced '+offlineSent+' offline action'+(offlineSent>1?'s':'')+' ✓', 'ok');
+    if (!S.locked) render();
   } else paintNet();
 }
 window.addEventListener('online', ()=>{ S.offline=false; paintNet(); syncQueue(); });
@@ -386,7 +393,7 @@ function netBar(){
   if (!off && !n) return '';
   const d = S.dataAt ? new Date(S.dataAt) : null;
   const age = d ? (ymd(d)===ymd(new Date()) ? d.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}) : d.toLocaleDateString('en-IN',{day:'numeric',month:'short'})) : '';
-  const txt = S.syncing ? `Syncing ${n} action${n>1?'s':''}…` : off ? `Offline${n?' · '+n+' to sync':''}${age?' · data of '+age:''}` : `${n} action${n>1?'s':''} waiting to sync · tap to sync`;
+  const txt = S.syncing ? (off ? `Syncing ${n} action${n>1?'s':''}…` : 'Saving to sheet…') : off ? `Offline${n?' · '+n+' to sync':''}${age?' · data of '+age:''}` : `${n} action${n>1?'s':''} waiting to sync · tap to sync`;
   return `<button class="netbar ${off?'off':'wait'}" onclick="syncQueue()"><i></i>${esc(txt)}</button>`;
 }
 function paintNet(){ const el=$('#netbar'); if(el) el.innerHTML = netBar(); }
@@ -594,7 +601,7 @@ async function go(tab){
 async function refresh(){
   await syncQueue();
   try {
-    S.home = await call('home', {}, true);
+    S.home = await call('home', {fresh:true}, true);
     if (S.tab==='dash' && S.dashSeg==='team' && isAdmin()) S.dash = await call('dashboard', rangeDates(), true);
     if (S.tab==='fms' && isAdmin() && S.fmsSeg==='all') S.board = await call('fmsBoard', {}, true);
   } catch(e){}
@@ -715,7 +722,7 @@ function vChecklist(){
       <div class="chk ${x.done?'on':''}">${x.done?I.tick:''}</div>
       <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.auto?'<span class="chip">Auto by Check IN/OUT</span>':''}
       ${x.done?`<span class="chip green">Done ${esc(x.doneAt)}</span>`:x.overdue?`<span class="chip red">Was due ${niceDate(x.day)}</span>`:`<span class="chip brand">By ${niceTime(x.planned)}</span>`}
-      ${x.pending?'<span class="chip amber">Waiting to sync</span>':''}</div></div></button>`;
+      ${x.pending?`<span class="chip amber">${navigator.onLine===false?'Waiting to sync':'Saving…'}</span>`:''}</div></div></button>`;
   const rp = findRep(/checklist/i);
   const seg = rp ? `<div class="seg" style="margin-top:12px"><button class="${S.chkSeg!=='report'?'on':''}" onclick="S.chkSeg='tasks';render()">My tasks</button><button class="${S.chkSeg==='report'?'on':''}" onclick="S.chkSeg='report';render()">Report</button></div>` : '';
   const hd = header('Checklist', `${done} of ${today.length} done today${pend.length?' · '+pend.length+' pending from before':''}`, `<div class="pbar"><i style="width:${p}%"></i></div>` + seg);
@@ -741,7 +748,7 @@ function vTasks(){
     ${d.length ? d.map((x,i)=>`<div class="item" style="animation-delay:${i*30}ms;align-items:flex-start">
       <div class="lead" style="background:${x.overdue?'#fdecea':'#fff4e0'};color:${x.overdue?'#d6453d':'#b9770e'}">${sm(I.task)}</div>
       <div class="body"><div class="t" style="white-space:pre-line">${esc(x.task)}</div>
-        <div class="m"><span class="chip ${x.overdue?'red':'amber'}">${x.overdue?'Overdue':'Due'} ${niceDate(x.due)}</span>${x.revisions?`<span class="chip">${x.revisions} date change${x.revisions>1?'s':''}</span>`:''}${x.pending?'<span class="chip amber">Waiting to sync</span>':''}</div>
+        <div class="m"><span class="chip ${x.overdue?'red':'amber'}">${x.overdue?'Overdue':'Due'} ${niceDate(x.due)}</span>${x.revisions?`<span class="chip">${x.revisions} date change${x.revisions>1?'s':''}</span>`:''}${x.pending?`<span class="chip amber">${navigator.onLine===false?'Waiting to sync':'Saving…'}</span>`:''}</div>
         <div class="acts"><button class="btn sm ghost" onclick="doneTaskSheet('${esc(x.id)}')">${sm(I.tick,16)} Done</button><button class="btn sm plain" onclick="reviseSheet('${esc(x.id)}')">Change date</button></div></div></div>`).join('')
     : `<div class="card empty"><div class="big">✅</div><b>No pending tasks</b><div>Tap + to give a task to someone.</div></div>`}
   </main>`;
@@ -812,7 +819,7 @@ function fmsDoneSheet(orderId, code){
     document.querySelectorAll('#bsheet input[data-col]').forEach(i=>vals[i.dataset.col]=i.value);
     const miss=fields.find(fl=>fl.required && !vals[fl.col]); if(miss) return toast('Fill: '+miss.label,'err');
     $('#go').disabled=true;
-    try{ S.home=await call('fmsDone',{orderId, stepCode:code, fields:vals}); if(isAdmin() && !S.offline) S.board=await call('fmsBoard',{},true); S.dash=null; closeSheet(); vib(25); okToast('Step done ✔'); render(); }catch(e){ $('#go').disabled=false; }
+    try{ S.home=await call('fmsDone',{orderId, stepCode:code, fields:vals}); S.dash=null; closeSheet(); vib(25); okToast('Step done ✔'); render(); }catch(e){ $('#go').disabled=false; }
   };
 }
 
