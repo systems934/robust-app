@@ -239,6 +239,8 @@ input,select,textarea{font:inherit;color:inherit}
 .opt.on{border-color:var(--brand2);background:var(--brand-soft);color:var(--brand)}
 .report{background:#fff;border-radius:var(--r);overflow:hidden;box-shadow:0 6px 20px rgba(80,50,20,.06);height:calc(100vh - 290px);min-height:420px}
 .range{gap:6px}.range button{padding-left:11px;padding-right:11px}
+.donebtn{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;min-height:42px}
+.atthead{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;margin-bottom:10px}.atthead span{font-size:12.5px;color:var(--muted)}
 #rephost{position:absolute;display:none;z-index:2;min-height:0}
 .report iframe{width:100%;height:100%;border:0}
 .demo-note a{color:var(--brand2);font-weight:600}
@@ -416,6 +418,7 @@ async function syncQueue(){
     }
   } finally { syncing = false; S.syncing = false; }
   if (sent) {
+    S.repV = (S.repV||0)+1;
     if (!queue().length) {
       try { if (!last || problems.length) { const h = await rawCall('home', {fresh:true}); if (h.ok) last = h.data; } } catch(e){}
       if (last) { S.home = last; S.dataAt = Date.now(); netOk(); saveCache('home', last); S.dash = null; }
@@ -704,6 +707,7 @@ function vHome(){
         <div><b>${a.lastOut||'--:--'}</b><span>Last out</span></div>
         <div><b>${a.hours?a.hours+'h':'--'}</b><span>Hours</span></div>
       </div></div>`;
+  const attPage = h.config.attendanceUrl ? `<button class="btn ghost" style="margin:10px 0 14px" onclick="openLink('${esc(h.config.attendanceUrl)}')">${sm(I.ext)} Open attendance page</button>` : '';
   const overdueDel = h.delegations.filter(d=>d.overdue);
   const next = [
     ...overdueDel.map(d=>({t:d.task, m:`<span class="chip red">Overdue · ${niceDate(d.due)}</span>`, go:'tasks', c:['#FDE3D6','#C83C0A'], l:'!'})),
@@ -719,7 +723,8 @@ function vHome(){
   <main class="page lift">
     ${isDemo()?'<div class="card hint"><b>Demo mode</b> · sample data. The app is not connected to the ROBUST sheets yet.</div>':''}
     ${!u.inSheets && u.role!=='admin'?`<div class="card hint">Your email <b>${esc(u.email)}</b> is not in the ROBUST sheets yet, so no tasks show. Ask MIS to add it to the <b>Doer List</b>; your tasks then show here.</div>`:''}
-    ${attCard}
+    <div class="card atthead"><b>Attendance</b><span>Office Check IN / OUT</span></div>
+    ${attCard}${attPage}
     <div class="instslot">${installBar()}</div>
     <div class="stats">
       <button class="stat" onclick="go('checklist')">${ring(p,'#5F6B22')}<b>${done}/${total}</b><span>Checklist</span></button>
@@ -800,18 +805,18 @@ function profileSheet(){
 function vChecklist(){
   const c=S.home.checklist, today=c.filter(x=>x.day===S.home.today), done=today.filter(x=>x.done).length, p=pct(done,today.length);
   const pend=c.filter(x=>x.overdue), list=[...today].sort((a,b)=>a.done-b.done);
-  const row=(x,i)=>`<button class="item ${x.done?'done':''}" style="width:100%;text-align:left;animation-delay:${i*25}ms" onclick="${x.done?'':x.auto?`toast('This is ticked by Check IN / OUT on the Home screen')`:`tickSheet('${esc(x.id)}')`}">
-      <div class="chk ${x.done?'on':''}">${x.done?I.tick:''}</div>
+  const row=(x,i)=>`<div class="item ${x.done?'done':''}" style="animation-delay:${Math.min(i,12)*25}ms">
       <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.auto?'<span class="chip">Auto by Check IN/OUT</span>':''}
       ${x.done?`<span class="chip green">Done ${esc(x.doneAt)}</span>`:x.overdue?`<span class="chip red">Was due ${niceDate(x.day)}</span>`:`<span class="chip brand">By ${niceTime(x.planned)}</span>`}
-      ${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div></div></button>`;
+      ${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div></div>
+      ${x.done?`<div class="chk on">${I.tick}</div>`:x.auto?'':`<button class="btn sm donebtn" onclick="tickSheet('${esc(x.id)}')" aria-label="Done: ${esc(x.task)}">${sm(I.tick,16)} Done</button>`}</div>`;
   const rp = findRep(/checklist/i);
-  const seg = rp ? `<div class="seg" style="margin-top:12px"><button class="${S.chkSeg!=='report'?'on':''}" onclick="S.chkSeg='tasks';render()">My tasks</button><button class="${S.chkSeg==='report'?'on':''}" onclick="S.chkSeg='report';render()">Report</button></div>` : '';
+  const seg = rp ? `<div class="seg" style="margin-top:12px"><button class="${S.chkSeg!=='report'?'on':''}" onclick="S.chkSeg='tasks';render()">My tasks${c.some(x=>!x.done)?` (${c.filter(x=>!x.done).length})`:''}</button><button class="${S.chkSeg==='report'?'on':''}" onclick="S.chkSeg='report';render()">Report</button></div>` : '';
   const hd = header('Checklist', `${done} of ${today.length} done today${pend.length?' · '+pend.length+' pending from before':''}`, `<div class="pbar"><i style="width:${p}%"></i></div>` + seg);
   if (rp && S.chkSeg==='report') return hd + `<main class="page" style="padding-top:16px">${reportView(rp)}</main>`;
   return hd + `
   <main class="page" style="padding-top:16px">
-    ${pend.length?`<div class="sec" style="margin-top:4px"><h3 style="color:var(--red)">Pending from earlier</h3></div>${pend.map(row).join('')}<div class="sec"><h3>Today</h3></div>`:''}
+    ${pend.length?`<div class="sec" style="margin-top:4px"><h3 style="color:var(--red)">Pending</h3><span class="muted" style="font-size:13px">${pend.length} from before today</span></div>${pend.map(row).join('')}<div class="sec"><h3>Today</h3></div>`:''}
     ${list.length ? list.map(row).join('') : `<div class="card empty"><div class="big">📋</div><b>No checklist today</b><div>Nothing is planned for you today.</div></div>`}
   </main>`;
 }
@@ -864,13 +869,13 @@ function fmsItem(f,i,all){
       <div class="m"><b style="color:var(--ink)">${esc(f.customer)}</b><span>${esc(f.orderId)}</span></div>
       <div class="m"><span class="chip ${f.delayed?'red':'brand'}">${f.delayed?'Delayed '+f.delayHrs+'h':'By '+niceDate(f.planned)}</span>${f.zone?`<span>${esc(f.zone)}</span>`:''}${f.mode?`<span>· ${esc(f.mode)}</span>`:''}${all?`<span>· ${esc(f.doerName)}</span>`:''}</div>
       ${f.how?`<div class="m">${esc(f.how)}</div>`:''}
-      ${(!all || isAdmin()) ? `<div class="acts"><button class="btn sm ghost" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}')">${sm(I.tick,16)} Done</button></div>`:''}
+      ${(!all || isAdmin()) ? `<div class="acts"><button class="btn sm donebtn" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}')">${sm(I.tick,16)} Done</button></div>`:''}
     </div></div>`;
 }
 function vFms(){
   const mine=S.home.fms, adm=isAdmin();
   const rp = findRep(/fms|o2d/i);
-  const seg = (adm || rp) ? `<div class="seg"><button class="${S.fmsSeg==='mine'?'on':''}" onclick="S.fmsSeg='mine';render()">My steps</button>${adm?`<button class="${S.fmsSeg==='all'?'on':''}" onclick="S.fmsSeg='all';go('fms')">All orders</button>`:''}${rp?`<button class="${S.fmsSeg==='report'?'on':''}" onclick="S.fmsSeg='report';render()">Report</button>`:''}</div>` : '';
+  const seg = (adm || rp) ? `<div class="seg"><button class="${S.fmsSeg==='mine'?'on':''}" onclick="S.fmsSeg='mine';render()">My tasks${mine.length?` (${mine.length})`:''}</button>${adm?`<button class="${S.fmsSeg==='all'?'on':''}" onclick="S.fmsSeg='all';go('fms')">All orders</button>`:''}${rp?`<button class="${S.fmsSeg==='report'?'on':''}" onclick="S.fmsSeg='report';render()">Report</button>`:''}</div>` : '';
   let body;
   if (rp && S.fmsSeg==='report') {
     body = reportView(rp);
@@ -954,7 +959,9 @@ function reportView(r){
   if (!r || !r.url) return `<div class="card empty"><div class="big">📊</div><b>Report link not added yet</b><div>MIS adds the Data Studio links in Config.gs (REPORTS).</div></div>`;
   if (S.offline) return `<div class="card empty"><div class="big">📶</div><b>Report needs internet</b><div>Your tasks are still in the Checklist, Tasks and FMS tabs.</div></div>`;
   return `<div class="report" id="repslot" data-url="${esc(embedUrl(r.url))}" data-name="${esc(r.name)}"></div>
-    <button class="btn ghost" style="margin-top:12px" onclick="openLink('${esc(r.url)}')">${sm(I.ext)} Open full report</button>
+    <p class="demo-note" style="margin:12px 0 0">A task you mark done shows here in up to 15 minutes (Data Studio's own refresh time).</p>
+    <button class="btn ghost" style="margin-top:12px" onclick="S.repV=(S.repV||0)+1;placeReport();toast('Loading the report again')">${sm(I.refresh)} Reload report</button>
+    <button class="btn ghost" style="margin-top:10px" onclick="openLink('${esc(r.url)}')">${sm(I.ext)} Open full report</button>
     <p class="demo-note">Report not loading? Tap "Open full report" and sign in with ${esc(S.home.user.email)}.</p>`;
 }
 function placeReport(){
@@ -965,6 +972,8 @@ function placeReport(){
   let f=[...host.children].find(x=>x.dataset.url===slot.dataset.url);
   if (!f) { f=document.createElement('iframe'); f.dataset.url=f.src=slot.dataset.url; f.title=slot.dataset.name+' report'; f.allowFullscreen=true;
     f.setAttribute('sandbox','allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-storage-access-by-user-activation'); host.appendChild(f); }
+  // something was saved since this report was loaded: load it again
+  if (f.dataset.v !== String(S.repV||0)) { if (f.dataset.v !== undefined) f.src = f.dataset.url; f.dataset.v = String(S.repV||0); }
   f.style.display='block';
   let x=0,y=0; for (let e=slot; e; e=e.offsetParent) { x+=e.offsetLeft; y+=e.offsetTop; }
   Object.assign(host.style,{display:'block',left:x+'px',top:y+'px',width:slot.offsetWidth+'px',height:slot.offsetHeight+'px'});

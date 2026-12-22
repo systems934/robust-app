@@ -44,13 +44,19 @@ const CONFIG = {
   LOGIN_OTP: true,            // email a 6-digit code on first login on a phone
   SESSION_DAYS: 180,          // stay logged in on a phone this long (the app PIN is asked every time it opens)
 
-  // Punching IN/OUT also ticks these checklist tasks for the day
+  // Your own attendance web page: "Open attendance page" button on Home. '' = no button
+  ATTENDANCE_PAGES: {
+    admin: '',
+    staff: ''
+  },
   ATTENDANCE_SELFIE: false,   // true = Check IN / OUT also takes a selfie (camera). false = location only
-  ATTENDANCE_TICKS_CHECKLIST: true,
+  // Attendance (Check IN / OUT on Home) and the checklist's "Attendance - LOG IN / LOG OUT" tasks are separate:
+  // each is done by hand in its own place. true = Check IN / OUT also ticks those checklist tasks.
+  ATTENDANCE_TICKS_CHECKLIST: false,
   ATTENDANCE_TASK_IN: 'Attendance - LOG IN',
   ATTENDANCE_TASK_OUT: 'Attendance - LOG OUT',
 
-  CHECKLIST_PENDING_DAYS: 30, // show unfinished checklist tasks from the last N days
+  CHECKLIST_PENDING_DAYS: 365, // show unfinished checklist tasks from the last N days (365 = the same pending list as the report)
 
   // Extra answers some FMS steps need (written to these columns of the O2D "Data" tab)
   FMS_STEP_FIELDS: {

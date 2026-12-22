@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-22e';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-22f';   // shown at the backend link, so you can check which code is deployed
 function doGet() {
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
   return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n);
@@ -388,7 +388,9 @@ function home_(u) {
   const reports = (CONFIG.REPORTS || []).filter(mine).map(x => ({ name: x.name, url: u.role === 'admin' ? full(x) : fill(x.url) }));
   if (!reports.length && CONFIG.REPORT_URL) reports.push({ name: 'My report', url: fill(CONFIG.REPORT_URL) });
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
-  const cfg = { reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} };
+  // The company's own attendance page: a different one for admin and staff (empty = no button)
+  const pages = CONFIG.ATTENDANCE_PAGES || {}, attUrl = str_(u.role === 'admin' ? pages.admin : pages.staff);
+  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} };
   // New email: ask the name first
   if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
@@ -530,7 +532,7 @@ function chkRows_(from, to) {
 /** Everyone's tasks for today + unfinished ones of the last days */
 function chkSnap_() {
   return snap_('chk', () => {
-    const key = today_(), from = day_(new Date(Date.now() - (CONFIG.CHECKLIST_PENDING_DAYS || 30) * 864e5)), c = chkHead_().c;
+    const key = today_(), from = day_(new Date(Date.now() - (CONFIG.CHECKLIST_PENDING_DAYS || 365) * 864e5)), c = chkHead_().c;
     return chkRows_(from, key).map(r => ({ e: chkEmail_(c, r), id: str_(r[c.id]), t: str_(r[c.task]), f: freqName_(r[c.freq]), p: dt_(r[c.planned]), d: day_(r[c.planned]),
       a: str_(r[c.actual]) ? hm_(r[c.actual]) || '-' : '' })).filter(x => x.d === key || !x.a);
   });
@@ -706,6 +708,9 @@ function fmsDone_(u, p) {
     row[ci] = f.type === 'number' && val !== '' ? Number(val) : val;
   });
   data.appendRow(row);
+  // Some old order rows have no formula in "Actual": then the time is written there too, so the FMS sheet and report show it
+  const cell = tab_('o2d', 'FMS').getRange(item._row, item._ac + 1);
+  if (!cell.getFormula()) cell.setValue(row[2]);
   const s = fmsSnap_(); s.open = s.open.filter(x => x !== item);
   cache_().remove('sn_fms_' + today_()); cache_().put('snv_fms', Utilities.getUuid(), 21600);   // others read the sheet again: the next step opens there
   return home_(u);

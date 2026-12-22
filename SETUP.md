@@ -80,14 +80,15 @@ After any Config change: **Deploy → Manage deployments → ✏ → New version
 ## Offline
 
 - **Checklist, Tasks and FMS** work without internet. Actions are saved on the phone and synced automatically, with the time they were really done (up to 72 h back).
-- **Check IN / OUT needs internet.** As in the attendance brief, the time comes from Google's server and the selfie is uploaded at once.
+- **Check IN / OUT needs internet.** As in the attendance brief, the time comes from Google's server.
 - The app opens offline with the last saved data and shows a grey **Offline** bar.
 
 ## Good to know
 
-- Punching **IN** also ticks that day's `Attendance - LOG IN` checklist task.
-  Punching **OUT** ticks `Attendance - LOG OUT` only within an hour of its planned time, so lunch breaks don't count.
-  To switch this off, set `ATTENDANCE_TICKS_CHECKLIST: false`.
+- **Attendance and the checklist are separate.** Check IN / OUT on Home writes only to the attendance sheet.
+  The checklist's `Attendance - LOG IN` / `LOG OUT` tasks are ticked by hand in the Checklist tab, like any other task.
+  To join them again (a punch also ticks the task), set `ATTENDANCE_TICKS_CHECKLIST: true`.
+- `ATTENDANCE_PAGES` in Config.gs puts your own attendance web page on Home, with a different link for admin and staff.
 - Staff never see "Late". It shows only in the admin **Team today** view, as in the brief. Late time comes from `LateAfter` in the attendance **Settings** tab.
 - The existing **8 PM auto check-out** trigger keeps working; the app reads its AUTO-OUT rows.
 - The old attendance link (name + PIN) keeps working alongside the app.
