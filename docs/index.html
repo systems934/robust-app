@@ -238,12 +238,15 @@ input,select,textarea{font:inherit;color:inherit}
 .opt{padding:11px 20px;border-radius:12px;border:1.5px solid var(--line);font-weight:600;background:#FFFCF8}
 .opt.on{border-color:var(--brand2);background:var(--brand-soft);color:var(--brand)}
 .report{background:#fff;border-radius:var(--r);overflow:hidden;box-shadow:0 6px 20px rgba(80,50,20,.06);height:calc(100vh - 290px);min-height:420px}
+.range{gap:6px}.range button{padding-left:11px;padding-right:11px}
+#rephost{position:absolute;display:none;z-index:2;min-height:0}
 .report iframe{width:100%;height:100%;border:0}
 .demo-note a{color:var(--brand2);font-weight:600}
 </style>
 </head>
 <body>
 <div id="app"></div>
+<div id="rephost" class="report"></div>
 <div class="topload" id="topload"></div>
 <div class="toast" id="toast"></div>
 <div class="scrim hidden" id="scrim"></div>
@@ -326,6 +329,7 @@ async function rawCall(action, payload){
         const r = await fetch(window.API_URL, { method:'POST', signal:ctl.signal, headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, payload:payload||{}, auth:S.auth}) });
         const res = await r.json();                      // Google sometimes sends an error page instead: also caught below
         if (!res.ok && !LOGIN_ACTIONS.includes(action) && BUSY.test(res.error||'')) throw new Error(res.error);
+        if (res.ms) S.ms = res.ms;
         return res;
       } catch(e){ err = e; } finally { clearTimeout(tm); }
       if (ctl.signal.aborted) break;                     // already waited long enough
@@ -342,12 +346,10 @@ function saveCache(action, data){
   const at = Date.now();
   if (RETURNS_HOME.includes(action)) LS.set(ck('home'), {data, at});
   if (action==='fmsBoard') LS.set(ck('board'), {data, at});
-  if (action==='dashboard') LS.set(ck('dash_'+S.range), {data, at});
 }
 function cached(action){
   if (RETURNS_HOME.includes(action)) return LS.get(ck('home'));
   if (action==='fmsBoard') return LS.get(ck('board'));
-  if (action==='dashboard') return LS.get(ck('dash_'+S.range));
   return null;
 }
 async function call(action, payload, quiet){
@@ -401,7 +403,7 @@ async function syncQueue(){
   syncing = true;
   if (S.offline) { if (!(await hasInternet())) { syncing = false; return; } S.offline = false; }
   S.syncing = true; paintNet();
-  let sent = 0, offlineSent = 0, last = null; const problems = [];
+  let sent = 0, offlineSent = 0, last = null, fmsSent = false; const problems = [];
   try {
     let q = queue();
     while (q.length) {
@@ -410,7 +412,7 @@ async function syncQueue(){
       if (!res.ok && /^LOGIN:/.test(res.error)) break;     // keep it; it is sent after the next login
       if (!res.ok && !/^Already/i.test(res.error)) problems.push(res.error);
       if (res.ok && res.data && res.data.user) last = res.data;   // actions send back fresh screen data
-      q = queue(); q.shift(); LS.set(ck('queue'), q); sent++; if (!it.online) offlineSent++;
+      q = queue(); q.shift(); LS.set(ck('queue'), q); sent++; if (!it.online) offlineSent++; if (it.action==='fmsDone') fmsSent = true;
     }
   } finally { syncing = false; S.syncing = false; }
   if (sent) {
@@ -421,6 +423,7 @@ async function syncQueue(){
     if (problems.length) toast(problems.length+' action(s) could not be saved: '+problems[0], 'err');
     else if (offlineSent) toast('Synced '+offlineSent+' offline action'+(offlineSent>1?'s':'')+' ✓', 'ok');
     if (!S.locked) render();
+    if (fmsSent && !queue().length) setTimeout(()=>{ if (S.auth && S.home) refreshQuiet(); }, 5000);
   } else paintNet();
 }
 /* Check again by itself: when the phone says something changed, when the app is opened again, and every 10 s while there is a problem */
@@ -474,8 +477,17 @@ function ring(p, color){ const r=19, c=2*Math.PI*r, off=c*(1-p/100);
 function niceDate(d){ if(!d) return ''; const x=new Date(String(d).replace(' ','T')); if(isNaN(x)) return d; return x.toLocaleDateString('en-IN',{day:'numeric',month:'short'}) + (String(d).length>10 ? ', '+x.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}) : ''); }
 function niceTime(d){ const x=new Date(String(d).replace(' ','T')); return isNaN(x)?'':x.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}); }
 function greet(){ const h=new Date().getHours(); return h<12?'Good morning':h<17?'Good afternoon':'Good evening'; }
+/* Location: use the first fix within 100 m; after 8 s take the best one so far */
 function getPos(){ return new Promise(res=>{ if(!navigator.geolocation) return res({});
-  navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy}), err=>res({err:err.code}), {enableHighAccuracy:true,timeout:15000,maximumAge:0}); }); }
+  let best=null, id=null, done=false, err=null;
+  const end = x => { if(done) return; done=true; clearTimeout(t8); clearTimeout(t20); if(id!=null) navigator.geolocation.clearWatch(id); res(x); };
+  const got = p => { const x={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy}; if(!best||x.acc<best.acc) best=x; if(x.acc<=100||late) end(best); };
+  let late=false;
+  const t8 = setTimeout(()=>{ late=true; if(best) end(best); }, 8000), t20 = setTimeout(()=>end(best||{err:err||3}), 20000);
+  const bad = e => { err=e.code; if(e.code===1) end({err:1}); };
+  navigator.geolocation.getCurrentPosition(got, bad, {enableHighAccuracy:false,timeout:15000,maximumAge:30000});
+  if(!done) id = navigator.geolocation.watchPosition(got, bad, {enableHighAccuracy:true,timeout:15000,maximumAge:0});
+}); }
 function openLink(u){ window.open(u, '_blank', 'noopener'); }
 
 /* ================= PIN (app lock, checked on this phone) ================= */
@@ -637,8 +649,8 @@ async function logout(force){
 
 /* ================= RENDER ================= */
 function isAdmin(){ return S.home && S.home.user.role==='admin'; }
-function enterApp(){ S.tab = S.tab || 'home'; render(); refreshQuiet(); }
-async function refreshQuiet(force){ try { S.home = await call('home', {}, true); if(S.locked) return; if (!force && $('.report iframe')) paintNet(); else render(); } catch(e){ paintNet(); } }   // do not reload a report someone is reading
+function enterApp(){ S.tab = S.tab || 'home'; render(); refreshQuiet().then(()=>{ if (isAdmin() && !(S.tab==='dash' && S.dashSeg==='team')) setTimeout(()=>{ if (S.auth && !S.locked) loadDash(); }, 800); }); }
+async function refreshQuiet(force){ try { S.home = await call('home', {}, true); if(S.locked) return; render(); } catch(e){ paintNet(); } }
 function render(){
   const h=S.home; if(!h || S.locked) return;
   if (h.user.isNew) return showName(render);
@@ -653,8 +665,8 @@ function render(){
 async function go(tab){
   S.tab=tab; window.scrollTo(0,0); vib(8);
   try {
-    if (tab==='dash' && isAdmin() && S.dashSeg==='team' && !S.dash) { render(); S.dash = await call('dashboard', rangeDates()); }
-    if (tab==='fms' && isAdmin() && S.fmsSeg==='all' && !S.board) { render(); S.board = await call('fmsBoard', {}, true); }
+    if (tab==='dash' && isAdmin() && S.dashSeg==='team') return loadDash();
+    if (tab==='fms' && isAdmin() && S.fmsSeg==='all') { S.board = S.board || (cached('fmsBoard')||{}).data; render(); S.board = await call('fmsBoard', {}, true); }
   } catch(e){}
   render();
 }
@@ -662,8 +674,8 @@ async function refresh(){
   await syncQueue();
   try {
     S.home = await call('home', {fresh:true}, true);
-    if (S.tab==='dash' && S.dashSeg==='team' && isAdmin()) S.dash = await call('dashboard', rangeDates(), true);
-    if (S.tab==='fms' && isAdmin() && S.fmsSeg==='all') S.board = await call('fmsBoard', {}, true);
+    if (S.tab==='dash' && S.dashSeg==='team' && isAdmin()) await loadDash(true);
+    if (S.tab==='fms' && isAdmin() && S.fmsSeg==='all') S.board = await call('fmsBoard', {fresh:true}, true);
   } catch(e){}
   render(); toast(S.offline ? "You're offline · showing saved data" : S.slow ? 'Google Sheets is slow · showing saved data' : 'Updated', S.offline||S.slow ? '' : 'ok');
 }
@@ -781,7 +793,7 @@ function profileSheet(){
   ${u.appUser && !u.inSheets ? '<button class="btn ghost" style="margin-bottom:10px" onclick="closeSheet();setTimeout(()=>showName(),250)">Change my name</button>' : ''}
   <button class="menuitem" onclick="closeSheet();refresh()">${sm(I.refresh,22)} Refresh data</button>
   <button class="menuitem" onclick="closeSheet();setPin()">${sm(I.lock,22)} Change PIN</button>
-  <button class="menuitem" style="color:var(--red)" onclick="logout()">${sm(I.out,22)} Log out</button>`);
+  <button class="menuitem" style="color:var(--red)" onclick="logout()">${sm(I.out,22)} Log out</button>${S.ms?`<p class="demo-note">Google Sheets answered in ${(S.ms/1000).toFixed(1)} s</p>`:''}`);
 }
 
 /* ---------- CHECKLIST ---------- */
@@ -901,17 +913,64 @@ function rangeDates(){
   if (S.range==='month') return {from:ymd(new Date(n.getFullYear(),n.getMonth(),1)),to:ymd(n)};
   return {from:ymd(mon),to:ymd(n)};
 }
-async function setRange(r){ const old=S.range; S.range=r; S.dash=null; render(); try{ S.dash=await call('dashboard',rangeDates()); }catch(e){ S.range=old; S.dash=(cached('dashboard')||{}).data||null; } render(); }
-async function setDashSeg(s){ S.dashSeg=s; if(s==='team' && !S.dash){ render(); try{ S.dash=await call('dashboard',rangeDates()); }catch(e){} } render(); }
+/* Scores for Today / This week / Last week / This month come together, are kept on the phone and update behind,
+   so changing the period does not wait for the sheets */
+let dashP = null;
+const DASH_RANGES = ['today','week','lastweek','month'];
+function allRanges(){ const keep=S.range, o={}; DASH_RANGES.forEach(r=>{ S.range=r; o[r]=rangeDates(); }); S.range=keep; return o; }
+function dashPick(){
+  const c = LS.get(ck('dashall')); if (!c || c.day !== ymd(new Date()) || !c.mis[S.range]) return null;
+  return Object.assign({}, c.base, c.span[S.range], {mis:c.mis[S.range], at:c.at});
+}
+function dashSave(d, range){
+  const day = ymd(new Date()), at = Date.now();
+  if (d.base) return LS.set(ck('dashall'), {day, at, base:d.base, mis:d.mis, span:d.span});
+  const c = LS.get(ck('dashall')), old = c && c.day===day ? c : {mis:{},span:{}};      // older backend: one period at a time
+  old.mis[range]=d.mis; old.span[range]={from:d.from,to:d.to}; LS.set(ck('dashall'), {day, at, base:Object.assign({}, d, {mis:undefined}), mis:old.mis, span:old.span});
+}
+function onTeam(){ return S.tab==='dash' && S.dashSeg==='team' && !S.locked && isAdmin(); }
+async function loadDash(fresh){
+  if (!isAdmin()) return;
+  const clean = !!S.dash;                       // null = something was saved since
+  S.dash = dashPick();
+  if (clean && !fresh && S.dash && Date.now()-S.dash.at < 60000) { if (onTeam()) render(); return; }
+  const range = S.range;
+  if (!dashP) {
+    S.dashErr = false;
+    const go1 = call('dashboard', Object.assign({ranges:allRanges(), fresh:!!fresh}, rangeDates()), true).then(d=>dashSave(d, range)).catch(()=>{ S.dashErr = true; });
+    dashP = go1.finally(()=>{ dashP = null; });
+  }
+  if (onTeam()) render();
+  await dashP;
+  const now = dashPick();
+  if (!now && !S.dashErr && range!==S.range) return loadDash();       // period changed while an older backend was answering
+  S.dash = now; if (onTeam()) render();
+}
+function setRange(r){ S.range=r; S.dash=dashPick(); const c=S.dash; if (c && Date.now()-c.at<60000) return render(); return loadDash(); }
+function setDashSeg(s){ S.dashSeg=s; if (s==='team') return loadDash(); render(); }
 function embedUrl(u){ return u.replace('/reporting/','/embed/reporting/').replace('/embed/embed/','/embed/'); }
 /* A Data Studio report inside the app (Dashboard, Checklist and FMS tabs) */
 function reportView(r){
   if (!r || !r.url) return `<div class="card empty"><div class="big">📊</div><b>Report link not added yet</b><div>MIS adds the Data Studio links in Config.gs (REPORTS).</div></div>`;
   if (S.offline) return `<div class="card empty"><div class="big">📶</div><b>Report needs internet</b><div>Your tasks are still in the Checklist, Tasks and FMS tabs.</div></div>`;
-  return `<div class="report"><iframe src="${esc(embedUrl(r.url))}" title="${esc(r.name)} report" allowfullscreen sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-storage-access-by-user-activation"></iframe></div>
+  return `<div class="report" id="repslot" data-url="${esc(embedUrl(r.url))}" data-name="${esc(r.name)}"></div>
     <button class="btn ghost" style="margin-top:12px" onclick="openLink('${esc(r.url)}')">${sm(I.ext)} Open full report</button>
     <p class="demo-note">Report not loading? Tap "Open full report" and sign in with ${esc(S.home.user.email)}.</p>`;
 }
+function placeReport(){
+  const slot=$('#repslot'), host=$('#rephost');
+  if (!S.auth) host.innerHTML='';
+  [...host.children].forEach(f=>f.style.display='none');
+  if (!slot || S.locked) { host.style.display='none'; return; }
+  let f=[...host.children].find(x=>x.dataset.url===slot.dataset.url);
+  if (!f) { f=document.createElement('iframe'); f.dataset.url=f.src=slot.dataset.url; f.title=slot.dataset.name+' report'; f.allowFullscreen=true;
+    f.setAttribute('sandbox','allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-storage-access-by-user-activation'); host.appendChild(f); }
+  f.style.display='block';
+  let x=0,y=0; for (let e=slot; e; e=e.offsetParent) { x+=e.offsetLeft; y+=e.offsetTop; }
+  Object.assign(host.style,{display:'block',left:x+'px',top:y+'px',width:slot.offsetWidth+'px',height:slot.offsetHeight+'px'});
+}
+new MutationObserver(placeReport).observe($('#app'),{childList:true,subtree:true});
+window.addEventListener('resize', placeReport);
 const findRep = re => (S.home.config.reports||[]).find(r => re.test(r.name));
 function vDash(){
   const cf=S.home.config, adm=isAdmin();
@@ -925,8 +984,9 @@ function vDash(){
     return header('Dashboard', 'Your Data Studio reports', seg + repTabs) + `<main class="page" style="padding-top:16px">${body}${linkBtns}</main>`;
   }
   const ranges=[['today','Today'],['week','This week'],['lastweek','Last week'],['month','This month']];
-  const hdr = header('Dashboard', S.dash?`Scores ${niceDate(S.dash.from)} – ${niceDate(S.dash.to)}`:'Loading…', seg + `<div class="range">${ranges.map(r=>`<button class="${S.range===r[0]?'on':''}" onclick="setRange('${r[0]}')">${r[1]}</button>`).join('')}</div>`);
+  const hdr = header('Dashboard', S.dash?`Scores ${niceDate(S.dash.from)} – ${niceDate(S.dash.to)} · ${dashP?'updating…':'at '+new Date(S.dash.at).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})}`:'Loading…', seg + `<div class="range">${ranges.map(r=>`<button class="${S.range===r[0]?'on':''}" onclick="setRange('${r[0]}')">${r[1]}</button>`).join('')}</div>`);
   const d=S.dash;
+  if (!d && S.dashErr && !dashP) return hdr + `<main class="page" style="padding-top:16px"><div class="card empty"><b>Scores did not load</b><div>Google Sheets did not answer.</div><button class="btn" style="margin-top:12px" onclick="loadDash()">Try again</button></div></main>`;
   if (!d) return hdr + `<main class="page" style="padding-top:16px"><div class="kpis">${'<div class="skel" style="height:104px"></div>'.repeat(4)}</div><div class="skel" style="height:180px;margin-top:14px"></div></main>`;
   const A=d.attendance, inNow=A.filter(x=>x.status==='In office').length, came=A.filter(x=>x.status!=='No entry').length, late=A.filter(x=>x.late), none=A.filter(x=>x.status==='No entry'), auto=A.filter(x=>x.auto);
   const cp=pct(d.checklist.done,d.checklist.due), fd=d.fms.pending.filter(x=>x.delayed).length;
@@ -1019,8 +1079,8 @@ const Demo = (()=>{
 (async function boot(){
   if ('serviceWorker' in navigator && (location.protocol==='https:'||location.hostname==='localhost') && !(window.google&&google.script)) navigator.serviceWorker.register('sw.js').catch(()=>{});
   const hideSplash = () => { const sp=$('#splash'); if(!sp) return; sp.style.opacity='0'; setTimeout(()=>sp.remove(),400); };
-  await new Promise(r=>setTimeout(r,600));
   const saved = LS.get('robust_auth');
+  if (!saved) await new Promise(r=>setTimeout(r,500));
   if (saved && saved.token) {
     S.auth = saved;
     const c = LS.get(ck('home')); if (c) { S.home = c.data; S.dataAt = c.at; }

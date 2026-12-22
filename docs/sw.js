@@ -1,5 +1,5 @@
 // Caches the app shell so it opens instantly; data always comes live from Google Sheets.
-const CACHE = 'robust-v14';
+const CACHE = 'robust-v15';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png',
   './brand/robust-logo-light.png', './brand/r-mark-light.png', './brand/blobs.svg',
   './fonts/poppins-latin-400-normal.woff2', './fonts/poppins-latin-500-normal.woff2', './fonts/poppins-latin-600-normal.woff2', './fonts/poppins-latin-700-normal.woff2'];
@@ -8,5 +8,13 @@ self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Pr
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return; // API calls go straight to network
-  e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request)));
+  if (u.search && e.request.mode !== 'navigate') return;
+  // Open from the phone at once; fetch the newest copy behind for the next open
+  const key = e.request.mode === 'navigate' ? './index.html' : e.request;
+  e.respondWith(caches.open(CACHE).then(async c => {
+    const hit = await c.match(key);
+    const net = fetch(e.request).then(r => { if (r.ok) c.put(key, r.clone()); return r; });
+    if (hit) { e.waitUntil(net.catch(() => {})); return hit; }
+    return net;
+  }));
 });

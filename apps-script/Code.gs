@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-22d';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-22e';   // shown at the backend link, so you can check which code is deployed
 function doGet() {
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
   return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n);
@@ -20,12 +20,14 @@ function doGet() {
 
 function doPost(e) {
   let res;
+  const t0 = Date.now();
   try {
     const body = JSON.parse(e.postData.contents || '{}');
     res = api(body.action, body.payload, body.auth);
   } catch (err) {
     res = { ok: false, error: 'Bad request: ' + err.message };
   }
+  res.ms = Date.now() - t0;   // how long the sheets took (shown in the app under your profile)
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -51,8 +53,7 @@ function api(action, payload, auth) {
       if (rid && CacheService.getScriptCache().get(rid)) return { ok: true, data: home_(user) };
       const data = fn(user, payload);
       if (rid) CacheService.getScriptCache().put(rid, '1', 21600);
-      // Speed: keep this person's latest screen data for 1 minute (any change below refreshes it)
-      if (RETURNS_HOME_.indexOf(action) >= 0 && data && data.user) putHome_(user.email, data);
+      if (lock) snapSaved_('dash');
       return { ok: true, data: data };
     } finally {
       if (lock) lock.releaseLock();
@@ -63,7 +64,7 @@ function api(action, payload, auth) {
 }
 
 const ACTIONS = {
-  home: (u, p) => cachedHome_(u, p),
+  home: (u, p) => { FRESH_ = !!p.fresh; return home_(u); },
   register: register_,
   punch: punch_,
   tickChecklist: tickChecklist_,
@@ -71,8 +72,8 @@ const ACTIONS = {
   reviseDelegation: reviseDelegation_,
   addDelegation: addDelegation_,
   fmsDone: fmsDone_,
-  fmsBoard: () => fmsBoard_(),
-  dashboard: dashboard_
+  fmsBoard: (u, p) => { FRESH_ = !!p.fresh; return fmsBoard_(); },
+  dashboard: (u, p) => { FRESH_ = !!p.fresh; return p.ranges ? snap_('dash', () => dashAll_(u, p.ranges)) : dashboard_(u, p); }
 };
 
 // ---------------- Small helpers ----------------
@@ -80,13 +81,16 @@ function tz_() { return Session.getScriptTimeZone() || 'Asia/Kolkata'; }
 function str_(v) { return String(v === null || v === undefined ? '' : v).trim(); }
 function low_(v) { return str_(v).toLowerCase(); }
 function first_(v) { return low_(v).replace(/[^a-z0-9 ]/g, ' ').trim().split(/\s+/)[0] || ''; }
+// Script time zone = JavaScript time zone, so dates are formatted here (Utilities.formatDate is slow for thousands of rows)
+function p2_(n) { return n < 10 ? '0' + n : String(n); }
+function ymd_(d) { return d.getFullYear() + '-' + p2_(d.getMonth() + 1) + '-' + p2_(d.getDate()); }
 function day_(v) {
-  if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'yyyy-MM-dd');
+  if (v instanceof Date) return ymd_(v);
   const s = str_(v); let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (m) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
   return s.slice(0, 10);
 }
-function dt_(v) { return v instanceof Date ? Utilities.formatDate(v, tz_(), 'yyyy-MM-dd HH:mm') : str_(v); }
+function dt_(v) { return v instanceof Date ? ymd_(v) + ' ' + p2_(v.getHours()) + ':' + p2_(v.getMinutes()) : str_(v); }
 function hm_(v) { return v instanceof Date ? Utilities.formatDate(v, tz_(), 'HH:mm') : str_(v).slice(0, 5); }
 function asDate_(v) {
   if (v instanceof Date) return v;
@@ -141,6 +145,61 @@ function table_(key, name, headerRow) {
 }
 function forget_(key, name) { delete TABLES_[key + '|' + name]; }
 
+// ---------------- Speed: shared snapshots ----------------
+// The big tabs are read once, cut down to what the app needs, and kept for a few minutes for EVERYONE.
+// An action in the app changes the snapshot too, so it shows at once. "Refresh" in the app reads the sheets again.
+const SNAP_SECONDS = 360;
+let FRESH_ = false;
+const MEM_ = {};
+function cache_() { return CacheService.getScriptCache(); }
+function snap_(name, build) {
+  const k = 'sn_' + name + '_' + today_();
+  if (MEM_[k]) return MEM_[k].data;
+  if (!FRESH_) { const c = snapGet_(k); if (c && Date.now() - c.at < SNAP_SECONDS * 1000) { MEM_[k] = c; return c.data; } }
+  const v = cache_().get('snv_' + name), at = Date.now();
+  MEM_[k] = { at: at, data: build() };
+  if (cache_().get('snv_' + name) === v) snapPut_(k, MEM_[k]);      // someone saved while we were reading: do not keep the older picture
+  return MEM_[k].data;
+}
+function snapGet_(k) {
+  try {
+    const m = JSON.parse(cache_().get(k) || 'null'); if (!m) return null;
+    const keys = []; for (let i = 0; i < m.n; i++) keys.push(m.id + i);
+    const got = cache_().getAll(keys); let b = '';
+    for (let i = 0; i < m.n; i++) { if (!got[keys[i]]) return null; b += got[keys[i]]; }
+    return { at: m.at, data: JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(b), 'application/x-gzip')).getDataAsString('UTF-8')) };
+  } catch (e) { return null; }
+}
+function snapPut_(k, x) {
+  try {
+    const b = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(x.data), 'application/json')).getBytes());
+    const id = k + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + '_', o = {}; let n = 0;
+    for (let i = 0; i < b.length; i += 90000) o[id + (n++)] = b.slice(i, i + 90000);
+    cache_().putAll(o, SNAP_SECONDS + 60);
+    cache_().put(k, JSON.stringify({ at: x.at, n: n, id: id }), SNAP_SECONDS);
+  } catch (e) {}
+}
+/** After a save: keep the changed snapshot for everyone (keep=true), or read that sheet again next time */
+function snapSaved_(name, keep) {
+  const k = 'sn_' + name + '_' + today_();
+  cache_().put('snv_' + name, Utilities.getUuid(), 21600);
+  if (keep && MEM_[k]) snapPut_(k, MEM_[k]);
+  else { cache_().remove(k); if (!keep) delete MEM_[k]; }
+}
+/** Optional: add a time trigger for this (every 5 minutes) so the data is always ready before someone opens the app */
+function warmUp() {
+  const h = new Date().getHours(); if (h < 8 || h > 21) return;
+  FRESH_ = true; directory_();
+  chkSnap_(); delOpen_(); snap_('dash', () => dashAll_(null, dashRanges_()));
+}
+/** Run from the editor to see how long each sheet takes (View > Logs) */
+function testSpeed() {
+  FRESH_ = true;
+  [['People', () => masterPeople_()], ['Checklist', chkSnap_], ['Attendance', attToday_], ['Delegation', delOpen_], ['FMS', fmsSnap_], ['Admin dashboard, all periods', () => dashAll_(null, dashRanges_())]].forEach(x => {
+    const t = Date.now(); x[1](); Logger.log(x[0] + ': ' + (Date.now() - t) / 1000 + ' s');
+  });
+}
+
 // ---------------- People directory (email -> person) ----------------
 let DIR_ = null;
 const DIR_CACHE_ = 'dir_v1';
@@ -171,9 +230,7 @@ function directory_() {
   cd.rows.forEach(r => put(r[cdE], { name: str_(r[cdN]), dept: str_(r[cdD]), chkName: str_(r[cdN]), sheet: 1 }));
   // Everyone who has a task in the checklist Master (same emails the Data Studio report uses),
   // even if they are missing from the Doer List
-  const cm = table_('checklist', 'Master');
-  const cmN = cm.c('Name'), cmD = cm.c('Department');
-  cm.rows.forEach(r => put(rowEmail_(cm, r), { name: str_(r[cmN]), dept: str_(r[cmD]), chkName: str_(r[cmN]), sheet: 1 }));
+  masterPeople_().forEach(x => put(x[0], { name: x[1], dept: x[2], chkName: x[1], sheet: 1 }));
   // FMS doers
   const fd = table_('o2d', 'Doer Emails');
   fd.rows.forEach(r => put(r[fd.c('Doer Email')], { name: str_(r[fd.c('Doer Name')]), sheet: 1 }));
@@ -204,6 +261,20 @@ function directory_() {
   DIR_ = { byEmail: dir, attList: attList, delNames: delNames, blocked: blocked };
   try { CacheService.getScriptCache().put(DIR_CACHE_, JSON.stringify(DIR_), 600); } catch (e) {}
   return DIR_;
+}
+/** [email, name, department] of everyone in the checklist Master. The tab is long, so this is kept for 6 hours. */
+function masterPeople_() {
+  if (!FRESH_) try { const c = cache_().get('mp_v1'); if (c) return JSON.parse(c); } catch (e) {}
+  const m = chkHead_(), n = m.last - 1, seen = {}, out = [];
+  if (n < 1) return out;
+  const col = c => c < 0 ? null : m.sheet.getRange(2, c + 1, n, 1).getValues();
+  const e1 = col(m.c.email), e2 = col(m.c.acc), nm = col(m.c.name), dp = col(m.c.dept);
+  for (let i = 0; i < n; i++) {
+    const e = low_((e1 && e1[i][0]) || (e2 && e2[i][0])); if (!e || seen[e]) continue;
+    seen[e] = 1; out.push([e, nm ? str_(nm[i][0]) : '', dp ? str_(dp[i][0]) : '']);
+  }
+  try { cache_().put('mp_v1', JSON.stringify(out), 21600); } catch (e) {}
+  return out;
 }
 function profile_(email) {
   const p = directory_().byEmail[low_(email)];
@@ -250,7 +321,8 @@ function requestCode_(p) {
   const email = low_(p.email);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter a valid email');
   if (isBlocked_(email)) throw new Error('This email is blocked from the app. Ask MIS.');
-  const prof = profile_(email);
+  let prof = profile_(email);
+  if (!prof) { DIR_ = null; clearCaches_(); prof = profile_(email); }     // maybe just added to the sheets: look again
   if (!prof && !newUsersOk_(email)) throw new Error(CONFIG.NEW_USERS === false
     ? 'This email is not in the ROBUST sheets. Ask MIS to add it.'
     : 'Use your company email (' + (CONFIG.NEW_USER_DOMAINS || []).join(', ') + ')');
@@ -301,19 +373,9 @@ function session_(auth) {
   throw new Error('LOGIN: Your email was removed from the sheets');
 }
 
-// ---------------- Speed: short caches ----------------
-const RETURNS_HOME_ = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'fmsDone'];
-function homeKey_(email) { return 'home_' + Utilities.base64EncodeWebSafe(low_(email)).slice(0, 200); }
-function putHome_(email, data) { try { CacheService.getScriptCache().put(homeKey_(email), JSON.stringify(data), 60); } catch (e) {} }
-function cachedHome_(u, p) {
-  if (!(p && p.fresh)) {
-    try { const c = CacheService.getScriptCache().get(homeKey_(u.email)); if (c) return JSON.parse(c); } catch (e) {}
-  }
-  const h = home_(u); putHome_(u.email, h); return h;
-}
-/** Run after changing the sheets by hand if the app must show it at once (else it shows within 10 minutes) */
-function clearCaches_() { try { CacheService.getScriptCache().remove(DIR_CACHE_); } catch (e) {} }
-function clearAppCache() { clearCaches_(); Logger.log('App cache cleared'); }
+/** Run after changing the sheets by hand if the app must show it at once (else it shows within 6 to 10 minutes) */
+function clearCaches_() { try { cache_().removeAll([DIR_CACHE_, 'mp_v1']); } catch (e) {} }
+function clearAppCache() { clearCaches_(); ['chk', 'att', 'attset', 'del', 'fms', 'dash'].forEach(n => snapSaved_(n)); Logger.log('App cache cleared'); }
 
 // ---------------- Home ----------------
 function home_(u) {
@@ -342,19 +404,27 @@ function home_(u) {
 }
 
 // ---------------- Attendance ----------------
-function attSettings_() {
+function attSettings_() { return snap_('attset', attSettingsRead_); }
+function attSettingsRead_() {
   const t = tab_('attendance', 'Settings').getDataRange().getValues();
   const s = {}; t.forEach(r => s[str_(r[0])] = r[1]);
   return { lateAfter: hm_(s.LateAfter) || '10:30', autoOut: hm_(s.AutoCheckoutTime) || '20:00', folder: str_(s.PhotoFolderID) };
 }
-function attEntries_(dayKey) {
-  const t = table_('attendance', 'Attendance');
-  const cD = t.c('Date'), cT = t.c('Time'), cId = t.c('Employee ID'), cN = t.c('Name'), cTy = t.c('Type'), cS = t.c('Selfie link'), cM = t.c('Map link'), cTs = t.c('Timestamp');
-  return t.rows.filter(r => day_(r[cD] || r[cTs]) === dayKey).map(r => ({
-    id: str_(r[cId]), name: str_(r[cN]), type: str_(r[cTy]).toUpperCase(),
-    time: r[cT] instanceof Date ? Utilities.formatDate(r[cT], tz_(), 'HH:mm') : str_(r[cT]).slice(0, 5) || hm_(r[cTs]),
-    ts: asDate_(r[cTs]), selfie: str_(r[cS]), map: str_(r[cM])
-  })).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+/** Today's punches. New ones are always at the bottom, so only the last rows are read. */
+function attToday_() {
+  return snap_('att', () => {
+    const sh = tab_('attendance', 'Attendance'), last = sh.getLastRow(), w = sh.getLastColumn();
+    if (last < 2) return [];
+    const head = sh.getRange(1, 1, 1, w).getValues()[0].map(str_), from = Math.max(2, last - 399);
+    const c = n => head.findIndex(h => low_(h) === low_(n)), key = today_();
+    const cD = c('Date'), cT = c('Time'), cId = c('Employee ID'), cN = c('Name'), cTy = c('Type'), cS = c('Selfie link'), cM = c('Map link'), cTs = c('Timestamp');
+    return sh.getRange(from, 1, last - from + 1, w).getValues().filter(r => day_(r[cD] || r[cTs]) === key).map(r => {
+      const ts = asDate_(r[cTs]);
+      return { id: str_(r[cId]), name: str_(r[cN]), type: str_(r[cTy]).toUpperCase(),
+        time: r[cT] instanceof Date ? Utilities.formatDate(r[cT], tz_(), 'HH:mm') : str_(r[cT]).slice(0, 5) || hm_(r[cTs]),
+        ts: ts ? ts.getTime() : null, selfie: str_(r[cS]), map: str_(r[cM]) };
+    }).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  });
 }
 function summarise_(entries, lateAfter) {
   let state = 'out', mins = 0, lastIn = null, auto = false;
@@ -374,7 +444,7 @@ function summarise_(entries, lateAfter) {
 }
 function attendanceFor_(u, now) {
   if (!u.attId) return { linked: false };
-  const sm = summarise_(attEntries_(day_(now)).filter(e => same_(e.id, u.attId)), attSettings_().lateAfter);
+  const sm = summarise_(attToday_().filter(e => same_(e.id, u.attId)), attSettings_().lateAfter);
   delete sm.late; // staff see no late message (as per the attendance brief)
   sm.linked = true;
   return sm;
@@ -386,7 +456,8 @@ function punch_(u, p) {
   if (CONFIG.ATTENDANCE_SELFIE === true && !p.photo) throw new Error('Take a selfie to mark attendance');
   const now = new Date(); // server time only
   const key = day_(now);
-  const sm = summarise_(attEntries_(key).filter(e => same_(e.id, u.attId)), '99:99');
+  snapSaved_('att');                                         // a punch always checks the sheet itself first
+  const sm = summarise_(attToday_().filter(e => same_(e.id, u.attId)), '99:99');
   const type = sm.state === 'in' ? 'OUT' : 'IN';
   if (p.type && p.type !== type) throw new Error('You are already checked ' + (type === 'IN' ? 'out' : 'in') + '. Refresh and try again.');
   const set = attSettings_();
@@ -406,7 +477,9 @@ function punch_(u, p) {
     now, key, Utilities.formatDate(now, tz_(), 'HH:mm:ss'), u.attId, attName_(u), type,
     lat, lng, Math.round(Number(p.acc) || 0), link, 'https://www.google.com/maps?q=' + lat + ',' + lng
   ]]);
-  forget_('attendance', 'Attendance');
+  attToday_().push({ id: str_(u.attId), name: attName_(u), type: type, time: p2_(now.getHours()) + ':' + p2_(now.getMinutes()), ts: now.getTime(),
+    selfie: link, map: 'https://www.google.com/maps?q=' + lat + ',' + lng });
+  snapSaved_('att', true);
   if (CONFIG.ATTENDANCE_TICKS_CHECKLIST) tickAttendanceTask_(u, type, now);
   return home_(u);
 }
@@ -417,51 +490,87 @@ function attName_(u) {
 /** IN ticks today's "Attendance - LOG IN"; OUT ticks "LOG OUT" only near its planned time (not lunch breaks) */
 function tickAttendanceTask_(u, type, now) {
   const want = low_(type === 'IN' ? CONFIG.ATTENDANCE_TASK_IN : CONFIG.ATTENDANCE_TASK_OUT);
-  const t = table_('checklist', 'Master');
-  const cTask = t.c('Task'), cPl = t.c('Planned'), cAc = t.c('Actual'), cId = t.c('Task ID');
   const key = day_(now);
-  const row = t.rows.find(r => low_(r[cTask]) === want && rowEmail_(t, r) === u.email && day_(r[cPl]) === key && !str_(r[cAc]));
-  if (!row) return;
-  if (type === 'OUT') { const pl = asDate_(row[cPl]); if (pl && now < new Date(pl.getTime() - 60 * 60000)) return; }
-  markChecklist_(t, row, row[cId], now);
+  const x = chkSnap_().find(r => low_(r.t) === want && r.e === u.email && r.d === key && !r.a);
+  if (!x) return;
+  if (type === 'OUT') { const pl = asDate_(x.p); if (pl && now < new Date(pl.getTime() - 60 * 60000)) return; }
+  markChecklist_(x.id, now);
 }
 
 // ---------------- Checklist (Checklist Running) ----------------
-function rowEmail_(t, r) { const j = t.c('Email'), b = t.c('Email of Person Accountable'); return low_((j >= 0 && r[j]) || r[b]); }
+function chkHead_() {
+  if (TABLES_._chk) return TABLES_._chk;
+  const sh = tab_('checklist', 'Master'), w = sh.getLastColumn();
+  const head = sh.getRange(1, 1, 1, w).getValues()[0].map(low_), c = n => head.indexOf(low_(n));
+  TABLES_._chk = { sheet: sh, width: w, last: sh.getLastRow(), c: { name: c('Name'), acc: c('Email of Person Accountable'), dept: c('Department'), id: c('Task ID'),
+    freq: c('Freq'), task: c('Task'), planned: c('Planned'), actual: c('Actual'), status: c('Status'), email: c('Email') } };
+  return TABLES_._chk;
+}
+function chkEmail_(c, r) { return low_((c.email >= 0 && r[c.email]) || r[c.acc]); }
+/** Master rows planned from..to only (the tab holds thousands of future tasks). Reads the Planned column, then just those rows. */
+function chkRows_(from, to) {
+  const m = chkHead_(), out = [], runs = [], old = TABLES_._chkRows;
+  if (old && old.from <= from && old.to >= to) return old.rows.filter(r => { const d = day_(r[m.c.planned]); return d >= from && d <= to; });
+  if (m.last < 2) return out;
+  m.sheet.getRange(2, m.c.planned + 1, m.last - 1, 1).getValues().forEach((v, i) => {
+    const d = day_(v[0]); if (!d || d < from || d > to) return;
+    const L = runs[runs.length - 1];
+    if (L && i + 2 - L[1] <= 300) L[1] = i + 2; else runs.push([i + 2, i + 2]);
+  });
+  while (runs.length > 12) {                                  // each separate read costs time: join the closest blocks
+    let b = 1; for (let i = 2; i < runs.length; i++) if (runs[i][0] - runs[i - 1][1] < runs[b][0] - runs[b - 1][1]) b = i;
+    runs[b - 1][1] = runs[b][1]; runs.splice(b, 1);
+  }
+  runs.forEach(q => m.sheet.getRange(q[0], 1, q[1] - q[0] + 1, m.width).getValues().forEach(r => {
+    const d = day_(r[m.c.planned]); if (d && d >= from && d <= to) out.push(r);
+  }));
+  TABLES_._chkRows = { from: from, to: to, rows: out };
+  return out;
+}
+/** Everyone's tasks for today + unfinished ones of the last days */
+function chkSnap_() {
+  return snap_('chk', () => {
+    const key = today_(), from = day_(new Date(Date.now() - (CONFIG.CHECKLIST_PENDING_DAYS || 30) * 864e5)), c = chkHead_().c;
+    return chkRows_(from, key).map(r => ({ e: chkEmail_(c, r), id: str_(r[c.id]), t: str_(r[c.task]), f: freqName_(r[c.freq]), p: dt_(r[c.planned]), d: day_(r[c.planned]),
+      a: str_(r[c.actual]) ? hm_(r[c.actual]) || '-' : '' })).filter(x => x.d === key || !x.a);
+  });
+}
 function checklistFor_(u, now) {
-  const t = table_('checklist', 'Master');
-  const cId = t.c('Task ID'), cTask = t.c('Task'), cF = t.c('Freq'), cPl = t.c('Planned'), cAc = t.c('Actual');
-  const key = day_(now), from = day_(new Date(now.getTime() - (CONFIG.CHECKLIST_PENDING_DAYS || 30) * 864e5));
-  const hideAtt = !!CONFIG.ATTENDANCE_TICKS_CHECKLIST && !!u.attId;
-  const out = [];
-  t.rows.forEach(r => {
-    if (rowEmail_(t, r) !== u.email) return;
-    const pd = day_(r[cPl]); if (!pd || pd > key) return;
-    const done = !!str_(r[cAc]);
-    if (pd < key && (done || pd < from)) return;          // older: only pending ones
+  const key = day_(now), hideAtt = !!CONFIG.ATTENDANCE_TICKS_CHECKLIST && !!u.attId, out = [];
+  chkSnap_().forEach(x => {
+    if (x.e !== u.email) return;
     // Attendance tasks are ticked by the Check IN / OUT button: show today's, marked "auto"; skip older ones
-    const auto = hideAtt && isAttTask_(r[cTask]);
-    if (auto && pd < key) return;
-    out.push({ id: str_(r[cId]), task: str_(r[cTask]), freq: freqName_(r[cF]), planned: dt_(r[cPl]), day: pd, done: done, doneAt: done ? hm_(r[cAc]) : '', overdue: !done && pd < key, auto: auto });
+    const auto = hideAtt && isAttTask_(x.t), done = !!x.a;
+    if (x.d < key && (auto || done)) return;
+    out.push({ id: x.id, task: x.t, freq: x.f, planned: x.p, day: x.d, done: done, doneAt: x.a === '-' ? '' : x.a, overdue: !done && x.d < key, auto: auto });
   });
   return out.sort((a, b) => (a.done - b.done) || (a.planned < b.planned ? -1 : 1));
 }
 function freqName_(f) { return ({ D: 'Daily', W: 'Weekly', M: 'Monthly', F: 'Fortnightly', Q: 'Quarterly', Y: 'Yearly' })[str_(f).toUpperCase()] || str_(f); }
-function markChecklist_(t, row, taskId, when) {
+/** The row of one task in Master, found by its Task ID (rows can move when the sheet is sorted) */
+function chkFind_(taskId) {
+  const m = chkHead_(), id = str_(taskId);
+  if (!id || m.last < 2) return null;
+  const hits = m.sheet.getRange(2, m.c.id + 1, m.last - 1, 1).createTextFinder(id).matchEntireCell(true).findAll();
+  if (!hits.length) return null;
+  const n = hits[0].getRow();
+  return { n: n, r: m.sheet.getRange(n, 1, 1, m.width).getValues()[0], c: m.c, sheet: m.sheet };
+}
+function markChecklist_(taskId, when, found) {
+  const list = chkSnap_();                                    // read before saving: afterwards the sheet is busy recalculating
+  const x = found || chkFind_(taskId); if (!x) return;
   const id = /^\d+$/.test(str_(taskId)) ? Number(taskId) : str_(taskId);
   tab_('checklist', 'Consolidated').appendRow([id, when]);   // "Actual" looks this up
-  const cSt = t.c('Status');
-  if (cSt >= 0) t.sheet.getRange(row._row, cSt + 1).setValue('Done');
-  forget_('checklist', 'Master');
+  if (x.c.status >= 0) x.sheet.getRange(x.n, x.c.status + 1).setValue('Done');
+  list.forEach(r => { if (r.id === str_(taskId)) r.a = p2_(when.getHours()) + ':' + p2_(when.getMinutes()); });
+  snapSaved_('chk', true);
 }
 function tickChecklist_(u, p) {
-  const t = table_('checklist', 'Master');
-  const cId = t.c('Task ID'), cAc = t.c('Actual');
-  const row = t.rows.find(r => str_(r[cId]) === str_(p.taskId));
-  if (!row) throw new Error('Task not found');
-  if (rowEmail_(t, row) !== u.email && u.role !== 'admin') throw new Error('This task is not yours');
-  if (str_(row[cAc])) throw new Error('Already done');
-  markChecklist_(t, row, row[cId], when_(p));
+  const x = chkFind_(p.taskId);
+  if (!x) throw new Error('Task not found');
+  if (chkEmail_(x.c, x.r) !== u.email && u.role !== 'admin') throw new Error('This task is not yours');
+  if (str_(x.r[x.c.actual])) { snapSaved_('chk'); throw new Error('Already done'); }
+  markChecklist_(p.taskId, when_(p), x);
   return home_(u);
 }
 
@@ -472,11 +581,13 @@ function delOut_(t, r) {
   return { id: str_(r[t.c('Task ID')]), name: str_(r[t.c('Name')]), task: str_(r[t.c('Task')]), due: due, status: st,
     revisions: Number(r[t.c('Total Revisions')]) || 0, overdue: low_(st) !== 'completed' && !!due && due < today_() };
 }
+function delOpen_() {
+  return snap_('del', () => { const t = table_('delegation', 'Master');
+    return t.rows.filter(r => low_(r[t.c('Status')]) !== 'completed' && str_(r[t.c('Task ID')])).map(r => delOut_(t, r)); });
+}
 function delegationsFor_(u) {
   if (!u.delName) return [];
-  const t = table_('delegation', 'Master');
-  return t.rows.filter(r => same_(r[t.c('Name')], u.delName) && low_(r[t.c('Status')]) !== 'completed' && str_(r[t.c('Task ID')]))
-    .map(r => delOut_(t, r)).sort((a, b) => a.due < b.due ? -1 : 1);
+  return delOpen_().filter(x => same_(x.name, u.delName)).sort((a, b) => a.due < b.due ? -1 : 1);
 }
 function delRow_(u, taskId) {
   const t = table_('delegation', 'Master');
@@ -493,7 +604,7 @@ function doneDelegation_(u, p) {
   let cOn = t.c('Completed On');
   if (cOn < 0) { cOn = t.head.filter(String).length; t.sheet.getRange(1, cOn + 1).setValue('Completed On'); }
   t.sheet.getRange(x.row._row, cOn + 1).setValue(when_(p));
-  forget_('delegation', 'Master');
+  forget_('delegation', 'Master'); snapSaved_('del');
   return home_(u);
 }
 function reviseDelegation_(u, p) {
@@ -505,7 +616,7 @@ function reviseDelegation_(u, p) {
   sh.getRange(r._row, target + 1).setValue(d);
   sh.getRange(r._row, t.c('Latest Revision') + 1).setValue(d);
   sh.getRange(r._row, t.c('Total Revisions') + 1).setValue((Number(r[t.c('Total Revisions')]) || 0) + 1);
-  forget_('delegation', 'Master');
+  forget_('delegation', 'Master'); snapSaved_('del');
   return home_(u);
 }
 function addDelegation_(u, p) {
@@ -522,14 +633,14 @@ function addDelegation_(u, p) {
   row[t.c('First Date')] = d; row[t.c('Latest Revision')] = d;
   row[t.c('Total Revisions')] = 0; row[t.c('Status')] = 'Pending';
   t.sheet.appendRow(row);
-  forget_('delegation', 'Master');
+  forget_('delegation', 'Master'); snapSaved_('del');
   return home_(u);
 }
 
 // ---------------- FMS (Final_O2D) ----------------
 function fmsModel_() {
   if (TABLES_._fms) return TABLES_._fms;
-  const v = tab_('o2d', 'FMS').getDataRange().getValues();
+  const sh = tab_('o2d', 'FMS'), w = sh.getLastColumn(), v = sh.getRange(1, 1, 6, w).getValues();
   const r1 = v[0], r2 = v[1], r4 = v[3], head = v[5].map(str_);
   const col = n => head.findIndex(h => low_(h).indexOf(low_(n)) === 0);
   const doers = table_('o2d', 'Doer Emails');
@@ -543,25 +654,44 @@ function fmsModel_() {
       doerEmail: low_(d[doers.c('Doer Email')]), doerName: str_(d[doers.c('Doer Name')]) });
   });
   const C = { id: col('Unique'), cust: col('Customer'), terms: col('Payment'), zone: col('Delivery Zone'), cdd: col('Committed'), mode: col('Dispatch Mode'), ts: 0 };
-  const orders = v.slice(6).filter(r => str_(r[C.id]));
+  // The tab has many empty prepared rows: read only down to the last order
+  const last = sh.getLastRow(); let end = 0;
+  if (last > 6) sh.getRange(7, C.id + 1, last - 6, 1).getValues().forEach((r, i) => { if (str_(r[0])) end = i + 1; });
+  const all = end ? sh.getRange(7, 1, end, w).getValues() : [];
+  all.forEach((r, i) => { r._row = i + 7; });
+  const orders = all.filter(r => str_(r[C.id]));
   TABLES_._fms = { steps: steps, orders: orders, C: C };
   return TABLES_._fms;
 }
+/** Every open step of every order */
+function fmsSnap_() {
+  return snap_('fms', () => {
+    const m = fmsModel_(), out = [];
+    m.orders.forEach(r => m.steps.forEach(s => {
+      const pl = asDate_(r[s.planned]);
+      if (!pl || str_(r[s.actual])) return;
+      out.push({ orderId: str_(r[m.C.id]), customer: str_(r[m.C.cust]), terms: str_(r[m.C.terms]), zone: str_(r[m.C.zone]),
+        cdd: day_(r[m.C.cdd]), mode: str_(r[m.C.mode]), stepCode: s.code, step: s.name, how: s.how,
+        doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: m.C.id, _ac: s.actual });
+    }));
+    out.sort((a, b) => a.planned < b.planned ? -1 : 1);
+    return { steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: s.doerName })), orders: m.orders.length, open: out };
+  });
+}
 function fmsPending_() {
-  const m = fmsModel_(), now = new Date(), out = [];
-  m.orders.forEach(r => m.steps.forEach(s => {
-    const pl = asDate_(r[s.planned]);
-    if (!pl || str_(r[s.actual])) return;
-    const late = now > pl;
-    out.push({ orderId: str_(r[m.C.id]), customer: str_(r[m.C.cust]), terms: str_(r[m.C.terms]), zone: str_(r[m.C.zone]),
-      cdd: day_(r[m.C.cdd]), mode: str_(r[m.C.mode]), stepCode: s.code, step: s.name, how: s.how,
-      doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), delayed: late,
-      delayHrs: late ? Math.round((now - pl) / 36e5 * 10) / 10 : 0 });
-  }));
-  return out.sort((a, b) => a.planned < b.planned ? -1 : 1);
+  const now = Date.now();
+  return fmsSnap_().open.map(x => {
+    const o = {}, late = now > x._pl;
+    Object.keys(x).forEach(k => { if (k[0] !== '_') o[k] = x[k]; });
+    o.delayed = late; o.delayHrs = late ? Math.round((now - x._pl) / 36e5 * 10) / 10 : 0;
+    return o;
+  });
 }
 function fmsDone_(u, p) {
-  const item = fmsPending_().find(x => x.orderId === str_(p.orderId) && x.stepCode === str_(p.stepCode));
+  const find = () => fmsSnap_().open.find(x => x.orderId === str_(p.orderId) && x.stepCode === str_(p.stepCode));
+  const stillOpen = x => { const sh = tab_('o2d', 'FMS'); return x && str_(sh.getRange(x._row, x._id + 1).getValue()) === x.orderId && !str_(sh.getRange(x._row, x._ac + 1).getValue()); };
+  let item = find();
+  if (!stillOpen(item)) { snapSaved_('fms'); delete TABLES_._fms; item = find(); }     // the sheet changed: read it again
   if (!item) throw new Error('This step is already done or not open yet');
   if (item.doerEmail !== u.email && u.role !== 'admin') throw new Error('This step is not assigned to you');
   const fields = (CONFIG.FMS_STEP_FIELDS || {})[item.stepCode] || [];
@@ -576,10 +706,12 @@ function fmsDone_(u, p) {
     row[ci] = f.type === 'number' && val !== '' ? Number(val) : val;
   });
   data.appendRow(row);
+  const s = fmsSnap_(); s.open = s.open.filter(x => x !== item);
+  cache_().remove('sn_fms_' + today_()); cache_().put('snv_fms', Utilities.getUuid(), 21600);   // others read the sheet again: the next step opens there
   return home_(u);
 }
 function fmsBoard_() {
-  const m = fmsModel_(), pending = fmsPending_();
+  const m = fmsSnap_(), pending = fmsPending_();
   const open = {}; pending.forEach(x => open[x.orderId] = 1);
   return {
     steps: m.steps.map(s => {
@@ -587,11 +719,28 @@ function fmsBoard_() {
       return { code: s.code, name: s.name, doer: s.doerName, pending: l.length, delayed: l.filter(x => x.delayed).length };
     }),
     pending: pending.slice().sort((a, b) => b.delayHrs - a.delayHrs),
-    totals: { open: Object.keys(open).length, orders: m.orders.length }
+    totals: { open: Object.keys(open).length, orders: m.orders }
   };
 }
 
 // ---------------- Dashboard (admin) ----------------
+function dashRanges_() {
+  const n = new Date(), add = (d, k) => { const x = new Date(d); x.setDate(x.getDate() + k); return x; }, mon = add(n, -((n.getDay() + 6) % 7)), t = ymd_(n);
+  return { today: { from: t, to: t }, week: { from: ymd_(mon), to: t }, lastweek: { from: ymd_(add(mon, -7)), to: ymd_(add(mon, -1)) }, month: { from: t.slice(0, 8) + '01', to: t } };
+}
+/** Today, this week, last week and this month together: the sheets are read once, so the app can switch without waiting */
+function dashAll_(u, ranges) {
+  ranges = dashRanges_();                                     // the server's own dates (all admins share this)
+  const names = Object.keys(ranges);
+  chkRows_(names.map(k => ranges[k].from).sort()[0], today_());
+  const out = { mis: {}, span: {} };
+  names.forEach(k => {
+    const d = dashboard_(u, ranges[k]);
+    out.mis[k] = d.mis; out.span[k] = { from: d.from, to: d.to };
+    delete d.mis; out.base = d;
+  });
+  return out;
+}
 function dashboard_(u, p) {
   const now = new Date(), t = today_();
   let from = str_(p.from), to = str_(p.to);
@@ -600,7 +749,7 @@ function dashboard_(u, p) {
   const D = directory_(), set = attSettings_();
 
   // Attendance today (Day View)
-  const todays = attEntries_(t);
+  const todays = attToday_();
   const attRows = D.attList.filter(a => a.active).map(a => {
     const sm = summarise_(todays.filter(e => same_(e.id, a.id)), set.lateAfter);
     const status = !sm.entries.length ? 'No entry' : sm.state === 'in' ? 'In office' : sm.auto ? 'Auto out' : 'Checked out';
@@ -608,9 +757,9 @@ function dashboard_(u, p) {
   });
 
   // Checklist today
-  const ct = table_('checklist', 'Master');
+  const cc = chkHead_().c, ctRows = chkRows_(from < t ? from : t, t);
   let due = 0, done = 0;
-  ct.rows.forEach(r => { if (day_(r[ct.c('Planned')]) === t) { due++; if (str_(r[ct.c('Actual')])) done++; } });
+  ctRows.forEach(r => { if (day_(r[cc.planned]) === t) { due++; if (str_(r[cc.actual])) done++; } });
 
   // Delegation open
   const dt = table_('delegation', 'Master');
@@ -619,20 +768,21 @@ function dashboard_(u, p) {
   // Scores for the period
   const mis = {};
   const P = (key, name) => mis[key] || (mis[key] = { name: name, chk: { p: 0, d: 0, ot: 0 }, del: { p: 0, d: 0, ot: 0 }, fms: { p: 0, d: 0, ot: 0 }, att: { p: 0, l: 0 } });
-  const byEmail = D.byEmail;
+  const byEmail = D.byEmail, byDel = {};
+  Object.keys(byEmail).forEach(k => { const n = low_(byEmail[k].delName); if (n && !byDel[n]) byDel[n] = k; });
   const keyOfEmail = e => { const x = byEmail[e]; return x ? (x.attId || x.email) : e; };
   const nameOfEmail = e => { const x = byEmail[e]; return x ? (x.attName || x.chkName || x.name) : e; };
-  ct.rows.forEach(r => {
-    const pd = day_(r[ct.c('Planned')]); if (!pd || pd < from || pd > to) return;
-    const e = rowEmail_(ct, r); if (!e) return;
+  ctRows.forEach(r => {
+    const pd = day_(r[cc.planned]); if (!pd || pd < from || pd > to) return;
+    const e = chkEmail_(cc, r); if (!e) return;
     const m = P(keyOfEmail(e), nameOfEmail(e)); m.chk.p++;
-    const ac = r[ct.c('Actual')];
+    const ac = r[cc.actual];
     if (str_(ac)) { m.chk.d++; if (day_(ac) <= pd) m.chk.ot++; }
   });
   dt.rows.forEach(r => {
     const fd = day_(r[dt.c('First Date')]); if (!fd || fd < from || fd > to) return;
     const nm = str_(r[dt.c('Name')]); if (!nm) return;
-    const e = Object.keys(byEmail).find(k => same_(byEmail[k].delName, nm));
+    const e = byDel[low_(nm)];
     const m = P(e ? keyOfEmail(e) : 'del:' + low_(nm), e ? nameOfEmail(e) : nm); m.del.p++;
     if (low_(r[dt.c('Status')]) === 'completed') { m.del.d++; if (!(Number(r[dt.c('Total Revisions')]) > 0)) m.del.ot++; }
   });

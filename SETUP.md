@@ -100,3 +100,13 @@ After any Config change: **Deploy → Manage deployments → ✏ → New version
   - To allow only some email types, set `NEW_USER_DOMAINS`. To allow only emails already in the sheets, set `NEW_USERS: false`.
 - **Install poster:** [docs/install-poster.png](docs/install-poster.png) has a QR code plus Android and iPhone steps, to print or share on WhatsApp.
 - **Updating `Code.gs`:** **Deploy → Manage deployments → ✏ → New version**. The URL stays the same.
+
+## Extra: keep the app fast (2 minutes, once)
+
+The app keeps a small copy of the sheet data for 6 minutes. A timer can keep that copy ready, so nobody waits for the sheets:
+
+1. In Apps Script, open **Triggers** (the clock icon on the left) → **Add Trigger**.
+2. Function **`warmUp`**, deployment **Head**, event source **Time-driven**, type **Minutes timer**, interval **Every 5 minutes** → **Save** (allow the permissions).
+
+It works from 8 am to 10 pm only. A change typed directly in a sheet shows in the app within about 6 minutes, or at once after **Refresh**. What people do in the app shows at once.
+To see how long each sheet takes, run **`testSpeed`** and look at the log.
