@@ -3,7 +3,6 @@
 Installable phone app for **Attendance, Checklist, Tasks (Delegation), FMS and the MIS Dashboard**, with all data in Google Sheets.
 
 ![Screens](screenshots/overview.png)
-![Screens](screenshots/screens-2.png)
 
 Connects to the existing ROBUST sheets: Attendance, Checklist Running, Delegation Sheet and Final_O2D, plus your Data Studio reports. Login is by email (one-time code), then a 4-digit app PIN.
 

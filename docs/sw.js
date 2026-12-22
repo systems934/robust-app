@@ -1,6 +1,8 @@
 // Caches the app shell so it opens instantly; data always comes live from Google Sheets.
-const CACHE = 'robust-v11';
-const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
+const CACHE = 'robust-v12';
+const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png',
+  './brand/robust-logo-light.png', './brand/r-mark-light.png', './brand/blobs.svg',
+  './fonts/poppins-latin-400-normal.woff2', './fonts/poppins-latin-500-normal.woff2', './fonts/poppins-latin-600-normal.woff2', './fonts/poppins-latin-700-normal.woff2'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener('fetch', e => {
