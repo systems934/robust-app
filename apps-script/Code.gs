@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23d';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23e';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
@@ -685,9 +685,11 @@ function delOut_(t, r) {
   return { id: str_(r[t.c('Task ID')]), name: str_(r[t.c('Name')]), task: str_(r[t.c('Task')]), due: due, status: st,
     revisions: Number(r[t.c('Total Revisions')]) || 0, overdue: low_(st) !== 'completed' && !!due && due < today_() };
 }
+/** "Week Shifted" = the same task stands in a newer row, so the old row is not open any more */
+function delIsOpen_(st) { return low_(st) !== 'completed' && low_(st).indexOf('shifted') < 0; }
 function delOpen_() {
   return snap_('del', () => { const t = table_('delegation', 'Master');
-    return t.rows.filter(r => low_(r[t.c('Status')]) !== 'completed' && str_(r[t.c('Task ID')])).map(r => delOut_(t, r)); });
+    return t.rows.filter(r => delIsOpen_(r[t.c('Status')]) && str_(r[t.c('Task ID')])).map(r => delOut_(t, r)); });
 }
 function delegationsFor_(u) {
   if (!u.delName) return [];
@@ -886,7 +888,7 @@ function dashboard_(u, p) {
 
   // Delegation open
   const dt = table_('delegation', 'Master');
-  const open = dt.rows.filter(r => str_(r[dt.c('Task ID')]) && low_(r[dt.c('Status')]) !== 'completed').map(r => delOut_(dt, r));
+  const open = dt.rows.filter(r => str_(r[dt.c('Task ID')]) && delIsOpen_(r[dt.c('Status')])).map(r => delOut_(dt, r));
 
   // Scores for the period
   const mis = {};

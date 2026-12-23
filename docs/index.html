@@ -399,7 +399,8 @@ function mark(h, it){
     if (S.board) S.board.pending = S.board.pending.filter(x=>!(x.orderId===payload.orderId && x.stepCode===payload.stepCode));
   }
 }
-function overlay(h){ if (h && h.checklist) queue().forEach(it=>mark(h, it)); return h; }
+function overlay(h){ if (h && h.delegations) h.delegations = h.delegations.filter(d=>!/shifted/i.test(d.status||''));   // moved to a new row for the next week: only the new one is open
+  if (h && h.checklist) queue().forEach(it=>mark(h, it)); return h; }
 function queueAction(action, payload, online){
   const now = new Date();
   const q = queue(); q.push({action, payload, at: now.toISOString(), online: !!online}); LS.set(ck('queue'), q);
@@ -1151,7 +1152,7 @@ const Demo = (()=>{
   if (!saved) await new Promise(r=>setTimeout(r,500));
   if (saved && saved.token) {
     S.auth = saved;
-    const c = LS.get(ck('home')); if (c) { S.home = c.data; S.dataAt = c.at; }
+    const c = LS.get(ck('home')); if (c) { S.home = overlay(c.data); S.dataAt = c.at; }
     if (!LS.get('robust_pin_'+S.auth.email)) setPin(); else lockApp();
     hideSplash();
     syncQueue();            // first send what is still waiting from last time
