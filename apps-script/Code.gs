@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23g';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23h';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -874,7 +874,44 @@ function dashAll_(u, ranges) {
     out.mis[k] = d.mis; out.span[k] = { from: d.from, to: d.to };
     delete d.mis; out.base = d;
   });
+  Object.assign(out.base, overview_());
   return out;
+}
+/** Admin overview: what every person still has to do, the checklist of the last 7 days, and what was done today */
+function overview_() {
+  const t = today_(), D = directory_(), byDel = {}, people = {}, feed = [];
+  const nameOf = e => { const x = D.byEmail[e]; return x ? (x.attName || x.chkName || x.name) : e; };
+  Object.keys(D.byEmail).forEach(k => { const n = low_(D.byEmail[k].delName); if (n && !byDel[n]) byDel[n] = k; });
+  const delName = n => { const e = byDel[low_(n)]; return e ? nameOf(e) : str_(n); };
+  const add = (name, item) => { const n = str_(name) || 'No name', k = low_(n); (people[k] || (people[k] = { name: n, items: [] })).items.push(item); };
+  chkSnap_().forEach(x => { if (!x.a) add(nameOf(x.e), { k: 'c', t: x.t, p: x.p || x.d }); });
+  delOpen_().forEach(x => add(delName(x.name), { k: 'd', t: x.task.slice(0, 200), p: x.due }));
+  fmsPending_().forEach(x => add(x.doerEmail && D.byEmail[x.doerEmail] ? nameOf(x.doerEmail) : x.doerName, { k: 'f', t: x.step, s: x.customer + ' · ' + x.orderId, p: x.planned }));
+
+  const days = {}, from = new Date(); from.setDate(from.getDate() - 6);
+  for (let i = 0; i < 7; i++) { const d = new Date(from); d.setDate(d.getDate() + i); days[day_(d)] = { d: day_(d), p: 0, n: 0 }; }
+  const c = chkHead_().c, first = Object.keys(days).sort()[0], month = dashRanges_().month.from;
+  let chk = 0, del = 0, fms = 0;
+  chkRows_(first < month ? first : month, t).forEach(r => {
+    const pd = days[day_(r[c.planned])], ac = r[c.actual], done = !!str_(ac);
+    if (pd) { pd.p++; if (done) pd.n++; }
+    if (done && day_(ac) === t) { chk++; feed.push({ h: hm_(ac), n: nameOf(chkEmail_(c, r)), k: 'c', t: str_(r[c.task]) }); }
+  });
+  const fm = fmsModel_();
+  fm.orders.forEach(r => fm.steps.forEach(s => {
+    const ac = asDate_(r[s.actual]); if (!ac || day_(ac) !== t) return;
+    fms++; feed.push({ h: hm_(ac), n: s.doerEmail && D.byEmail[s.doerEmail] ? nameOf(s.doerEmail) : s.doerName, k: 'f', t: s.name + ' · ' + str_(r[fm.C.cust]) });
+  }));
+  const dt = table_('delegation', 'Master'), cOn = dt.c('Completed On');
+  if (cOn >= 0) dt.rows.forEach(r => {
+    if (low_(r[dt.c('Status')]) !== 'completed' || day_(r[cOn]) !== t) return;
+    del++; feed.push({ h: hm_(r[cOn]), n: delName(r[dt.c('Name')]), k: 'd', t: str_(r[dt.c('Task')]).slice(0, 200) });
+  });
+  return {
+    work: Object.keys(people).map(k => people[k]),
+    trend: Object.keys(days).sort().map(k => days[k]),
+    did: { chk: chk, del: del, fms: fms, feed: feed.sort((a, b) => a.h < b.h ? 1 : -1).slice(0, 60) }
+  };
 }
 function dashboard_(u, p) {
   const now = new Date(), t = today_();

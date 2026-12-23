@@ -126,3 +126,8 @@ Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?spee
 3. The master sheets are only read. A person sees the materials whose **Rooms** cell is their room.
    In / Out rows in the "Stock" tab of a master sheet show in the app too. An Out row with the same item and quantity
    closes the app entry by itself; otherwise the admin taps **Updated in master** on that entry.
+
+## Admin app
+
+People in `ADMIN_EMAILS` get a view-only company app: Overview, Team, Orders, Stock, Reports. It has no checklist,
+Check IN or "Done" buttons. If an admin also has tasks of their own, they are listed under their name in Team.
