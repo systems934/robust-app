@@ -109,5 +109,5 @@ The app keeps a small copy of the sheet data for 6 minutes. A timer can keep tha
 1. In Apps Script, open **Triggers** (the clock icon on the left) → **Add Trigger**.
 2. Function **`warmUp`**, deployment **Head**, event source **Time-driven**, type **Minutes timer**, interval **Every 5 minutes** → **Save** (allow the permissions).
 
-It works from 8 am to 10 pm only. A change typed directly in a sheet shows in the app within about 6 minutes, or at once after **Refresh**. What people do in the app shows at once.
+It works from 8 am to 10 pm only. Ticks from anywhere (the app or the Data Studio links) show in an open app within about a minute. Other changes typed directly in a sheet (a new task, a new date) take up to 6 minutes, or show at once after **Refresh**.
 To see how long each sheet takes, run **`testSpeed`** and look at the log.

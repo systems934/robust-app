@@ -328,7 +328,8 @@ async function rawCall(action, payload){
       if (i) await wait(i*1200);
       const ctl = new AbortController(), tm = setTimeout(()=>ctl.abort(), 45000);
       try {
-        const r = await fetch(window.API_URL, { method:'POST', signal:ctl.signal, headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, payload:payload||{}, auth:S.auth}) });
+        const r = await fetch(window.API_URL, { method:'POST', signal:ctl.signal, keepalive: !READS.includes(action) && JSON.stringify(payload||{}).length < 50000,   /* a save finishes even if the app is closed */
+          headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, payload:payload||{}, auth:S.auth}) });
         const res = await r.json();                      // Google sometimes sends an error page instead: also caught below
         if (!res.ok && !LOGIN_ACTIONS.includes(action) && BUSY.test(res.error||'')) throw new Error(res.error);
         if (res.ms) S.ms = res.ms;
@@ -358,9 +359,12 @@ async function call(action, payload, quiet){
   if (!READS.includes(action) && !LOGIN_ACTIONS.includes(action)) payload = Object.assign({rid:newId()}, payload);  // same id on a retry = saved only once
   if (INSTANT.includes(action) && S.home) { const h = queueAction(action, payload, !S.offline); syncSoon(); return h; }
   setLoad(true);
+  const asked = Date.now();
   try{
     const res = await rawCall(action, payload);
     if (!res.ok) throw new Error(res.error);
+    if (action==='home' && S.home && (S.wroteAt||0) >= asked) { netOk(); setTimeout(refreshQuiet, 1500); return S.home; }   // asked before a save: too old, ask again
+    if (RETURNS_HOME.includes(action)) overlay(res.data);
     netOk(); saveCache(action, res.data);
     if (RETURNS_HOME.includes(action)) S.dataAt = Date.now();
     syncSoon();
@@ -383,50 +387,67 @@ async function call(action, payload, quiet){
 /* ----- offline queue ----- */
 const queue = () => LS.get(ck('queue'), []);
 const hhmm = d => String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
-function queueAction(action, payload, online){
-  const now = new Date();
-  const q = queue(); q.push({action, payload, at: now.toISOString(), online: !!online}); LS.set(ck('queue'), q);
-  const h = S.home;
-  if (action==='tickChecklist') { const c=h.checklist.find(x=>x.id===payload.taskId); if(c){ c.done=true; c.doneAt=hhmm(now); c.pending=true; } }
+/* Show a save on the screen data. Also used on every fresh answer, so work still waiting to be sent never jumps back to "not done". */
+function mark(h, it){
+  const {action, payload} = it, now = new Date(it.at);
+  if (action==='tickChecklist') { const c=h.checklist.find(x=>x.id===payload.taskId); if(c && !c.done){ c.done=true; c.doneAt=hhmm(now); c.pending=true; } }
   if (action==='doneDelegation') h.delegations = h.delegations.filter(x=>x.id!==payload.taskId);
-  if (action==='reviseDelegation') { const d=h.delegations.find(x=>x.id===payload.taskId); if(d){ d.due=payload.date; d.revisions++; d.overdue=false; d.pending=true; } }
+  if (action==='reviseDelegation') { const d=h.delegations.find(x=>x.id===payload.taskId); if(d && !d.pending){ d.due=payload.date; d.revisions++; d.overdue=false; d.pending=true; } }
   if (action==='fmsDone') {
     h.fms = h.fms.filter(x=>!(x.orderId===payload.orderId && x.stepCode===payload.stepCode));
     if (S.board) S.board.pending = S.board.pending.filter(x=>!(x.orderId===payload.orderId && x.stepCode===payload.stepCode));
   }
+}
+function overlay(h){ if (h && h.checklist) queue().forEach(it=>mark(h, it)); return h; }
+function queueAction(action, payload, online){
+  const now = new Date();
+  const q = queue(); q.push({action, payload, at: now.toISOString(), online: !!online}); LS.set(ck('queue'), q);
+  const h = S.home; S.wroteAt = Date.now();
+  mark(h, {action, payload, at:now.toISOString()});
   LS.set(ck('home'), {data:h, at:S.dataAt||Date.now()});
   if (!online) toast('Saved offline ✓ Will sync when internet is back');
   return h;
 }
 let syncing = false, syncT;
-function syncSoon(){ clearTimeout(syncT); syncT = setTimeout(syncQueue, 300); }
+function syncSoon(){ clearTimeout(syncT); syncT = setTimeout(syncQueue, 120); }
 async function syncQueue(){
-  if (syncing || !S.auth || S.locked || !queue().length) return;
+  if (syncing || !S.auth || !queue().length) return;             // also runs on the PIN screen: saved work must not wait
   syncing = true;
   if (S.offline) { if (!(await hasInternet())) { syncing = false; return; } S.offline = false; }
   S.syncing = true; paintNet();
-  let sent = 0, offlineSent = 0, last = null, fmsSent = false; const problems = [];
+  let sent = 0, offlineSent = 0, last = null; const problems = [];
+  const took = (it, r) => {                                       // one save was answered: take it off the list
+    if (!r.ok && !/^Already|already done/i.test(r.error)) problems.push(r.error);
+    const q = queue(); q.shift(); LS.set(ck('queue'), q); sent++; if (!it.online) offlineSent++; S.wroteAt = Date.now();
+  };
+  const who = S.auth.email;
   try {
     let q = queue();
-    while (q.length) {
-      const it = q[0]; let res;
-      try { res = await rawCall(it.action, Object.assign({}, it.payload, {at: it.at})); netOk(); } catch(e){ netFail(e); break; }
-      if (!res.ok && /^LOGIN:/.test(res.error)) break;     // keep it; it is sent after the next login
-      if (!res.ok && !/^Already/i.test(res.error)) problems.push(res.error);
-      if (res.ok && res.data && res.data.user) last = res.data;   // actions send back fresh screen data
-      q = queue(); q.shift(); LS.set(ck('queue'), q); sent++; if (!it.online) offlineSent++; if (it.action==='fmsDone') fmsSent = true;
+    while (q.length && S.auth && S.auth.email===who) {
+      const items = q.slice(0, S.noBatch ? 1 : 25).map(it=>({action:it.action, payload:Object.assign({}, it.payload, {at:it.at})}));
+      let res;
+      try { res = S.noBatch ? await rawCall(items[0].action, items[0].payload) : await rawCall('batch', {items}); netOk(); } catch(e){ netFail(e); break; }
+      if (!S.auth || S.auth.email!==who) break;
+      if (!res.ok && /^Unknown action/.test(res.error)) { S.noBatch = true; continue; }     // older backend: one by one
+      if (!res.ok && (/^LOGIN:/.test(res.error) || !S.noBatch)) break;                             // keep the work; it is sent again later
+      if (S.noBatch) { took(q[0], res); if (res.ok && res.data && res.data.user) last = res.data; }
+      else {
+        let busy = false;
+        for (let i=0; i<items.length; i++) { const r = (res.data.results||[])[i]; if (!r || (!r.ok && BUSY.test(r.error||''))) { busy = true; break; } took(q[i], r); }
+        last = res.data.home;
+        if (busy) { S.slow = true; break; }
+      }
+      q = queue();
     }
   } finally { syncing = false; S.syncing = false; }
   if (sent) {
-    S.repV = (S.repV||0)+1;
-    if (!queue().length) {
-      try { if (!last || problems.length) { const h = await rawCall('home', {fresh:true}); if (h.ok) last = h.data; } } catch(e){}
-      if (last) { S.home = last; S.dataAt = Date.now(); netOk(); saveCache('home', last); S.dash = null; }
-    }
+    S.repV = (S.repV||0)+1; S.dash = null;
+    if (last && last.user) { S.home = overlay(last); S.dataAt = Date.now(); saveCache('home', S.home); }
     if (problems.length) toast(problems.length+' action(s) could not be saved: '+problems[0], 'err');
     else if (offlineSent) toast('Synced '+offlineSent+' offline action'+(offlineSent>1?'s':'')+' ✓', 'ok');
     if (!S.locked) render();
-    if (fmsSent && !queue().length) setTimeout(()=>{ if (S.auth && S.home) refreshQuiet(); }, 5000);
+    if (!last || problems.length) refreshQuiet();
+    if (queue().length && !S.slow && !S.offline) syncSoon();       // tapped while sending
   } else paintNet();
 }
 /* Check again by itself: when the phone says something changed, when the app is opened again, and every 10 s while there is a problem */
@@ -440,7 +461,7 @@ async function checkNet(){
     if (was !== S.offline) paintNet();
     if (on) {
       if (queue().length) await syncQueue();
-      if ((was || S.slow) && !S.locked && S.home) await refreshQuiet(was);
+      if ((was || S.slow) && !S.locked && S.home) await refreshQuiet();
     }
   } finally { checking = false; }
 }
@@ -448,7 +469,9 @@ window.addEventListener('online', checkNet);
 window.addEventListener('offline', ()=>setTimeout(checkNet, 1500));   // wifi <-> mobile data switch is not a loss
 document.addEventListener('visibilitychange', ()=>{ if (document.hidden) return;
   if (S.offline || S.slow || (S.auth && queue().length)) checkNet();
-  else if (S.auth && S.home && !S.locked && Date.now()-(S.dataAt||0) > 120000) refreshQuiet(); });
+  else if (S.auth && S.home && !S.locked && (Date.now()-(S.dataAt||0) > 20000 || S.home.today !== ymd(new Date()))) refreshQuiet(); });
+// While the app is open, look for changes made elsewhere (sheet, Data Studio, other people)
+setInterval(()=>{ if (!document.hidden && S.auth && S.home && !S.locked && !S.offline && !S.slow && !queue().length && Date.now()-(S.dataAt||0) > 55000) refreshQuiet(); }, 15000);
 setInterval(()=>{ if (S.offline || S.slow) checkNet(); }, 10000);
 setInterval(syncQueue, 30000);
 function netBar(){
@@ -653,7 +676,16 @@ async function logout(force){
 /* ================= RENDER ================= */
 function isAdmin(){ return S.home && S.home.user.role==='admin'; }
 function enterApp(){ S.tab = S.tab || 'home'; render(); refreshQuiet().then(()=>{ if (isAdmin() && !(S.tab==='dash' && S.dashSeg==='team')) setTimeout(()=>{ if (S.auth && !S.locked) loadDash(); }, 800); }); }
-async function refreshQuiet(force){ try { S.home = await call('home', {}, true); if(S.locked) return; render(); } catch(e){ paintNet(); } }
+const looks = h => JSON.stringify(h, (k,v)=>k==='hours'||k==='delayHrs' ? undefined : v);
+let quietP = null;
+function refreshQuiet(){
+  if (quietP) return quietP;
+  quietP = (async()=>{ const old = S.home && looks(S.home), was = S.offline;
+    try { const h = await call('home', {}, true); if (!S.auth) return; S.home = h; if (S.locked) return;
+      if (looks(S.home)!==old || was!==S.offline) render(); else paintNet(); }      // nothing new: leave the screen alone
+    catch(e){ paintNet(); } })().finally(()=>{ quietP = null; });
+  return quietP;
+}
 function render(){
   const h=S.home; if(!h || S.locked) return;
   if (h.user.isNew) return showName(render);
@@ -1110,8 +1142,8 @@ const Demo = (()=>{
     const c = LS.get(ck('home')); if (c) { S.home = c.data; S.dataAt = c.at; }
     if (!LS.get('robust_pin_'+S.auth.email)) setPin(); else lockApp();
     hideSplash();
-    try { const h = await call('home', {}, true); S.home = h; if (!S.locked) render(); } catch(e){}
-    syncQueue();
+    syncQueue();            // first send what is still waiting from last time
+    refreshQuiet();
   } else { showLogin('email'); hideSplash(); }
 })();
 </script>
