@@ -11,7 +11,8 @@ const CONFIG = {
     attendance: 'PASTE_Robust_Attendance_Sheet_ID',
     checklist:  'PASTE_Checklist_Running_ID',
     delegation: 'PASTE_Delegation_Sheet_ID',
-    o2d:        'PASTE_Final_O2D_ID'
+    o2d:        'PASTE_Final_O2D_ID',
+    stock:      ''                       // sheet "ROBUST App - Stock Out" ('' = no Stock Out in the app)
   },
 
   // These emails see the Dashboard and all FMS orders

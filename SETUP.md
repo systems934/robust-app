@@ -115,3 +115,13 @@ To see how long each sheet takes, run **`testSpeed`** and look at the log.
 ### Is it slow?
 
 Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?speed=1` at the end of the link to see how many seconds each sheet takes (only times, no data; at most once a minute).
+
+## Stock Out
+
+1. Make a Google Sheet with three tabs (row 1 = these headers):
+   - **Room Admins**: Room, Name, Email, Active, Note
+   - **Stock Out**: Entry ID, Date & Time, Type, Room, Item Name, SKU Code, Quantity, Unit, Typed As, Reason, Taken By, Email, Updated in Master, Updated On, Cancelled, Cancelled By
+   - **Material Sheets**: Type, Sheet Link, Tab, Room if the Rooms cell is empty, Active, Note
+2. Put its ID in `Config.gs` under `SHEETS` as `stock`.
+3. The master sheets are only read. A person sees the materials whose **Rooms** cell is their room.
+   After updating the master by hand, the admin taps **Updated in master** on that entry.

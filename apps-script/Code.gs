@@ -12,11 +12,14 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23e';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23f';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
+  QUICK_ = true;
+  const stk = stockOn_() ? stockBase_() : null;
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
-  return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n + ' · 5-minute timer: ' + (cache_().get('warm_at') ? 'on' : 'not seen'));
+  return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n + ' · 5-minute timer: ' + (cache_().get('warm_at') ? 'on' : 'not seen') +
+    ' · stock out: ' + (!stk ? 'not set' : stk.error ? 'cannot open its sheet' : stk.items.length + ' materials, ' + stk.admins.length + ' room emails' + (stk.errors.length ? ', ' + stk.errors.length + ' sheet problem' : '')));
 }
 
 function doPost(e) {
@@ -32,14 +35,14 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
-const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone'];
-const ADMIN_ACTIONS = ['dashboard', 'fmsBoard'];  // the Data Studio report itself is for everyone
+const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockCancel', 'stockMaster'];
+const ADMIN_ACTIONS = ['dashboard', 'fmsBoard', 'stockMaster'];  // the Data Studio report itself is for everyone
 
 function api(action, payload, auth) {
   try {
     payload = payload || {};
     // Quick: answer from the shared snapshots, no waiting for a sheet. The app then asks once more in the background (live).
-    QUICK_ = action === 'home' ? !!payload.quick : ['batch', 'punch', 'requestCode'].concat(BATCH_ACTIONS).indexOf(action) >= 0;
+    QUICK_ = action === 'home' || action === 'stock' ? !!payload.quick : ['batch', 'punch', 'requestCode', 'stockCancel', 'stockMaster'].concat(BATCH_ACTIONS).indexOf(action) >= 0;
     if (action === 'requestCode') return { ok: true, data: requestCode_(payload) };
     if (action === 'verifyCode') return { ok: true, data: verifyCode_(payload) };
     const user = session_(auth);
@@ -54,10 +57,10 @@ function api(action, payload, auth) {
     try {
       // The phone sends the same id when it tries again after a lost reply: do not save twice
       const rid = lock && payload.rid ? 'rid_' + String(payload.rid).slice(0, 60) : '';
-      if (rid && CacheService.getScriptCache().get(rid)) return { ok: true, data: home_(user) };
+      if (rid && CacheService.getScriptCache().get(rid)) return { ok: true, data: /^stock/.test(action) ? stock_(user) : home_(user) };
       const data = fn(user, payload);
       if (rid) CacheService.getScriptCache().put(rid, '1', 21600);
-      if (lock) snapSaved_('dash');
+      if (lock && !/^stock/.test(action)) snapSaved_('dash');
       return { ok: true, data: data };
     } finally {
       if (lock) lock.releaseLock();
@@ -68,7 +71,7 @@ function api(action, payload, auth) {
 }
 
 /** Several saves from one phone in one go (quick taps, or work done offline). Each answers on its own. */
-const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone'];
+const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut'];
 function batch_(user, p) {
   if (user.isNew) throw new Error('Enter your name first');
   NO_HOME_ = true;
@@ -99,6 +102,10 @@ const ACTIONS = {
   reviseDelegation: reviseDelegation_,
   addDelegation: addDelegation_,
   fmsDone: fmsDone_,
+  stock: (u, p) => { FRESH_ = !!p.fresh; return stock_(u); },
+  stockOut: stockOut_,
+  stockCancel: stockCancel_,
+  stockMaster: stockMaster_,
   fmsBoard: (u, p) => { FRESH_ = !!p.fresh; return fmsBoard_(); },
   dashboard: (u, p) => { FRESH_ = !!p.fresh; return p.ranges ? snap_('dash', () => dashAll_(u, p.ranges)) : dashboard_(u, p); }
 };
@@ -178,7 +185,7 @@ function forget_(key, name) { delete TABLES_[key + '|' + name]; }
 const SNAP_SECONDS = 360;
 let FRESH_ = false, NO_HOME_ = false, QUICK_ = false;
 const KEEP_SECONDS = 21600;            // an older picture is still kept this long, so nobody has to wait for a sheet
-const SNAP_AGE = { att: 60, del: 60, dash: 120, attset: 3600 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
+const SNAP_AGE = { att: 60, del: 60, dash: 120, attset: 3600, stk: 300, stl: 20 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
 function snapAge_(name) { return (SNAP_AGE[name] || SNAP_SECONDS) * 1000; }
 const MEM_ = {};
 function cache_() { return CacheService.getScriptCache(); }
@@ -246,6 +253,7 @@ function warmUp() {
   cache_().put('warm_at', String(Date.now()), 1200);
   FRESH_ = true;
   directory_(); chkSnap_(); fmsSnap_(); delOpen_(); attSettings_(); attToday_();
+  if (stockOn_()) { stockBase_(); stockLog_(); }
   snap_('dash', () => dashAll_(null, dashRanges_()));
 }
 /** Backend link + ?speed=1 : how long each sheet takes, in seconds. Only times, no data. At most once a minute. */
@@ -263,6 +271,7 @@ function speedText_() {
   step('Look for new FMS steps', () => tab_('o2d', 'Data').getLastRow());
   FRESH_ = true; Object.keys(MEM_).forEach(k => delete MEM_[k]); CHK_LIVE_ = null; FMS_LIVE_ = null; DIR_ = null;
   step('Read people', directory_); cache_().remove('mp_v2'); step('Read names in the checklist (once an hour)', masterPeople_); step('Read checklist', chkSnap_); step('Read FMS', fmsSnap_); step('Read delegation', delOpen_); step('Read attendance', attToday_);
+  if (stockOn_()) { step('Read materials', stockBase_); step('Read stock out list', stockLog_); }
   step('Read admin scores', () => snap_('dash', () => dashAll_(null, dashRanges_())));
   const t = out.join('\n'); cache_().put('speed_v1', t, 60); return t;
 }
@@ -453,12 +462,12 @@ function session_(auth) {
 
 /** Run after changing the sheets by hand if the app must show it at once (else it shows within 6 to 10 minutes) */
 function clearCaches_() { try { cache_().removeAll([DIR_CACHE_, 'mp_v2']); } catch (e) {} }
-function clearAppCache() { clearCaches_(); ['chk', 'att', 'attset', 'del', 'fms', 'dash'].forEach(n => snapSaved_(n)); Logger.log('App cache cleared'); }
+function clearAppCache() { clearCaches_(); ['chk', 'att', 'attset', 'del', 'fms', 'dash', 'stk', 'stl'].forEach(n => snapSaved_(n)); Logger.log('App cache cleared'); }
 
 // ---------------- Home ----------------
 function home_(u) {
   if (NO_HOME_) return null;                                  // inside a batch: the screen data is made once at the end
-  snapPreload_(['att', 'attset', 'chk', 'del', 'fms']);
+  snapPreload_(['att', 'attset', 'chk', 'del', 'fms', 'stk', 'stl']);
   const now = new Date();
   // {email} / {name} in a report link = this person's email / checklist name (pre-sets the report's filter)
   const fill = x => String(x || '').replace(/\{email\}/g, encodeURIComponent(u.email)).replace(/\{name\}/g, encodeURIComponent(u.chkName || u.name));
@@ -481,6 +490,7 @@ function home_(u) {
     checklist: checklistFor_(u, now),
     delegations: delegationsFor_(u),
     fms: fmsPending_().filter(x => low_(x.doerEmail) === u.email),
+    stock: stockInfo_(u),
     people: directory_().delNames.map(n => str_(n)).filter(String)
   };
 }
@@ -954,4 +964,123 @@ function testSetup() {
 function logoutEveryone() {
   const props = PropertiesService.getScriptProperties();
   Object.keys(props.getProperties()).filter(k => k.indexOf('s_') === 0).forEach(k => props.deleteProperty(k));
+}
+
+// ---------------- Stock Out (sheet "ROBUST App - Stock Out") ----------------
+// The RM / PM / FG master sheets are only read. Every stock out is a row in the "Stock Out" tab;
+// MIS updates the master by hand and marks the row "Updated in Master" from the app.
+const STK_ = { id: 0, at: 1, type: 2, room: 3, item: 4, sku: 5, q: 6, unit: 7, as: 8, why: 9, by: 10, email: 11, master: 12, masterAt: 13, cancel: 14, cancelBy: 15 };
+function stockOn_() { return !!str_((CONFIG.SHEETS || {}).stock); }
+function key_(s) { return low_(s).replace(/[^a-z0-9]/g, ''); }          // "RM-1", "RM 1" and "rm1" are the same room
+/** Room admins + materials of all active master sheets */
+function stockBase_() {
+  return snap_('stk', () => {
+    const out = { admins: [], items: [], errors: [] };
+    try {
+      const a = table_('stock', 'Room Admins'), no = v => ['no', 'n', 'false'].indexOf(low_(v)) >= 0;
+      a.rows.forEach(r => {
+        const e = low_(r[a.c('Email')]), room = str_(r[a.c('Room')]);
+        if (e.indexOf('@') > 0 && room && !no(r[a.c('Active')])) out.admins.push({ e: e, room: room, name: str_(r[a.c('Name')]) });
+      });
+      const m = table_('stock', 'Material Sheets');
+      m.rows.forEach(r => {
+        const type = str_(r[m.c('Type')]), id = (str_(r[m.c('Sheet Link')]).match(/[-\w]{25,}/) || [])[0], tab = str_(r[m.c('Tab')]);
+        if (!type || !id || low_(r[m.c('Active')]) !== 'yes') return;
+        try {
+          const sh = SpreadsheetApp.openById(id).getSheetByName(tab);
+          if (!sh) throw new Error('tab "' + tab + '" not found');
+          const v = sh.getDataRange().getValues(), h = v.slice(0, 10).findIndex(x => x.some(y => low_(y) === 'item name'));
+          if (h < 0) throw new Error('no "Item Name" column');
+          const c = n => v[h].findIndex(y => low_(y) === n), cN = c('item name'), cS = c('sku code'), cQ = c('current stock'), cU = c('unit'), cR = c('rooms') >= 0 ? c('rooms') : c('room');
+          v.slice(h + 1).forEach(x => {
+            const n = str_(x[cN]); if (!n) return;
+            const q = cQ < 0 || str_(x[cQ]) === '' ? null : Number(x[cQ]);
+            out.items.push({ t: type, n: n, s: cS < 0 ? '' : str_(x[cS]), u: cU < 0 ? '' : str_(x[cU]), st: q === null || isNaN(q) ? null : Math.round(q * 1000) / 1000,
+              r: (cR < 0 ? '' : str_(x[cR])) || str_(r[m.c('Room if the Rooms cell is empty')]) });
+          });
+        } catch (e) { out.errors.push(type + ': ' + e.message); }
+      });
+    } catch (e) { out.error = e.message; }
+    return out;
+  });
+}
+function stockTab_() { return tab_('stock', 'Stock Out'); }
+function stockRow_(r) {
+  const at = asDate_(r[STK_.at]);
+  return { id: str_(r[STK_.id]), at: at ? at.getTime() : 0, t: str_(r[STK_.type]), r: str_(r[STK_.room]), n: str_(r[STK_.item]), q: Number(r[STK_.q]) || 0, u: str_(r[STK_.unit]),
+    as: str_(r[STK_.as]), why: str_(r[STK_.why]), by: str_(r[STK_.by]), e: low_(r[STK_.email]), m: low_(r[STK_.master]) === 'yes', c: low_(r[STK_.cancel]) === 'yes' };
+}
+/** Entries of the last 60 days, and older ones that are not in the master yet */
+function stockLog_() {
+  return snap_('stl', () => {
+    const sh = stockTab_(), last = sh.getLastRow(), from = Date.now() - 60 * 864e5;
+    return last < 2 ? [] : sh.getRange(2, 1, last - 1, 16).getValues().map(stockRow_).filter(x => x.id && (x.at >= from || (!x.m && !x.c)));
+  });
+}
+function stockRooms_(u) { return stockBase_().admins.filter(a => a.e === u.email).map(a => a.room); }
+/** Small part for the Home screen: has this person a room, and (admin) when stock went out */
+function stockInfo_(u) {
+  if (!stockOn_()) return null;
+  try {
+    const b = stockBase_(), adm = u.role === 'admin'; if (b.error) return null;
+    const o = { rooms: stockRooms_(u), admin: adm };
+    if (adm) o.times = stockLog_().filter(x => !x.c && x.e !== u.email).map(x => x.at).sort((a, z) => z - a).slice(0, 100);
+    return o.rooms.length || adm ? o : null;
+  } catch (e) { return null; }
+}
+function stockId_(x) { return key_(x.t) + '|' + low_(x.n) + '|' + key_(x.r); }
+function stock_(u) {
+  if (!stockOn_()) throw new Error('Stock Out is not set up yet');
+  const b = stockBase_(); if (b.error) throw new Error('The Stock Out sheet did not open. Tell MIS.');
+  const adm = u.role === 'admin', rooms = stockRooms_(u), mine = {}; rooms.forEach(r => mine[key_(r)] = 1);
+  if (!adm && !rooms.length) throw new Error('You are not a room admin. Ask MIS to add your email.');
+  const log = stockLog_(), out = {};
+  log.forEach(x => { if (!x.c && !x.m) out[stockId_(x)] = (out[stockId_(x)] || 0) + x.q; });
+  return {
+    rooms: rooms, admin: adm, errors: adm ? b.errors : [],
+    items: b.items.filter(x => adm || mine[key_(x.r)]).map(x => ({ k: stockId_(x), t: x.t, n: x.n, s: x.s, u: x.u, st: x.st, r: x.r, out: Math.round((out[stockId_(x)] || 0) * 1000) / 1000 })),
+    entries: log.filter(x => adm || mine[key_(x.r)] || x.e === u.email).sort((a, z) => z.at - a.at).slice(0, 400).map(x => { const o = Object.assign({}, x, { own: x.e === u.email }); delete o.e; return o; })
+  };
+}
+/** Quantity typed in another unit of the same kind -> the unit of the master sheet */
+const UNIT_G_ = { kg: 1000, kgs: 1000, gm: 1, gms: 1, g: 1, gram: 1, grams: 1 }, UNIT_ML_ = { ltr: 1000, l: 1000, litre: 1000, liter: 1000, ml: 1 };
+function toUnit_(q, from, to) {
+  const f = low_(from), t = low_(to); if (!f || f === t) return q;
+  const m = UNIT_G_[f] && UNIT_G_[t] ? UNIT_G_ : UNIT_ML_[f] && UNIT_ML_[t] ? UNIT_ML_ : null;
+  if (!m) throw new Error('Use the unit ' + (to || 'of the master sheet'));
+  return q * m[f] / m[t];
+}
+function plain_(v, n) { const t = str_(v).slice(0, n); return /^[=+@-]/.test(t) ? "'" + t : t; }       // typed text never becomes a formula
+function stockOut_(u, p) {
+  const b = stockBase_(); if (b.error) throw new Error('The Stock Out sheet did not open. Tell MIS.');
+  const x = b.items.find(i => stockId_(i) === str_(p.k)); if (!x) throw new Error('Material not found. Refresh and try again.');
+  if (u.role !== 'admin' && !stockRooms_(u).some(r => key_(r) === key_(x.r))) throw new Error('This material is not in your room');
+  const typed = Number(p.qty), as = str_(p.unit) || x.u;
+  if (!(typed > 0) || typed > 1e7) throw new Error('Enter the quantity');
+  const q = Math.round(toUnit_(typed, as, x.u) * 1e6) / 1e6;
+  if (/^(pcs|pc|pieces?|box|boxes)$/i.test(x.u) && q % 1) throw new Error(x.u + ' must be a whole number');
+  const me = b.admins.find(a => a.e === u.email), sh = stockTab_();
+  sh.appendRow(['S' + Utilities.getUuid().slice(0, 8), when_(p), x.t, x.r, plain_(x.n, 200), plain_(x.s, 60), q, x.u, low_(as) === low_(x.u) ? '' : typed + ' ' + as, plain_(p.why, 200), plain_((me && me.name) || u.name, 60), u.email, '', '', '', '']);
+  snapSaved_('stl');
+  return NO_HOME_ ? null : stock_(u);
+}
+function stockFind_(ids) {
+  const sh = stockTab_(), last = sh.getLastRow(), want = {}; (ids || []).slice(0, 300).forEach(i => want[str_(i)] = 1);
+  return last < 2 ? [] : sh.getRange(2, 1, last - 1, 16).getValues().map((r, i) => ({ row: i + 2, x: stockRow_(r) })).filter(o => o.x.id && want[o.x.id]);
+}
+/** A wrong entry: the row stays in the sheet, marked Cancelled */
+function stockCancel_(u, p) {
+  const o = stockFind_([p.id])[0]; if (!o) throw new Error('Entry not found');
+  if (o.x.e !== u.email && u.role !== 'admin') throw new Error('This entry is not yours');
+  if (o.x.m) throw new Error('Already updated in the master sheet. Tell MIS.');
+  if (!o.x.c) stockTab_().getRange(o.row, STK_.cancel + 1, 1, 2).setValues([['Yes', plain_(u.name || u.email, 60)]]);
+  snapSaved_('stl');
+  return stock_(u);
+}
+/** Admin: "I have updated the master sheet" (on = false takes it back) */
+function stockMaster_(u, p) {
+  const sh = stockTab_(), on = p.on !== false;
+  stockFind_(p.ids).filter(o => !o.x.c && o.x.m !== on).forEach(o => sh.getRange(o.row, STK_.master + 1, 1, 2).setValues([[on ? 'Yes' : '', on ? new Date() : '']]));
+  snapSaved_('stl');
+  return stock_(u);
 }

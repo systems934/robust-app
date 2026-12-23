@@ -61,7 +61,7 @@ input,select,textarea{font:inherit;color:inherit}
 .btn{width:100%;padding:16px;border-radius:16px;background:var(--accent);color:#fff;font-weight:600;font-size:16px;display:flex;align-items:center;justify-content:center;gap:8px;transition:transform .1s,opacity .2s;box-shadow:0 6px 16px rgba(244,82,9,.28)}
 .btn:active{transform:scale(.98)}.btn[disabled]{opacity:.6}
 .btn.ghost{background:var(--brand-soft);color:var(--brand);box-shadow:none}
-.btn.sm{width:auto;padding:9px 14px;font-size:14px;border-radius:12px;box-shadow:none}
+.btn.sm{width:auto;white-space:nowrap;padding:9px 14px;font-size:14px;border-radius:12px;box-shadow:none}
 .card.hint{padding:12px 14px;font-size:13px;line-height:1.5;background:#FCEFD0;color:#6e5200;margin-bottom:12px}
 .demo-note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:center;line-height:1.5}
 
@@ -135,6 +135,10 @@ input,select,textarea{font:inherit;color:inherit}
 .seg{display:flex;background:rgba(255,255,255,.16);border-radius:14px;padding:4px;margin-top:16px}
 .seg button{flex:1;padding:9px;border-radius:11px;font-weight:600;font-size:14px;color:rgba(255,255,255,.85);transition:all .2s}
 .seg button.on{background:#fff;color:var(--brand)}
+.nb{background:var(--red);color:#fff;font-size:11px;border-radius:9px;padding:1px 6px;font-weight:700}
+.daysep{font-size:13px;font-weight:700;color:var(--muted);margin:16px 4px 8px}
+.qty{font-size:19px;font-weight:700;white-space:nowrap;text-align:right}.qty small{display:block;font-size:12px;font-weight:600;color:var(--muted)}
+.item.off{opacity:.55}.item.off .t{text-decoration:line-through}
 
 /* KPI grid */
 .kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -300,12 +304,12 @@ const LS = {
 };
 const ck = k => 'robust_'+k+'_'+(S.auth?S.auth.email:'');
 const RETURNS_HOME = ['home','punch','tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone'];
-const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone'];  // attendance needs internet
+const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone','stockOut'];  // attendance needs internet
 // Speed: these update the screen at once and save to the sheet in the background
 const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','fmsDone'];
 // kind 'offline' = the phone really has no internet; 'busy' = internet is fine but Google Sheets did not answer properly
 class NetError extends Error { constructor(m, kind){ super(m); this.kind = kind || 'busy'; } }
-const READS = ['home','fmsBoard','dashboard'];          // safe to ask again
+const READS = ['home','fmsBoard','dashboard','stock'];          // safe to ask again
 const LOGIN_ACTIONS = ['requestCode','verifyCode'];
 const BUSY = /lock timeout|holding the lock|timed out|too many simultaneous|try again later|server error occurred|service .*(unavailable|failed)|^Bad request/i;
 const wait = ms => new Promise(r=>setTimeout(r,ms));
@@ -349,10 +353,12 @@ function saveCache(action, data){
   const at = Date.now();
   if (RETURNS_HOME.includes(action)) LS.set(ck('home'), {data, at});
   if (action==='fmsBoard') LS.set(ck('board'), {data, at});
+  if (/^stock/.test(action) && data && data.items) LS.set(ck('stock'), {data, at});
 }
 function cached(action){
   if (RETURNS_HOME.includes(action)) return LS.get(ck('home'));
   if (action==='fmsBoard') return LS.get(ck('board'));
+  if (action==='stock') return LS.get(ck('stock'));
   return null;
 }
 async function call(action, payload, quiet){
@@ -443,7 +449,7 @@ async function syncQueue(){
     }
   } finally { syncing = false; S.syncing = false; }
   if (sent) {
-    S.repV = (S.repV||0)+1; S.dash = null;
+    S.repV = (S.repV||0)+1; S.dash = null; if (S.stock) loadStock();
     if (last && last.user) { S.home = overlay(last); S.dataAt = Date.now(); saveCache('home', S.home); }
     if (problems.length) toast(problems.length+' action(s) could not be saved: '+problems[0], 'err');
     else if (offlineSent) toast('Synced '+offlineSent+' offline action'+(offlineSent>1?'s':'')+' ✓', 'ok');
@@ -682,7 +688,7 @@ async function logout(force){
   if (S.auth) LS.del('robust_pin_'+S.auth.email);
   LS.del('robust_auth'); LS.set('robust_pintries',0);
   const last = S.auth && S.auth.email;
-  Object.assign(S,{auth:null,home:null,dash:null,board:null,locked:false});
+  Object.assign(S,{auth:null,home:null,dash:null,board:null,stock:null,stkQ:'',locked:false});
   showLogin('email', last);
 }
 
@@ -697,6 +703,7 @@ function refreshQuiet(){
     const old = S.home && looks(S.home), was = S.offline;
     const h = await call('home', quick ? {quick:true} : {}, 'silent'); if (!S.auth) return false;
     S.home = h; if (S.locked) return h.quick;
+    if (onStock() && h.stock && String(h.stock.times)!==(S.stkTimes||'')) { S.stkTimes=String(h.stock.times); loadStock(); }
     if (looks(h)!==old || was!==S.offline) render(); else paintNet();       // nothing new: leave the screen alone
     return h.quick;
   };
@@ -711,8 +718,8 @@ function render(){
   const h=S.home; if(!h || S.locked) return;
   if (h.user.isNew) return showName(render);
   const pendingChk = h.checklist.filter(c=>!c.done).length;
-  const tabs = [['home','Home',I.home,0],['checklist','Checklist',I.check,pendingChk],['fms','FMS',I.flow,h.fms.length],['tasks','All Tasks',I.task,openCount()],['dash','Dashboard',I.chart,0]];
-  const view = {home:vHome, checklist:vChecklist, tasks:vTasks, fms:vFms, dash:vDash}[S.tab]();
+  const tabs = [['home','Home',I.home,0],['checklist','Checklist',I.check,pendingChk],['fms','FMS',I.flow,h.fms.length],['tasks','All Tasks',I.task,openCount()],['dash','Dashboard',I.chart,stockNew()]];
+  const view = {home:vHome, checklist:vChecklist, tasks:vTasks, fms:vFms, dash:vDash, stock:vStock}[S.tab]();
   $('#app').innerHTML = `<div class="netbarwrap" id="netbar">${netBar()}</div>` + view + `<nav class="tabbar">${tabs.map(t=>`<button class="${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${t[2]}${t[3]?`<span class="badge">${t[3]>99?'99+':t[3]}</span>`:''}${t[1]}</button>`).join('')}</nav>`
     + (S.tab==='fms' && h.config.orderFormUrl ? `<button class="fab" onclick="openLink(S.home.config.orderFormUrl)" aria-label="New order">${I.plus}</button>` : '');
   if (S.tab==='home') tickClock();
@@ -720,6 +727,7 @@ function render(){
 async function go(tab){
   S.tab=tab; window.scrollTo(0,0); vib(8);
   try {
+    if (onStock()) { render(); return loadStock(); }
     if (tab==='dash' && isAdmin() && S.dashSeg==='team') return loadDash();
     if (tab==='fms' && isAdmin() && S.fmsSeg==='all') { S.board = S.board || (cached('fmsBoard')||{}).data; render(); S.board = await call('fmsBoard', {}, true); }
   } catch(e){}
@@ -731,6 +739,7 @@ async function refresh(){
   try {
     await refreshQuiet();                                                   // new ticks and steps first, then everything again
     S.home = await call('home', {fresh:true}, true);
+    if (onStock()) await loadStock(true);
     if (S.tab==='dash' && S.dashSeg==='team' && isAdmin()) await loadDash(true);
     if (S.tab==='fms' && isAdmin() && S.fmsSeg==='all') S.board = await call('fmsBoard', {fresh:true}, true);
   } catch(e){} finally { S.refreshing = false; }
@@ -785,6 +794,7 @@ function vHome(){
       <button class="stat" onclick="go('fms')"><div class="ico" style="background:#E2EEF0;color:#3F7279">${I.flow}</div><b>${h.fms.length}</b><span>FMS steps</span></button>
       <button class="stat" onclick="go('tasks')"><div class="ico" style="background:#F6E6D6;color:#8F5A2C">${I.task}</div><b>${openCount()}</b><span>All Tasks</span></button>
     </div>
+    ${stockCard()}
     <div class="sec"><h3>Up next</h3></div>
     ${next.length ? next.slice(0,6).map((n,i)=>`<button class="item" style="width:100%;text-align:left;animation-delay:${i*40}ms" onclick="go('${n.go}')"><div class="lead" style="background:${n.c[0]};color:${n.c[1]}">${n.l}</div><div class="body"><div class="t">${esc(n.t)}</div><div class="m">${n.m}</div></div></button>`).join('')
       : `<div class="card empty"><div class="big">🎉</div><b>All clear!</b><div>Nothing pending for you right now.</div></div>`}
@@ -931,6 +941,99 @@ function assignSheet(){
   $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('addDelegation',{task:$('#at').value,name:$('#au').value,date:$('#ad').value}); S.dash=null; closeSheet(); vib(25); okToast('Task given'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
+/* ---------- STOCK OUT (room admins take material out; MIS updates the master sheet by hand) ---------- */
+function onStock(){ return !!S.home && !!S.home.stock && (S.tab==='stock' || (S.tab==='dash' && S.dashSeg==='stock' && isAdmin())); }
+function stockNew(){ const k=S.home && S.home.stock; return k && k.times ? k.times.filter(t=>t>LS.get(ck('stkseen'),0)).length : 0; }
+function stockSeen(){ if (S.tab==='dash' && S.stock && S.stock.entries.length) LS.set(ck('stkseen'), Math.max(LS.get(ck('stkseen'),0), ...S.stock.entries.map(x=>x.at))); }
+const num = q => String(+(+q).toFixed(3));
+const when = t => new Date(t).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})+', '+new Date(t).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'});
+function dayName(t){ const d=ymd(new Date(t)), n=new Date(); if(d===ymd(n)) return 'Today · '+niceDate(d); n.setDate(n.getDate()-1); return (d===ymd(n)?'Yesterday · ':'')+new Date(t).toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:'numeric'}); }
+let stkP = null;
+function loadStock(fresh){
+  if (stkP && !fresh) return stkP;
+  if (!S.stock) { const c=LS.get(ck('stock')); if (c) { S.stock=c.data; if(onStock()) render(); } }
+  S.stkErr='';
+  stkP = (async()=>{ const old=JSON.stringify(S.stock);
+    try {
+      if (!S.stock && !fresh) { const d=await call('stock', {quick:true}, 'silent'); if(!S.auth) return; S.stock=d; if (onStock() && !S.locked) render(); }   // shared copy first
+      const d=await call('stock', fresh?{fresh:true}:{}, 'silent'); if(!S.auth) return; S.stock=d; } catch(e){ S.stkErr=e.message||'x'; }
+    if (S.auth && !S.locked && onStock() && (JSON.stringify(S.stock)!==old || S.stkErr)) render();
+  })().finally(()=>{ stkP=null; });
+  return stkP;
+}
+function stockCard(){
+  const k=S.home.stock; if(!k) return ''; const n=stockNew(), adm=k.admin;
+  return `<button class="item" id="stkcard" style="width:100%;text-align:left;margin-top:14px" onclick="${adm?`S.dashSeg='stock';go('dash')`:`go('stock')`}"><div class="lead" style="background:#F6E6D6;color:#8F5A2C">${sm(I.out)}</div>
+    <div class="body"><div class="t">Stock Out</div><div class="m"><span>${adm?'What each room has taken out':esc(k.rooms.join(', '))}</span></div></div>${n?`<span class="nb">${n} new</span>`:''}</button>`;
+}
+/* Entries that are still on this phone (no internet) */
+function stockWaiting(){ return queue().filter(q=>q.action==='stockOut').map(q=>({ id:'', at:+new Date(q.at), n:q.payload.name, q:q.payload.qty, u:q.payload.unit, r:q.payload.room, why:q.payload.why, by:S.home.user.name, wait:true })); }
+function stockEntry(x, adm){
+  return `<div class="item ${x.c?'off':''}" style="align-items:flex-start"><div class="body"><div class="t">${esc(x.n)}</div>
+    <div class="m"><b style="color:var(--ink)">${when(x.at)}</b></div>
+    <div class="m"><span class="chip">${esc(x.r||'No room')}</span><span>by <b>${esc(x.by)}</b></span>${x.why?`<span>· ${esc(x.why)}</span>`:''}</div>
+    <div class="m">${x.wait?'<span class="chip amber">Waiting to sync</span>':x.c?'<span class="chip">Cancelled</span>':x.m?'<span class="chip green">Updated in master</span>':`<span class="chip amber">Not in master yet</span>`}</div>
+    ${x.c||x.wait?'':`<div class="acts">${adm?(x.m?`<button class="btn sm plain" onclick="stockMark('${esc(x.id)}',false)">Undo</button>`:`<button class="btn sm donebtn" onclick="stockMark('${esc(x.id)}',true)">${sm(I.tick,16)} Updated in master</button>`):''}${!x.m&&(x.own||adm)?`<button class="btn sm plain" onclick="stockCancelSheet('${esc(x.id)}')">Cancel entry</button>`:''}</div>`}
+    </div><div class="qty">${num(x.q)} ${esc(x.u)}${x.as?`<small>${esc(x.as)}</small>`:''}</div></div>`;
+}
+function stockList(list, adm){ let d=''; return list.map(x=>{ const k=ymd(new Date(x.at)), h = k!==d ? `<div class="daysep">${dayName(x.at)}</div>` : ''; d=k; return h+stockEntry(x,adm); }).join(''); }
+function stockEmpty(){ return S.stkErr && !S.stock ? `<div class="card empty"><b>Stock Out did not load</b><div>${esc(S.stkErr)}</div><button class="btn" style="margin-top:12px" onclick="loadStock(true)">Try again</button></div>` : '<div class="skel" style="height:84px;margin-bottom:10px"></div>'.repeat(4); }
+function vStock(){
+  const d=S.stock, seg=S.stkSeg||'items', adm=isAdmin();
+  const hd = header('Stock Out', esc(((d&&!adm&&d.rooms)||(!adm&&S.home.stock&&S.home.stock.rooms)||['All rooms']).join(', ')), `<div class="seg"><button class="${seg==='items'?'on':''}" onclick="S.stkSeg='items';render()">Materials</button><button class="${seg==='log'?'on':''}" onclick="S.stkSeg='log';render()">Stock out list</button></div>`);
+  if (!d) return hd+`<main class="page" style="padding-top:16px">${stockEmpty()}</main>`;
+  const log=[...stockWaiting(),...d.entries];
+  if (seg==='log') return hd+`<main class="page" style="padding-top:4px">${stockList(log,false)||'<div class="card empty" style="margin-top:14px"><b>No stock out yet</b></div>'}</main>`;
+  const last={}; log.forEach(x=>{ const k=x.n+'|'+x.r; if(!x.c && !last[k]) last[k]=x; });
+  return hd+`<main class="page" style="padding-top:16px"><div class="field"><input id="stkq" type="search" placeholder="Search material" value="${esc(S.stkQ||'')}" oninput="S.stkQ=this.value;stockFilter()"></div>
+    ${d.items.length?d.items.map((x,i)=>{ const l=last[x.n+'|'+x.r]; return `<div class="item stkitem" data-n="${esc((x.n+' '+x.s+' '+x.r).toLowerCase())}" style="${stockHit(x)?'':'display:none'}"><div class="body"><div class="t">${esc(x.n)}</div>
+      <div class="m"><span class="chip">Master ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}</span>${x.out?`<span class="chip amber">${num(x.out)} ${esc(x.u)} out in app</span>`:''}${adm||d.rooms.length>1?`<span class="chip">${esc(x.r||'No room')}</span>`:''}</div>
+      ${l?`<div class="m"><span>Last out: <b>${num(l.q)} ${esc(l.u)}</b> · ${when(l.at)} · ${esc(l.by)}</span></div>`:''}</div>
+      <button class="btn sm donebtn" onclick="stockOutSheet(${i})" aria-label="Out: ${esc(x.n)}">Out</button></div>`; }).join('')
+    :`<div class="card empty"><b>No materials for this room yet</b><div>MIS writes the room name in the master sheet.</div></div>`}</main>`;
+}
+function stockHit(x){ return (x.n+' '+x.s+' '+x.r).toLowerCase().includes((S.stkQ||'').trim().toLowerCase()); }
+function stockFilter(){ const q=(S.stkQ||'').trim().toLowerCase(); document.querySelectorAll('.stkitem').forEach(e=>e.style.display=e.dataset.n.includes(q)?'':'none'); }
+function vStockAdmin(seg){
+  const d=S.stock, f=S.stkF||'todo'; stockSeen();
+  const all=d?[...stockWaiting(),...d.entries]:[], todo=all.filter(x=>!x.m&&!x.c), today=all.filter(x=>!x.c&&ymd(new Date(x.at))===ymd(new Date()));
+  const list = f==='todo'?todo : f==='today'?today : all;
+  const bar=`<div class="range">${[['todo','Not in master',todo.length],['today','Today',today.length],['all','All',all.length]].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.stkF='${x[0]}';render()">${x[1]} ${x[2]}</button>`).join('')}</div>`;
+  return header('Dashboard','Stock taken out of each room', seg+bar)+`<main class="page" style="padding-top:16px">
+    ${d&&d.errors.length?`<div class="card hint">${d.errors.map(esc).join('<br>')}</div>`:''}
+    <button class="btn ghost" onclick="go('stock')">${sm(I.out)} Take out stock</button>
+    ${!d?`<div style="margin-top:14px">${stockEmpty()}</div>`:stockList(list,true)||`<div class="card empty" style="margin-top:14px"><div class="big">📦</div><b>${f==='todo'?'Nothing to update in the master sheet':'No stock out'}</b></div>`}</main>`;
+}
+const ALT_UNIT = u => /^kgs?$/i.test(u)?['Kg','Gm']:/^(gm|gms|g|grams?)$/i.test(u)?[u,'Kg']:/^(ltr|l|litre|liter)$/i.test(u)?[u,'ml']:/^ml$/i.test(u)?[u,'Ltr']:[u];
+const TO = (q,a,b) => { const f={kg:1000,kgs:1000,gm:1,gms:1,g:1,gram:1,grams:1,ltr:1000,l:1000,litre:1000,liter:1000,ml:1}; a=a.toLowerCase(); b=b.toLowerCase(); return a===b||!f[a]||!f[b] ? q : q*f[a]/f[b]; };
+function stockOutSheet(i){
+  const x=S.stock.items[i], us=ALT_UNIT(x.u), left = x.st==null?null:x.st-x.out;
+  sheet(`<h3>Stock out</h3><p class="sub"><b>${esc(x.n)}</b><br>${esc(x.r||'No room')} · Master stock ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}${x.out?` · ${num(x.out)} ${esc(x.u)} already out in app`:''}</p>
+  <div style="display:flex;gap:10px"><div class="field" style="flex:1"><label>Quantity</label><input id="sq" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>
+  <div class="field" style="width:112px"><label>Unit</label>${us.length>1?`<select id="su">${us.map(u=>`<option>${esc(u)}</option>`).join('')}</select>`:`<input id="su" value="${esc(x.u||'')}" placeholder="—" readonly>`}</div></div>
+  <div class="field"><label>Reason (if needed)</label><input id="sw" maxlength="200" placeholder="For what?"></div>
+  <p class="sub" id="swarn" style="color:var(--red);display:none"></p>
+  <button class="btn" id="go">Save stock out</button>`);
+  let sure=''; const go1=$('#go');
+  go1.onclick = async ()=>{
+    const q=parseFloat($('#sq').value), u=$('#su').value, base=TO(q,u,x.u), w=m=>{ $('#swarn').style.display=''; $('#swarn').textContent=m; };
+    if (!(q>0)) return w('Enter the quantity');
+    if (/^(pcs|pc|pieces?|box|boxes)$/i.test(x.u) && q%1) return w(x.u+' must be a whole number');
+    if (left!=null && base>left+1e-9 && sure!==q+u) { sure=q+u; w(`Only ${num(Math.max(0,left))} ${x.u} is left as per the master sheet.`); go1.textContent='Save anyway'; return; }
+    go1.disabled=true;
+    try { const r=await call('stockOut',{k:x.k,qty:q,unit:u,why:$('#sw').value,name:x.n,room:x.r});
+      if (r && r.items) { S.stock=r; okToast(`${x.n}: ${num(q)} ${u} out ✔`); }
+      closeSheet(); vib(25); render();
+    } catch(e){ go1.disabled=false; }
+  };
+}
+async function stockMark(id,on){ try{ const r=await call('stockMaster',{ids:[id],on}); if(r&&r.items) S.stock=r; vib(15); okToast(on?'Marked as updated in master':'Moved back'); render(); }catch(e){} }
+function stockCancelSheet(id){
+  const x=S.stock.entries.find(e=>e.id===id);
+  sheet(`<h3>Cancel this entry?</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}<br>It stays in the sheet, marked Cancelled.</p><button class="btn" id="go">Cancel entry</button>`);
+  $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockCancel',{id}); if(r&&r.items) S.stock=r; closeSheet(); okToast('Entry cancelled'); render(); }catch(e){ $('#go').disabled=false; } };
+}
+
 /* ---------- FMS (O2D) ---------- */
 function fmsItem(f,i,all){
   return `<div class="item" style="animation-delay:${i*30}ms;align-items:flex-start">
@@ -1022,7 +1125,7 @@ async function loadDash(fresh){
   S.dash = now; if (onTeam()) render();
 }
 function setRange(r){ S.range=r; S.dash=dashPick(); const c=S.dash; if (c && Date.now()-c.at<60000) return render(); return loadDash(); }
-function setDashSeg(s){ S.dashSeg=s; if (s==='team') return loadDash(); render(); }
+function setDashSeg(s){ S.dashSeg=s; if (s==='stock') return go('dash'); if (s==='team') return loadDash(); render(); }
 function embedUrl(u){ return u.replace('/reporting/','/embed/reporting/').replace('/embed/embed/','/embed/'); }
 /* A Data Studio report inside the app (Dashboard, Checklist and FMS tabs) */
 function reportView(r){
@@ -1057,7 +1160,8 @@ function vDash(){
   const ri = Math.min(S.rep||0, Math.max(reps.length-1,0)), url = reps.length ? reps[ri].url : '';
   const repTabs = reps.length>1 ? `<div class="range">${reps.map((r,i)=>`<button class="${i===ri?'on':''}" onclick="S.rep=${i};render()">${esc(r.name)}</button>`).join('')}</div>` : '';
   const linkBtns = (cf.links||[]).map(l=>`<button class="btn ghost" style="margin-top:10px" onclick="openLink('${esc(l.url)}')">${sm(I.ext)} ${esc(l.name)}</button>`).join('');
-  const seg = adm ? `<div class="seg"><button class="${S.dashSeg==='report'?'on':''}" onclick="setDashSeg('report')">Reports</button><button class="${S.dashSeg==='team'?'on':''}" onclick="setDashSeg('team')">Team today</button></div>` : '';
+  const seg = adm ? `<div class="seg"><button class="${S.dashSeg==='report'?'on':''}" onclick="setDashSeg('report')">Reports</button><button class="${S.dashSeg==='team'?'on':''}" onclick="setDashSeg('team')">Team today</button>${S.home.stock?`<button class="${S.dashSeg==='stock'?'on':''}" onclick="setDashSeg('stock')">Stock Out${stockNew()?` <span class="nb">${stockNew()}</span>`:''}</button>`:''}</div>` : '';
+  if (adm && S.dashSeg==='stock' && S.home.stock) return vStockAdmin(seg);
   if (!adm || S.dashSeg==='report') {
     const body = reportView(url ? reps[ri] : null);
     return header('Dashboard', 'Your Data Studio reports', seg + repTabs) + `<main class="page" style="padding-top:16px">${body}${linkBtns}</main>`;
@@ -1120,7 +1224,12 @@ const Demo = (()=>{
     return {orderId:x.o,customer:x.c,zone:x.z,mode:x.m,stepCode:x.s,step:st[1],how:st[3],doerEmail:st[2],doerName:people[st[2]].name,planned:x.pl,delayed:dl,delayHrs:dl?Math.round((new Date()-p)/36e5*10)/10:0}; };
   const board=()=>{ const p=open.map(fo); return {steps:steps.map(s=>{const l=p.filter(x=>x.stepCode===s[0]);return{code:s[0],name:s[1],pending:l.length,delayed:l.filter(x=>x.delayed).length}}),pending:p.sort((a,b)=>b.delayHrs-a.delayHrs),totals:{open:open.length,orders:63}}; };
   const hm=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
-  const home=u=>({user:u,today:t,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'Payment received / credit OK?',options:['Yes'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead time to prepare stock (days)',type:'number'}]}},
+  const rooms={'yash@robust.demo':['Packing stock']}, mats=[['PM','Pouch 500 gm','','Pcs',1200,'Packing stock'],['PM','Packing Tape','','Roll',45,'Packing stock'],['RM','Rice Flour','RF-01','Kg',45,'RM-1'],['RM','Fish Oil','FO-02','Ltr',8,'RM-2']];
+  let outs=[{id:'d1',at:Date.now()-26*36e5,t:'PM',r:'Packing stock',n:'Packing Tape',q:3,u:'Roll',as:'',why:'Dispatch',by:'Yash',e:'yash@robust.demo',m:true,c:false},{id:'d2',at:Date.now()-2*36e5,t:'RM',r:'RM-1',n:'Rice Flour',q:0.5,u:'Kg',as:'500 Gm',why:'',by:'Sonu',e:'sonu@robust.demo',m:false,c:false}];
+  const sid=x=>x[0]+'|'+x[1]+'|'+x[5];
+  const stock=u=>{ const adm=u.role==='admin', rs=rooms[u.email]||[]; return JSON.parse(JSON.stringify({rooms:rs,admin:adm,errors:[],items:mats.filter(x=>adm||rs.includes(x[5])).map(x=>({k:sid(x),t:x[0],n:x[1],s:x[2],u:x[3],st:x[4],r:x[5],out:outs.filter(o=>!o.m&&!o.c&&o.n===x[1]).reduce((a,o)=>a+o.q,0)})),
+    entries:outs.filter(o=>adm||rs.includes(o.r)).sort((a,z)=>z.at-a.at).map(o=>({...o,own:o.e===u.email}))})); };
+  const home=u=>({user:u,today:t,stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'Payment received / credit OK?',options:['Yes'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead time to prepare stock (days)',type:'number'}]}},
     attendance:Object.assign({linked:true,state:'out',entries:[],firstIn:'',lastOut:'',hours:0},att[u.email]||{}),
     checklist:chk.filter(c=>c.email===u.email&&(c.day===t||!c.done)).map(c=>({...c,overdue:!c.done&&c.day<t})),
     delegations:dels.filter(d=>d.name===u.delName&&d.status!=='Completed').map(d=>({...d,overdue:d.due<t})),
@@ -1138,6 +1247,10 @@ const Demo = (()=>{
     switch(action){
       case 'home': return ok(home(u));
       case 'logout': return ok(true);
+      case 'stock': return ok(stock(u));
+      case 'stockOut': { const x=mats.find(m=>sid(m)===p.k); outs.push({id:Math.random().toString(36).slice(2,9),at:Date.now(),t:x[0],r:x[5],n:x[1],q:TO(p.qty,p.unit,x[3]),u:x[3],as:p.unit===x[3]?'':p.qty+' '+p.unit,why:p.why||'',by:u.name,e:u.email,m:false,c:false}); return ok(stock(u)); }
+      case 'stockCancel': outs.find(o=>o.id===p.id).c=true; return ok(stock(u));
+      case 'stockMaster': outs.filter(o=>p.ids.includes(o.id)).forEach(o=>o.m=p.on!==false); return ok(stock(u));
       case 'punch': { const x=att[u.email]||(att[u.email]={state:'out',entries:[],firstIn:'',lastOut:'',hours:0}); if(p.type==='IN'){x.state='in'; if(!x.firstIn)x.firstIn=hm();} else {x.state='out'; x.lastOut=hm(); x.hours=7.9;} x.entries.push({type:p.type,time:hm()}); return ok(home(u)); }
       case 'tickChecklist': { const c=chk.find(x=>x.id===p.taskId); c.done=true; c.doneAt=hm(); return ok(home(u)); }
       case 'doneDelegation': dels.find(d=>d.id===p.taskId).status='Completed'; return ok(home(u));
