@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23p';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23q';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -78,10 +78,10 @@ function api(action, payload, auth) {
 /** Several saves from one phone in one go (quick taps, or work done offline). Each answers on its own. */
 const EA_WRITES = ['eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
 const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut'].concat(EA_WRITES);
-/** Delegation tasks: the EA gives, changes and completes them. Admin can look and give a task. Nobody else sees them in the app. */
+/** Delegation tasks: the EA gives, changes and completes them. Admin can look and give a task. An employee sees and completes only the tasks that admin gave. */
 const EA_ACTIONS = EA_WRITES.concat(['doneDelegation', 'reviseDelegation', 'addDelegation']);
 function eaMay_(user, action) {
-  if (user.role === 'admin' && action === 'eaAdd') return;
+  if (user.role === 'admin' ? action === 'eaAdd' : action === 'doneDelegation') return;      // doneDelegation_ checks whose task it is
   if (!user.ea && (EA_ACTIONS.indexOf(action) >= 0 || (/^ea[A-Z]/.test(action) && user.role !== 'admin'))) throw new Error('Only the EA can do this');
 }
 function batch_(user, p) {
@@ -271,7 +271,7 @@ function warmUp() {
   FRESH_ = true;
   directory_(); chkSnap_(); fmsSnap_(); delOpen_(); attSettings_(); attToday_();
   if (stockOn_()) { stockBase_(); stockLog_(); }
-  try { pushKeys_(); noteScan_(); pushSend_(); } catch (e) { Logger.log('Notifications: ' + e.message); }
+  try { pushKeys_(); noteScan_(); noteDay_(); pushSend_(); } catch (e) { Logger.log('Notifications: ' + e.message); }
   snap_('dash', () => dashAll_(null, dashRanges_()));
 }
 /** Backend link + ?speed=1 : how long each sheet takes, in seconds. Only times, no data. At most once a minute. */
@@ -743,8 +743,8 @@ function delOpen_() {
     return t.rows.filter(r => delIsOpen_(r[t.c('Status')]) && str_(r[t.c('Task ID')])).map(r => delOut_(t, r)); });
 }
 function delegationsFor_(u) {
-  if (!u.ea || !u.delName) return [];                    // only the EA sees delegation tasks
-  return delOpen_().filter(x => same_(x.name, u.delName)).sort((a, b) => a.due < b.due ? -1 : 1);
+  if (!u.delName) return [];
+  return delOpen_().filter(x => same_(x.name, u.delName) && (u.ea || byAdmin_(x.by))).sort((a, b) => a.due < b.due ? -1 : 1);
 }
 function delRow_(u, taskId) {
   const t = table_('delegation', 'Master');
@@ -756,6 +756,7 @@ function delRow_(u, taskId) {
 function doneDelegation_(u, p) {
   const x = delRow_(u, p.taskId);
   const t = x.t;
+  if (!u.ea && !byAdmin_(x.row[t.c('Given By')])) throw new Error('Only the EA can do this');
   if (low_(x.row[t.c('Status')]) === 'completed') throw new Error('Already completed');
   t.sheet.getRange(x.row._row, t.c('Status') + 1).setValue('Completed');
   let cOn = t.c('Completed On');
@@ -779,6 +780,7 @@ function reviseDelegation_(u, p) {
 }
 /** Who gave a task, as every phone shows it */
 function giver_(u) { return u.role !== 'admin' ? u.name || u.email : !u.name || u.name === 'Admin' ? 'Admin (' + u.email.split('@')[0] + ')' : u.name + ' (Admin)'; }
+function byAdmin_(by) { return /^Admin \(|\(Admin\)$/.test(str_(by)); }           // as giver_ writes it
 /** Column of the tab Master; made after the last heading when it is not there yet */
 function delCol_(t, name) {
   let c = t.c(name);
@@ -861,6 +863,7 @@ function eaAdd_(u, p) {
   if (row) {
     if (eaNote_(p)) eaSetRemark_({ t: t, row: row }, eaNote_(p));
     eaLog_(u, 'Given', str_(row[t.c('Task ID')]), str_(p.name), str_(p.task), '', str_(p.date), eaNote_(p));
+    if (u.role === 'admin') noteTask_(u, p.name, p.task, p.date, giver_(u));
   }
   return eaEnd_(u);
 }
@@ -881,6 +884,7 @@ function eaDoer_(u, p) {
   x.t.sheet.getRange(x.row._row, x.t.c('Name') + 1).setValue(name);
   if (n) eaSetRemark_(x, n);
   eaLog_(u, 'Doer changed', x.d.id, str_(name), x.d.task, x.d.name, str_(name), n);
+  if (byAdmin_(x.d.by)) noteTask_(u, name, x.d.task, x.d.due, x.d.by);
   return eaEnd_(u);
 }
 function eaRemark_(u, p) {
@@ -1023,7 +1027,7 @@ function fmsBoard_() {
 
 // ---------------- Notifications ----------------
 // "Your turn" messages. Kept per person in Script Properties (last 25) and shown in the app; phones that allowed it also get a real notification.
-// FMS: when a step is done, the doer of the next step is told.
+// FMS: when a step is done, the doer of the next step is told. Tasks: told when admin gives one. Every working day at 7:00: today's checklist and everything pending.
 // Work done outside the app (sheet, forms, Data Studio) is noticed when the sheet is read again: about a minute while someone has the app open, else 5 minutes.
 let NOTE_OUT_ = [], FMS_NEW_ = null;
 function props_() { return PropertiesService.getScriptProperties(); }
@@ -1062,6 +1066,30 @@ function noteStep_(u, item, steps) {
     m[item.orderId] = t.i; bigPut_('ft', m);
     noteTurn_(steps, t, item.orderId, item.customer, { email: u.email, name: u.role === 'admin' ? giver_(u) : u.name });
   } catch (e) { Logger.log('note: ' + e.message); }
+}
+/** Admin gave a task: the employee is told. Tasks of the EA are not told (the EA follows them up). */
+function noteTask_(u, name, task, due, by) {
+  try {
+    const b = directory_().byEmail, e = Object.keys(b).find(k => same_(b[k].delName, name));
+    if (e && e !== u.email) note_(e, 'd', 'New task from ' + by, str_(task).slice(0, 180) + ' · Due ' + str_(due).slice(0, 10).split('-').reverse().join('/'));
+  } catch (x) { Logger.log('note: ' + x.message); }
+}
+/** The morning reminder, once a working day from 7:00: today's checklist, waiting FMS steps, tasks from admin, and what is still pending */
+function noteDay_() {
+  const h = new Date().getHours(), day = today_(), p = props_();
+  if (h < 7 || h > 18 || p.getProperty('day_note') === day) return;
+  const chk = chkSnap_(), fms = fmsPending_(), del = delOpen_(); if (!chk.some(x => x.d === day)) return;      // holiday: nothing is planned
+  p.setProperty('day_note', day);
+  const by = {}, of = e => by[e] = by[e] || { t: [], o: 0, f: [], l: 0, d: [], dl: 0 }, who = directory_().byEmail;
+  chk.forEach(x => { if (x.a || !x.e) return; if (x.d === day) of(x.e).t.push(x.t); else if (!isAttTask_(x.t) || !CONFIG.ATTENDANCE_TICKS_CHECKLIST || !(who[x.e] || {}).attId) of(x.e).o++; });
+  fms.forEach(x => { if (x.doerEmail) { const o = of(x.doerEmail); o.f.push(x.orderId + ' ' + x.step); if (x.delayed) o.l++; } });
+  Object.keys(who).forEach(e => { if (who[e].delName) del.forEach(x => { if (byAdmin_(x.by) && same_(x.name, who[e].delName)) { const o = of(e); o.d.push(x.task); if (x.due < day) o.dl++; } }); });
+  const n = (k, w) => k + ' ' + w + (k === 1 ? '' : 's'), list = l => l.slice(0, 3).map(x => str_(x).replace(/\s+/g, ' ').slice(0, 45)).join(', ') + (l.length > 3 ? ' and ' + (l.length - 3) + ' more' : '');
+  Object.keys(by).forEach(e => { const o = by[e];
+    if (o.d.length) note_(e, 'd', n(o.d.length, 'task') + ' from admin still open', (o.dl ? o.dl + ' late. ' : '') + list(o.d));
+    if (o.f.length) note_(e, 'f', 'FMS: ' + n(o.f.length, 'step') + ' waiting for you', (o.l ? o.l + ' late. ' : '') + list(o.f));
+    if (o.t.length || o.o) note_(e, 'c', o.t.length ? 'Today: ' + n(o.t.length, 'checklist task') : 'Checklist: ' + n(o.o, 'task') + ' pending', [list(o.t), o.o ? 'Pending from earlier days: ' + o.o : ''].filter(String).join('. '));
+  });
 }
 /** After the sheets were read again: what is new since the last look? The first look only remembers, it tells nobody. */
 function noteScan_() {

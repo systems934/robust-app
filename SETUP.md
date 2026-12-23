@@ -131,7 +131,8 @@ Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?spee
 ## Notifications
 
 - **FMS:** when a step is done, the doer of the next step is told ("Preeti has done PI Prepared for ORD-… Now you have to do …"). Doers come from the **Doer Emails** tab. If the answer of a step is "No", the next person is told only after it becomes "Yes".
-- **Delegation tasks:** no notification. The EA (`EA_EMAILS`) sees, gives, changes and completes them; admin can look and give a task. Employees do not see them in the app.
+- **Delegation tasks:** the EA (`EA_EMAILS`) sees, gives, changes and completes all of them; admin can look and give. When **admin** gives a task, the employee gets a notification and sees it with a Done button. Tasks given by the EA are not shown or told to the employee.
+- **Every working day at 7:00 am** (`warmUp` timer): today's checklist tasks, waiting FMS steps, open tasks from admin, and what is pending from earlier days. Not on days without any checklist.
 - Work done in the app tells the next person at once. Work done in a sheet, form or Data Studio is noticed in about a minute while someone has the app open, else within 5 minutes (8 am to 10 pm, needs the `warmUp` timer).
 - **First time:** paste the new `Code.gs`, run **`warmUp`** once in the editor and allow the new permission ("connect to an external service"). Only then make the new deployment. That run remembers today's open work, so nobody gets old messages.
 - Each person taps **Turn on** on Home. iPhone: iOS 16.4 or newer, and only after **Add to Home Screen**.

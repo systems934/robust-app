@@ -451,7 +451,7 @@ function markEA(d, it){
   else if (action==='eaDelete') { d.tasks=d.tasks.filter(t=>t!==x); (d.gone=d.gone||[]).unshift({id:x.id,name:x.name,task:x.task,at,by:d.me||'you',note:p.remark||'',was:x}); }
 }
 function overlayEA(d){ if (d && d.tasks) queue().forEach(it=>{ if (EA_WRITES.includes(it.action)) markEA(d, it); }); return d; }
-function overlay(h){ if (h && h.user && !h.user.ea) h.delegations = [];      // delegation tasks: only the EA sees and does them
+function overlay(h){ if (h && h.user && !h.user.ea) h.delegations = (h.delegations||[]).filter(d=>/^Admin \(|\(Admin\)$/.test(d.by||''));      // an employee sees only what admin gave
   if (h && h.delegations) h.delegations = h.delegations.filter(d=>!/shifted/i.test(d.status||''));   // moved to a new row for the next week: only the new one is open
   if (h && h.checklist) queue().forEach(it=>mark(h, it)); return h; }
 function queueAction(action, payload, online){
@@ -745,7 +745,7 @@ async function logout(force){
   if (S.auth) LS.del('robust_pin_'+S.auth.email);
   LS.del('robust_auth'); LS.set('robust_pintries',0);
   const last = S.auth && S.auth.email;
-  Object.assign(S,{auth:null,home:null,dash:null,board:null,stock:null,stkQ:'',hq:'',hy:'',hres:null,who:'',per:null,empQ:'',ea:null,eaWork:null,taskTab:'',eaF:'',eaQ:'',eaP:'',locked:false});
+  Object.assign(S,{auth:null,tab:'home',home:null,dash:null,board:null,stock:null,stkQ:'',hq:'',hy:'',hres:null,who:'',per:null,empQ:'',ea:null,eaWork:null,taskTab:'',eaF:'',eaQ:'',eaP:'',locked:false});
   showLogin('email', last);
 }
 
@@ -927,7 +927,7 @@ async function punchSheet(photo){
    A phone that allowed it also gets a real notification when the app is closed (sw.js). */
 const notes = () => (S.home && S.home.notes) || [];
 const unread = () => { const t=LS.get(ck('seen'))||0; return notes().filter(n=>n.at>t); };
-const noteTab = () => isAdmin() ? 'home' : 'fms';
+const noteTab = n => isAdmin() ? 'home' : ({d:'tasks',c:'checklist'})[n.k] || 'fms';
 const noteWhen = at => { const d=new Date(at); return (ymd(d)===ymd(new Date())?'Today':niceDate(ymd(d)))+', '+d.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}); };
 function seenAll(){ const n=notes(); if (n.length) LS.set(ck('seen'), Math.max(...n.map(x=>x.at))); popOff(); }
 function popOff(){ const p=$('#notepop'); if (p) p.remove(); }
@@ -938,7 +938,7 @@ function noteCard(){ const l=unread(); if (!l.length) return ''; const n=l[0];
   return `<button class="card ncard" onclick="${l.length>1?'notesSheet()':`openNote('${noteTab(n)}')`}"><b>🔔 ${esc(n.t)}</b><p>${esc(n.b)}</p><small>${noteWhen(n.at)}${l.length>1?` · <b style="display:inline;font-size:13px;color:var(--brand)">+${l.length-1} more, tap to see all</b>`:' · Tap to open'}</small></button>`; }
 function notesSheet(){
   const u=unread(), l=notes();
-  sheet(`<h3>Notifications</h3>${l.length?l.map(n=>`<button class="nrow${u.includes(n)?' new':''}" onclick="openNote('${noteTab(n)}')"><b>${esc(n.t)}</b><p>${esc(n.b)}</p><small class="muted">${noteWhen(n.at)}</small></button>`).join(''):'<p class="sub">Nothing yet. You are told here when it is your turn in the FMS.</p>'}`);
+  sheet(`<h3>Notifications</h3>${l.length?l.map(n=>`<button class="nrow${u.includes(n)?' new':''}" onclick="openNote('${noteTab(n)}')"><b>${esc(n.t)}</b><p>${esc(n.b)}</p><small class="muted">${noteWhen(n.at)}</small></button>`).join(''):'<p class="sub">Nothing yet. You are told here when it is your turn in the FMS, when admin gives you a task, and every morning at 7 about your tasks for the day.</p>'}`);
   seenAll(); render();
 }
 /* Work came in while another screen is open: a message at the top that stays until it is opened or closed */
@@ -1052,7 +1052,7 @@ function delItem(x,i){
       <div class="lead" style="background:${x.overdue?'#FDE3D6':'#F6E6D6'};color:${x.overdue?'#C83C0A':'#8F5A2C'}">${sm(I.task)}</div>
       <div class="body"><div class="t" style="white-space:pre-line">${esc(x.task)}</div>
         <div class="m">${dueChips(x)}${x.revisions?`<span class="chip">${x.revisions} date change${x.revisions>1?'s':''}</span>`:''}${x.remark?`<span style="flex-basis:100%">Remark: ${esc(x.remark)}</span>`:''}${byChip(x.by)}${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div>
-        <div class="acts"><button class="btn sm donebtn" onclick="doneTaskSheet('${esc(x.id)}')">${sm(I.tick,16)} Done</button><button class="btn sm plain" onclick="reviseSheet('${esc(x.id)}')">Change date</button></div></div></div>`;
+        <div class="acts"><button class="btn sm donebtn" onclick="doneTaskSheet('${esc(x.id)}')">${sm(I.tick,16)} Done</button>${eaEdit()?`<button class="btn sm plain" onclick="reviseSheet('${esc(x.id)}')">Change date</button>`:''}</div></div></div>`;
 }
 /* Everything this person still has to do: given tasks + checklist + FMS steps, each saved to its own sheet */
 function openTasks(){
@@ -1137,7 +1137,7 @@ const eaRem = (ph,v) => `<div class="field"><label>${ph}</label><textarea id="er
 const tomorrow = () => ymd(new Date(Date.now()+864e5));
 function eaGive(){
   const d=eaData();
-  sheet(`<h3>Give a task</h3><p class="sub">It goes into the Delegation Sheet. The employee does not see it in the app, so tell them yourself.</p><div class="field"><label>Task</label><textarea id="at" rows="3" placeholder="What needs to be done?"></textarea></div>
+  sheet(`<h3>Give a task</h3><p class="sub">${isAdmin()?'It goes into the Delegation Sheet. The employee gets a notification and sees it in the app.':'It goes into the Delegation Sheet. The employee does not see it in the app, so tell them yourself.'}</p><div class="field"><label>Task</label><textarea id="at" rows="3" placeholder="What needs to be done?"></textarea></div>
   <div class="field"><label>Doer</label><select id="au"><option value="">Choose a person</option>${(d?d.people:S.home.people).map(n=>`<option>${esc(n.trim())}</option>`).join('')}</select></div><div class="field"><label>By date</label><input id="ad" type="date" min="${ymd(new Date())}" value="${tomorrow()}"></div>${eaRem('Remark (if any)')}<button class="btn" id="go">Give task</button>`);
   $('#go').onclick=e=>{ if(!$('#at').value.trim()) return toast('Write the task','err'); if(!$('#au').value) return toast('Choose a person','err'); eaDo(e.currentTarget,'eaAdd',{task:$('#at').value,name:$('#au').value,date:$('#ad').value,remark:$('#er').value},'Task given'); };
 }
@@ -1176,7 +1176,7 @@ function eaPerson(i){
 function vTasks(){
   if (isEA() && (S.taskTab||'team')!=='mine') return vEA();
   const o=openTasks(), all=openCount(), late=[...o.del,...o.chk,...o.fms].filter(isLate).length;
-  const parts=[['del','Given to me',o.del,delItem],['chk','Checklist',o.chk,chkItem],['fms','FMS',o.fms,(f,i)=>fmsItem(f,i,false)]].filter(x=>x[0]!=='del'||isEA());
+  const parts=[['del','Given to me',o.del,delItem],['chk','Checklist',o.chk,chkItem],['fms','FMS',o.fms,(f,i)=>fmsItem(f,i,false)]].filter(x=>x[0]!=='del'||isEA()||x[2].length);
   const f=S.taskSeg||'all';
   const bar=`<div class="range">${[['all','All',all],...parts.map(x=>[x[0],x[1],x[2].length])].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.taskSeg='${x[0]}';render()">${x[1]} ${x[2]}</button>`).join('')}</div>`;
   const show=parts.filter(x=>(f==='all'||f===x[0]) && x[2].length);
@@ -1733,7 +1733,7 @@ const Demo = (()=>{
       case 'eaTasks': case 'eaAdd': case 'eaRevise': case 'eaDoer': case 'eaRemark': case 'eaDone': case 'eaDelete': case 'eaRestore': {
         const me=u.role==='admin'?u.name+' (Admin)':u.name; if (!u.ea && (u.role!=='admin'||!/^ea(Tasks|Add)$/.test(action))) return {ok:false,error:'Only the EA can do this'};
         const G=Demo.gone||(Demo.gone=[]), d=dels.find(x=>x.id===p.taskId), log=(x,act,old,nw)=>(x.hist=x.hist||[]).push({at:t+' '+hm(),act,old:old||'',now:nw||'',note:p.remark||'',by:me}), rm=x=>{ if(p.remark) x.remark=p.remark; };
-        if (action==='eaAdd') { const x={id:p.id||Math.random().toString(36).slice(2,9),name:p.name,task:p.task,due:p.date,first:p.date,by:me,revisions:0,status:'Pending'}; rm(x); log(x,'Given'); dels.push(x); }
+        if (action==='eaAdd') { const x={id:p.id||Math.random().toString(36).slice(2,9),name:p.name,task:p.task,due:p.date,first:p.date,by:me,revisions:0,status:'Pending'}; rm(x); log(x,'Given'); dels.push(x); const to=Object.values(people).find(z=>z.delName===p.name); if (u.role==='admin'&&to&&to!==u) tell(to.email,'d','New task from '+me,p.task+' · Due '+p.date); }
         if (action==='eaRevise') { log(d,'Date changed',d.due,p.date); d.first=d.first||d.due; if(!d.r1) d.r1=p.date; else d.r2=p.date; d.due=p.date; d.revisions++; rm(d); }
         if (action==='eaDoer') { log(d,'Doer changed',d.name,p.name); d.name=p.name; rm(d); }
         if (action==='eaRemark') { d.remark=p.remark; log(d,'Remark'); }
@@ -1762,7 +1762,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v34';                                          // same number as CACHE in sw.js
+const APP_V = 'v35';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
@@ -1783,7 +1783,7 @@ function watchUpdates(){
 (async function boot(){
   watchUpdates();
   const hideSplash = () => { const sp=$('#splash'); if(!sp) return; sp.style.opacity='0'; setTimeout(()=>sp.remove(),400); };
-  const goTo=new URLSearchParams(location.search).get('go'); if (/^(fms|tasks)$/.test(goTo||'')) { S.tab=goTo; history.replaceState(null,'',location.pathname); }      // opened from a notification
+  const goTo=new URLSearchParams(location.search).get('go'); if (/^(fms|tasks|checklist)$/.test(goTo||'')) { S.tab=goTo; history.replaceState(null,'',location.pathname); }      // opened from a notification
   const saved = LS.get('robust_auth');
   if (!saved) await new Promise(r=>setTimeout(r,500));
   if (saved && saved.token) {
