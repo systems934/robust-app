@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23n';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23p';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -20,7 +20,7 @@ function doGet(e) {
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
   return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n + ' · 5-minute timer: ' + (cache_().get('warm_at') ? 'on' : 'not seen') +
     ' · stock out: ' + (!stk ? 'not set' : stk.error ? 'cannot open its sheet' : stk.items.length + ' materials, ' + stk.admins.length + ' room emails' + (stk.errors.length ? ', ' + stk.errors.length + ' sheet problem' : '')) +
-    ' · notifications: ' + (props_().getProperty('push_pub') ? 'on, last answer ' + (cache_().get('push_last') || '-') : 'off (run warmUp once)'));
+    ' · notifications: ' + (props_().getProperty('push_pub') ? 'on for ' + pushPhones_() + ' phones, last answer ' + (cache_().get('push_last') || '-') : 'off (run warmUp once)'));
 }
 
 function doPost(e) {
@@ -78,9 +78,12 @@ function api(action, payload, auth) {
 /** Several saves from one phone in one go (quick taps, or work done offline). Each answers on its own. */
 const EA_WRITES = ['eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
 const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut'].concat(EA_WRITES);
-/** Delegation tasks: only the EA gives, changes and completes them. Admin can look. Nobody else sees them in the app. */
+/** Delegation tasks: the EA gives, changes and completes them. Admin can look and give a task. Nobody else sees them in the app. */
 const EA_ACTIONS = EA_WRITES.concat(['doneDelegation', 'reviseDelegation', 'addDelegation']);
-function eaMay_(user, action) { if (!user.ea && (EA_ACTIONS.indexOf(action) >= 0 || (/^ea[A-Z]/.test(action) && user.role !== 'admin'))) throw new Error('Only the EA can do this'); }
+function eaMay_(user, action) {
+  if (user.role === 'admin' && action === 'eaAdd') return;
+  if (!user.ea && (EA_ACTIONS.indexOf(action) >= 0 || (/^ea[A-Z]/.test(action) && user.role !== 'admin'))) throw new Error('Only the EA can do this');
+}
 function batch_(user, p) {
   if (user.isNew) throw new Error('Enter your name first');
   NO_HOME_ = true;
@@ -1165,8 +1168,11 @@ function pushOn_(u, p) {
 function pushOff_(u, p) { const k = pushId_(str_(p.endpoint)), v = props_().getProperty(k); if (v && JSON.parse(v).e === u.email) props_().deleteProperty(k); return true; }
 function pushTest_(u) {
   NOTE_OUT_.push({ e: u.email, n: { i: 'test', at: Date.now(), k: 'f', t: 'Notifications are working', b: 'ROBUST will tell you here when it is your turn.' } });
-  return pushSend_();
+  const n = pushSend_(), last = cache_().get('push_last');
+  if (!n) throw new Error(pushPhones_(u.email) ? 'Google or Apple did not take the message (' + (last || 'no answer') + ')' : 'No phone is registered for ' + u.email);
+  return n;
 }
+function pushPhones_(email) { const a = props_().getProperties(); return Object.keys(a).filter(k => k.indexOf('ps_') === 0 && (!email || JSON.parse(a[k]).e === email)).length; }
 /** Sends what was collected during this request. Never stops the save itself. Returns how many phones took it. */
 function pushSend_() {
   const out = NOTE_OUT_; NOTE_OUT_ = []; if (!out.length) return 0;

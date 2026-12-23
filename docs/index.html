@@ -206,6 +206,7 @@ details.room[open]>summary{background:#F6E6D6}
 .grab{width:40px;height:5px;border-radius:3px;background:#E3D7CA;margin:0 auto 16px}
 .bsheet h3{font-size:19px;margin-bottom:4px}
 .bsheet p.sub{color:var(--muted);margin-bottom:18px;font-size:14px;line-height:1.45}
+.sw{width:46px;height:27px;border-radius:14px;background:#cfc9c1;position:relative;flex:none;transition:background .2s}.sw:after{content:'';position:absolute;top:3px;left:3px;width:21px;height:21px;border-radius:50%;background:#fff;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)}.sw.on{background:#5F6B22}.sw.on:after{left:22px}
 .menuitem{display:flex;align-items:center;gap:12px;padding:14px 4px;border-top:1px solid var(--line);font-weight:600;width:100%;text-align:left}
 
 /* ---------- Toast / loader ---------- */
@@ -949,38 +950,59 @@ function notePop(){
   document.body.appendChild(d);
 }
 const pushCan = () => !isDemo() && S.home && S.home.config.pushKey && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-function pushCard(){ return pushCan() && Notification.permission==='default' ? `<div class="card hint" style="display:flex;gap:12px;align-items:center"><div style="flex:1"><b>Get a notification when it is your turn</b><br>Also when the app is closed.</div><button class="btn" style="width:auto;padding:10px 16px;flex:none" onclick="pushAsk()">Turn on</button></div>` : ''; }
-function pushMenu(){
-  if (!S.home.config.pushKey || isDemo()) return '';
-  if (!pushCan()) return isIOS() && !isStandalone() ? `<button class="menuitem" onclick="closeSheet();setTimeout(iosHelp,280)">${sm(I.bell,22)} Notifications: first add the app to your Home Screen</button>` : '';
-  if (Notification.permission==='granted') return `<button class="menuitem" onclick="pushTry()">${sm(I.bell,22)} Send me a test notification</button>`;
-  if (Notification.permission==='denied') return `<p class="sub">🔕 Notifications are blocked on this phone. Open the phone's Settings → Apps → ROBUST (or Chrome) → Notifications → Allow.</p>`;
-  return `<button class="menuitem" onclick="closeSheet();pushAsk()">${sm(I.bell,22)} Turn on notifications</button>`;
+function pushCard(){ return pushCan() && Notification.permission==='default' && !LS.get(ck('pushoff')) ? `<div class="card hint" style="display:flex;gap:12px;align-items:center"><div style="flex:1"><b>Get a notification when it is your turn</b><br>Also when the app is closed.</div><button class="btn" style="width:auto;padding:10px 16px;flex:none" onclick="pushAsk()">Turn on</button></div>` : ''; }
+const pushIsOn = () => { const p=LS.get('robust_push'); return !!(pushCan() && Notification.permission==='granted' && !LS.get(ck('pushoff')) && p && p.who===S.auth.email); };
+/* Settings: the On / Off switch for this phone */
+function pushMenu(){ if (!S.home.config.pushKey || isDemo()) return ''; const on=pushIsOn();
+  return `<button class="menuitem" role="switch" aria-checked="${on}" id="pushsw" onclick="pushSwitch()">${sm(I.bell,22)}<span style="flex:1">Notifications<small class="muted" style="display:block;font-weight:400">${on?'On for this phone':'Off for this phone'}</small></span><i class="sw${on?' on':''}"></i></button>${on?`<button class="menuitem" onclick="pushTry()">${sm(I.tick,22)} Test notification</button>`:''}`; }
+async function pushSwitch(){
+  if (!pushIsOn()) return pushTry();                                     // turns it on and shows that it works
+  const b=$('#pushsw'); if (b) b.disabled=true;
+  LS.set(ck('pushoff'),1); const p=LS.get('robust_push'); LS.del('robust_push');
+  try { const g=await navigator.serviceWorker.getRegistration(), sub=g && await g.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch(e){}      // works without internet too
+  if (p) rawCall('pushOff',{endpoint:p.ep}).catch(()=>{});
+  toast('Notifications are off on this phone'); profileSheet(); render();
 }
 async function pushAsk(){
   let p; try { p = await Notification.requestPermission(); } catch(e){ p='default'; }
-  if (p==='granted') { try { await pushSave(true); toast('Notifications are on ✓','ok'); } catch(e){ toast('Could not turn on notifications. Try again.','err'); } }
-  else if (p==='denied') toast('Notifications are blocked on this phone');
-  render();
+  if (p==='granted') { try { await pushSave(true); toast('Notifications are on ✓','ok'); } catch(e){ render(); return pushTry(); } }
+  render(); if (p==='denied') pushTry();
 }
+const inTime = (p, ms, msg) => Promise.race([p, wait(ms).then(()=>{ throw new Error(msg); })]);
 /* Tell the backend which phone this is: once, again after a change, and once a week */
 async function pushSave(force){
   if (!pushCan() || Notification.permission!=='granted' || !S.auth) return;
+  if (force) LS.del(ck('pushoff')); else if (LS.get(ck('pushoff'))) return;      // switched off by this person
   const who=S.auth.email, key=S.home.config.pushKey, was=LS.get('robust_push')||{};
-  const reg=await navigator.serviceWorker.ready; let sub=await reg.pushManager.getSubscription();
+  const reg=await inTime(navigator.serviceWorker.ready, 10000, 'The app is not fully loaded yet. Close it, open it again and try once more'); let sub=await reg.pushManager.getSubscription();
   if (sub && was.key && was.key!==key) { await sub.unsubscribe(); sub=null; }
-  if (!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))});
+  if (!sub) sub=await inTime(reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))}), 20000, 'The phone\'s notification service did not answer');
   if (!force && was.who===who && was.ep===sub.endpoint && was.key===key && Date.now()-was.at<7*864e5) return;
   const r=await rawCall('pushOn',{sub:sub.toJSON()}); if (!r.ok) throw new Error(r.error);
   LS.set('robust_push',{who,key,ep:sub.endpoint,at:Date.now()});
 }
+/* Turns notifications on and tests every part, so a phone that gets nothing shows where it stops */
+let pushCame = null;
 async function pushTry(){
-  toast('Sending…');
-  try { await pushSave(true); const r=await rawCall('pushTest'); if (!r.ok) throw new Error(r.error); toast(r.data ? 'Sent. It comes in a few seconds.' : 'The notification did not go out. Tell MIS.', r.data?'ok':'err'); }
-  catch(e){ toast('Could not send. Try again.','err'); }
+  const T=['This phone can show notifications','You allowed notifications','This phone is registered with ROBUST','Test message sent','Test message arrived'], st=[]; let help='';
+  const paint=()=>{ const b=$('#ptest'); if (b) b.innerHTML=T.map((t,i)=>`<div class="lg"><div>${st[i]===1?'✅':st[i]===0?'❌':i===st.length&&!help?'⏳':'▫️'} ${t}</div></div>`).join('')+(help?`<div class="card hint" style="margin-top:12px">${help}</div>`:''); };
+  const bad=x=>{ st.push(0); help=x; paint(); }, good=()=>{ st.push(1); paint(); };
+  sheet(`<h3>Notifications</h3><div id="ptest"></div><button class="btn plain" onclick="closeSheet()">Close</button>`); paint();
+  if (!pushCan()) return bad(isIOS() ? (isStandalone() ? 'This iPhone needs iOS 16.4 or newer. Update it in Settings → General → Software Update.' : 'On iPhone, first add the app to the Home Screen (Safari → Share → Add to Home Screen). Then open ROBUST from there and try again.') : 'This browser cannot get notifications. Open the app link in <b>Chrome</b> (not inside WhatsApp or Gmail), install it, and try again.');
+  good();
+  let p=Notification.permission; if (p==='default') try { p=await Notification.requestPermission(); } catch(e){}
+  if (p!=='granted') return bad(p==='denied' ? 'Notifications are blocked on this phone. '+(isIOS()?'Open Settings → Notifications → ROBUST → Allow Notifications.':'Open the phone\'s Settings → Apps → <b>ROBUST</b> (also <b>Chrome</b>) → Notifications → turn on. In Chrome also: Settings → Site settings → Notifications → allow systems934.github.io.')+' Then try again.' : 'Tap <b>Allow</b> when the phone asks. Close this and try again.');
+  good();
+  try { await pushSave(true); } catch(e){ return bad('It stopped here: <b>'+esc(e.message||e.name||'unknown')+'</b>. Check the internet and try again. If it stays, send a screenshot of this to MIS.'); }
+  good();
+  const came=new Promise(ok=>{ pushCame=ok; });
+  try { const r=await rawCall('pushTest'); if (!r.ok) throw new Error(r.error); if (!r.data) throw new Error('No phone took the message'); } catch(e){ return bad('It stopped here: <b>'+esc(e.message||'unknown')+'</b>. Send a screenshot of this to MIS.'); }
+  good();
+  try { await inTime(came, 25000, 'x'); } catch(e){ return bad('The message was sent but did not reach this phone in 25 seconds. Check the internet and turn off battery saver for Chrome / ROBUST, then try again.'); }
+  good(); help='Everything works. If you did not <b>see</b> the message, the phone is hiding it: turn off <b>Do Not Disturb</b> and check Settings → Apps → ROBUST or Chrome → Notifications.'; paint(); render();
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e=>{
-  const d=e.data||{}; if (d.type!=='note') return;
+  const d=e.data||{}; if (d.type!=='note') return; if (d.i==='test' && pushCame) pushCame();
   if (d.go && S.auth) { if (S.locked || !S.home) S.tab = isAdmin() ? 'home' : d.go; else openNote(isAdmin()?'home':d.go); }
   if (S.auth && S.home) refreshQuiet();
 });
@@ -1042,7 +1064,7 @@ function openCount(){ const o=openTasks(); return o.del.length+o.chk.length+o.fm
 const canEA = () => !!S.home && (isAdmin() || !!S.home.user.ea);
 const onEA = () => !S.locked && ((isEA() && (S.tab==='tasks'||S.tab==='home')) || (isAdmin() && S.tab==='team' && S.teamSeg==='tasks'));
 const byChip = (by,me) => by ? `<span class="chip">Given by ${by===me?'you':esc(by)}</span>` : '';
-const eaEdit = () => !!(S.home && S.home.user.ea);          // admin can look, only the EA changes
+const eaEdit = () => !!(S.home && S.home.user.ea);          // admin can look and give, only the EA changes
 const isEA = () => !!(S.home && S.home.user.ea) && !isAdmin();
 const eaData = () => { if (!S.ea) { const c=LS.get(ck('ea')); if (c) S.ea=overlayEA(c.data); } return S.ea; };
 const eaLate = x => !x.done && isLate({due:x.due});
@@ -1091,11 +1113,11 @@ function vEA(){
 }
 function eaBar(){
   const d=eaData(), o=d?d.tasks.filter(x=>!x.done):[], f=S.eaF||'open';
-  return `<div class="range wrap">${[['open','Pending '+o.length],['late','Late '+o.filter(eaLate).length],['me','Given by me '+o.filter(x=>x.by&&x.by===d.me).length],['done','Completed'],['gone','Deleted']].filter(x=>x[0]!=='me'||eaEdit()).map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.eaF='${x[0]}';S.eaMax=0;render()">${x[1]}</button>`).join('')}</div>`;
+  return `<div class="range wrap">${[['open','Pending '+o.length],['late','Late '+o.filter(eaLate).length],['me','Given by me '+o.filter(x=>x.by&&x.by===d.me).length],['done','Completed'],['gone','Deleted']].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.eaF='${x[0]}';S.eaMax=0;render()">${x[1]}</button>`).join('')}</div>`;
 }
 function eaMain(){
   const d=eaData(), names=[...new Set([...(d?d.people.map(n=>n.trim()):[]),...(d?d.tasks.map(x=>x.name.trim()):[])])].sort();
-  return `${eaEdit()?`<button class="btn" onclick="eaGive()">${sm(I.plus)} Give a task</button>`:'<div class="muted" style="font-size:13px">Only the EA gives and changes these tasks.</div>'}
+  return `<button class="btn" onclick="eaGive()">${sm(I.plus)} Give a task</button>${eaEdit()?'':'<div class="muted" style="font-size:13px;margin-top:8px">The EA changes dates and marks tasks completed.</div>'}
     <div style="display:flex;gap:8px;margin:12px 0"><div class="field" style="flex:1.4;margin:0;min-width:0"><input id="eaq" type="search" aria-label="Search task" placeholder="Search task" value="${esc(S.eaQ||'')}" oninput="S.eaQ=this.value;document.querySelector('#ealist').innerHTML=eaList()"></div>
     <div class="field" style="flex:1;margin:0;min-width:0"><select aria-label="Person" onchange="S.eaP=this.value;render()"><option value="">Everyone</option>${names.map(n=>`<option ${n===S.eaP?'selected':''}>${esc(n)}</option>`).join('')}</select></div></div>
     <div id="ealist">${eaList()}</div>`;
@@ -1709,7 +1731,7 @@ const Demo = (()=>{
       case 'punch': { const x=att[u.email]||(att[u.email]={state:'out',entries:[],firstIn:'',lastOut:'',hours:0}); if(p.type==='IN'){x.state='in'; if(!x.firstIn)x.firstIn=hm();} else {x.state='out'; x.lastOut=hm(); x.hours=7.9;} x.entries.push({type:p.type,time:hm()}); return ok(home(u)); }
       case 'tickChecklist': { const c=chk.find(x=>x.id===p.taskId); c.done=true; c.doneAt=hm(); c.doneOn=t+' '+hm(); return ok(home(u)); }
       case 'eaTasks': case 'eaAdd': case 'eaRevise': case 'eaDoer': case 'eaRemark': case 'eaDone': case 'eaDelete': case 'eaRestore': {
-        const me=u.role==='admin'?u.name+' (Admin)':u.name; if (!u.ea && (u.role!=='admin'||action!=='eaTasks')) return {ok:false,error:'Only the EA can do this'};
+        const me=u.role==='admin'?u.name+' (Admin)':u.name; if (!u.ea && (u.role!=='admin'||!/^ea(Tasks|Add)$/.test(action))) return {ok:false,error:'Only the EA can do this'};
         const G=Demo.gone||(Demo.gone=[]), d=dels.find(x=>x.id===p.taskId), log=(x,act,old,nw)=>(x.hist=x.hist||[]).push({at:t+' '+hm(),act,old:old||'',now:nw||'',note:p.remark||'',by:me}), rm=x=>{ if(p.remark) x.remark=p.remark; };
         if (action==='eaAdd') { const x={id:p.id||Math.random().toString(36).slice(2,9),name:p.name,task:p.task,due:p.date,first:p.date,by:me,revisions:0,status:'Pending'}; rm(x); log(x,'Given'); dels.push(x); }
         if (action==='eaRevise') { log(d,'Date changed',d.due,p.date); d.first=d.first||d.due; if(!d.r1) d.r1=p.date; else d.r2=p.date; d.due=p.date; d.revisions++; rm(d); }
@@ -1740,7 +1762,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v33';                                          // same number as CACHE in sw.js
+const APP_V = 'v34';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
