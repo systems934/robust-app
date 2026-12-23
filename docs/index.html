@@ -768,7 +768,7 @@ function render(){
   const adm = isAdmin();
   if (adm && !VIEWS_ADMIN[S.tab]) S.tab = 'home';
   const pendingChk = h.checklist.filter(c=>!c.done).length;
-  const tabs = adm ? [['home','Overview',I.home,0],['team','Team',I.team,0],['fms','Orders',I.flow,0],['stock','Stock',I.box,stockNew()],['dash','Reports',I.chart,0]].filter(t=>t[0]!=='stock'||h.stock)
+  const tabs = adm ? [['home','Overview',I.home,0],['team','Team',I.team,0],['fms','FMS',I.flow,0],['stock','Stock',I.box,stockNew()],['dash','Reports',I.chart,0]].filter(t=>t[0]!=='stock'||h.stock)
     : [['home','Home',I.home,0],['checklist','Checklist',I.check,pendingChk],['fms','FMS',I.flow,h.fms.length],['tasks','All Tasks',I.task,openCount()],['dash','Dashboard',I.chart,0]];
   const view = (adm ? VIEWS_ADMIN : {home:vHome, checklist:vChecklist, tasks:vTasks, fms:vFms, dash:vDash, stock:vStock})[S.tab]();
   const act=document.activeElement, keep=act && act.id && act.closest('#app') && act.type==='search' ? [act.id, act.selectionStart] : null;
@@ -1331,7 +1331,7 @@ function dashSave(d, range){
   const c = LS.get(ck('dashall')), old = c && c.day===day ? c : {mis:{},span:{}};      // older backend: one period at a time
   old.mis[range]=d.mis; old.span[range]={from:d.from,to:d.to}; LS.set(ck('dashall'), {day, at, base:Object.assign({}, d, {mis:undefined}), mis:old.mis, span:old.span});
 }
-/* Admin screens made from the shared team data (Overview, Team, Orders) */
+/* Admin screens made from the shared team data (Overview, Team, FMS) */
 function onTeam(){ return (['home','team','fms'].includes(S.tab) || (S.tab==='dash' && S.rep==null)) && !!S.home && !S.locked && isAdmin(); }
 async function loadDash(fresh, silent){
   if (!isAdmin()) return;
@@ -1519,7 +1519,7 @@ function vOverview(){
     ${d.work?'':OLD_BACK}
     <div class="sec"><h3>Needs attention</h3></div>
     ${need.length?need.map(x=>`<button class="item" style="width:100%;text-align:left" onclick="${x.go}"><div class="body"><div class="t">${esc(x.t)}</div><div class="m">${kindChip(x.k)}${x.m}</div></div></button>`).join(''):'<div class="card empty"><b>Nothing is late</b><div>All work is on time.</div></div>'}
-    <div class="sec"><h3>Orders at each step</h3><a onclick="S.ordF='';go('fms')">See all</a></div>${pipe(d.fms.steps, F)}
+    <div class="sec"><h3>FMS: orders at each step</h3><a onclick="S.ordF='';go('fms')">See all</a></div>${pipe(d.fms.steps, F)}
     ${d.trend?`<div class="sec"><h3>Checklist done, last 7 days</h3></div><div class="card">${trendChart(d.trend)}</div>`:''}
     ${W.length?`<div class="sec"><h3>Pending work by person</h3><a onclick="goTeam('work')">See all</a></div><div class="card">${workBars(W.slice(0,8))}</div>`:''}
     ${D?`<div class="sec"><h3>Done today</h3><span class="muted" style="font-size:13px">${D.chk} checklist · ${D.fms} FMS · ${D.del} tasks${S.home.stock?` · ${soT} stock out`:''}</span></div>
@@ -1535,10 +1535,10 @@ function personSheet(i){
 }
 function vOrders(){
   const d=team(), b=d&&d.fms;
-  if (!b) return header('Orders','Order to delivery')+`<main class="page" style="padding-top:16px">${teamWait()}</main>`;
+  if (!b) return header('FMS','Order to delivery')+`<main class="page" style="padding-top:16px">${teamWait()}</main>`;
   const f=b.steps.some(s=>s.code===S.ordF)?S.ordF:'', L=b.pending.filter(x=>!f||x.stepCode===f).sort((a,z)=>dueAt(a)-dueAt(z)), late=L.filter(isLate).length;
   const bar=`<div class="range wrap"><button class="${f?'':'on'}" onclick="S.ordF='';render()">All ${b.pending.length}</button>${b.steps.map(s=>`<button class="${f===s.code?'on':''}" onclick="S.ordF='${esc(s.code)}';render()">${esc(s.code)} · ${b.pending.filter(x=>x.stepCode===s.code).length}</button>`).join('')}</div>`;
-  return header('Orders', `${b.totals.open} open orders · ${b.pending.filter(isLate).length} steps late · ${teamAt(d)}`, bar)+`<main class="page" style="padding-top:16px">
+  return header('FMS', `${b.totals.open} open orders · ${b.pending.filter(isLate).length} steps late · ${teamAt(d)}`, bar)+`<main class="page" style="padding-top:16px">
     ${f?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending)}`}
     <div class="sec"><h3>${f?esc(b.steps.find(s=>s.code===f).name):'Waiting steps'}</h3><span class="muted" style="font-size:13px">${L.length} waiting · ${late} late</span></div>
     ${L.map((x,i)=>fmsItem(x,Math.min(i,12),true)).join('')||'<div class="card empty"><b>No order is waiting here</b></div>'}</main>`;
@@ -1675,7 +1675,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v30';                                          // same number as CACHE in sw.js
+const APP_V = 'v31';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;

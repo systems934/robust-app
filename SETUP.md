@@ -130,5 +130,5 @@ Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?spee
 
 ## Admin app
 
-People in `ADMIN_EMAILS` get a view-only company app: Overview, Team, Orders, Stock, Reports. It has no checklist,
+People in `ADMIN_EMAILS` get a view-only company app: Overview, Team, FMS, Stock, Reports. It has no checklist,
 Check IN or "Done" buttons. If an admin also has tasks of their own, they are listed under their name in Team.
