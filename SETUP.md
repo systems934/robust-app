@@ -146,3 +146,7 @@ Check IN or "Done" buttons. If an admin also has tasks of their own, they are li
 ## Laptop
 
 The same link and login. On a screen 1000 px or wider the app shows a side menu and wide pages; the PIN can be typed on the keyboard. In Chrome or Edge use the install icon in the address bar to get it as a window of its own.
+
+## Hindi
+
+The **हिंदी / English** button is on the login page, the PIN page, Home and under Profile. The app's own words are in `docs/hi.js` (`D` = words, `U` = step and task names translated by hand). All other task names come from Google's translator in the backend (`hindi_`) and are kept on the phone; the English stays below in small letters. To correct a translation, add the exact English text to `U`. Data Studio reports stay in English.

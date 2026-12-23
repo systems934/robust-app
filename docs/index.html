@@ -24,6 +24,9 @@
 @font-face{font-family:Poppins;font-weight:500;font-display:swap;src:url(fonts/poppins-latin-500-normal.woff2) format("woff2")}
 @font-face{font-family:Poppins;font-weight:600;font-display:swap;src:url(fonts/poppins-latin-600-normal.woff2) format("woff2")}
 @font-face{font-family:Poppins;font-weight:700 900;font-display:swap;src:url(fonts/poppins-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:Poppins;font-weight:400 500;font-display:swap;src:url(fonts/poppins-devanagari-400-normal.woff2) format("woff2");unicode-range:U+0900-097F,U+1CD0-1CF9,U+200C-200D,U+20B9,U+25CC,U+A8E0-A8FF}
+@font-face{font-family:Poppins;font-weight:600;font-display:swap;src:url(fonts/poppins-devanagari-600-normal.woff2) format("woff2");unicode-range:U+0900-097F,U+1CD0-1CF9,U+200C-200D,U+20B9,U+25CC,U+A8E0-A8FF}
+@font-face{font-family:Poppins;font-weight:700 900;font-display:swap;src:url(fonts/poppins-devanagari-700-normal.woff2) format("woff2");unicode-range:U+0900-097F,U+1CD0-1CF9,U+200C-200D,U+20B9,U+25CC,U+A8E0-A8FF}
 :root{
   --brand:#222123; --brand2:#3a3839; --brand-soft:#FFEDE1; --accent:#F45209;
   --bg:#FFF8EF; --card:#fff; --ink:#222123; --muted:#77706a; --line:#F0E4D6;
@@ -259,6 +262,10 @@ details.room[open]>summary{background:#F6E6D6}
 .btn.orange{background:#F45209;box-shadow:0 6px 16px rgba(244,82,9,.3)}
 .btn.plain{background:none;color:var(--muted);box-shadow:none;padding:9px 10px}
 .acts{display:flex;gap:6px;margin-top:10px}.acts:empty{display:none}
+.en{display:block;font-size:12px;font-weight:400;color:var(--muted);line-height:1.35;margin-top:2px}
+.langs{display:flex;border:1.5px solid var(--line);border-radius:12px;overflow:hidden;flex:none}.langs button{padding:7px 14px;font-size:14px;font-weight:600}.langs button.on{background:var(--accent);color:#fff}
+.langbtn{border:1.5px solid rgba(255,255,255,.4);border-radius:20px;color:#fff;font-weight:600;font-size:14px;padding:8px 14px;flex:none;background:rgba(255,255,255,.12)}.hdr .langbtn{margin-right:8px;padding:0 12px;height:42px}
+.login .langbtn,.pinwrap .langbtn{position:absolute;right:18px;top:calc(18px + var(--safe-t));z-index:3}
 .note{margin-top:16px;font-size:13.5px;color:var(--muted);line-height:1.5;background:#FBF5EE;border-radius:14px;padding:12px}
 .opts{display:flex;gap:8px;flex-wrap:wrap}
 .opt{padding:11px 20px;border-radius:12px;border:1.5px solid var(--line);font-weight:600;background:#FFFCF8}
@@ -325,6 +332,7 @@ details.room[open]>summary{background:#F6E6D6}
   <div class="tag">Work App</div>
 </div>
 
+<script src="hi.js"></script>
 <script>
 /* ================= ICONS ================= */
 const I = {
@@ -375,7 +383,7 @@ const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDeleg
 const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone',...EA_WRITES];
 // kind 'offline' = the phone really has no internet; 'busy' = internet is fine but Google Sheets did not answer properly
 class NetError extends Error { constructor(m, kind){ super(m); this.kind = kind || 'busy'; } }
-const READS = ['home','fmsBoard','dashboard','stock','stockFind','person','eaTasks','eaWork'];          // safe to ask again
+const READS = ['home','translate','fmsBoard','dashboard','stock','stockFind','person','eaTasks','eaWork'];          // safe to ask again
 const LOGIN_ACTIONS = ['requestCode','verifyCode'];
 const BUSY = /lock timeout|holding the lock|timed out|too many simultaneous|try again later|server error occurred|service .*(unavailable|failed)|^Bad request/i;
 const wait = ms => new Promise(r=>setTimeout(r,ms));
@@ -581,6 +589,48 @@ function netBar(){
 }
 function paintNet(){ const el=$('#netbar'); if(el) el.innerHTML = netBar(); }
 
+/* ================= HINDI =================
+   The app is written in English. In Hindi every text is changed just before it is painted: the app's own words from hi.js,
+   and texts from the sheets (inside [data-u]) with the translator of the backend, kept on the phone. Names stay as they are. */
+const isHi = () => LS.get('robust_lang')==='hi' && !!window.HI;
+const T = t => isHi() ? HI.T(String(t)) : t;
+let trMap=null, trAsk=new Set(), trBad=new Map(), trTm=0;
+const trKey = t => t.replace(/\s+/g,' ').trim();
+function trUser(el){
+  const en=el.dataset.en || trKey(el.textContent); if (!en || !/[A-Za-z]{2}/.test(en)) return;
+  trMap = trMap || LS.get('robust_tr') || {};
+  const m=en.match(/^(.+?) · (.+)$/), hi=HI.U[en] || HI.D[en] || (m && HI.U[m[1]] ? HI.U[m[1]]+' · '+m[2] : trMap[en]);
+  if (!hi) { el.dataset.en=en; if (Date.now()-(trBad.get(en)||0)>6e5) { trAsk.add(en); clearTimeout(trTm); trTm=setTimeout(trFetch,120); } return; }
+  el.dataset.en=en; if (hi===en) return;
+  el.textContent=hi; if (el.dataset.u==='2') { const m=document.createElement('small'); m.className='en'; m.textContent=en; el.append(m); }
+}
+async function trFetch(){
+  if (!S.auth || S.locked || !trAsk.size || !navigator.onLine) return;
+  const list=[...trAsk].slice(0,40); list.forEach(x=>{ trAsk.delete(x); trBad.set(x,Date.now()); });
+  try { const x=await rawCall('translate',{list}); if (x.ok && Array.isArray(x.data)) {
+    list.forEach((en,i)=>{ if (x.data[i]) { trMap[en]=x.data[i]; trBad.delete(en); } });
+    const ks=Object.keys(trMap); if (ks.length>1500) ks.slice(0,ks.length-1500).forEach(k=>delete trMap[k]);
+    LS.set('robust_tr',trMap); if (isHi()) document.querySelectorAll('[data-u][data-en]').forEach(e=>{ if (!e.querySelector('.en')) trUser(e); }); } } catch(e){}
+  if (trAsk.size) trFetch();
+}
+function trNode(n){
+  if (n.nodeType===3) { const p=n.parentElement; if (!p || /^(SCRIPT|STYLE|TEXTAREA)$/.test(p.tagName) || p.closest('[data-u]')) return;
+    const h=HI.T(n.data); if (h!==n.data) { if (p.tagName==='OPTION' && !p.hasAttribute('value')) p.value=n.data.trim(); n.data=h; } return; }
+  if (n.nodeType!==1) return;
+  if (n.closest('[data-u]')) { if (n.dataset.u) trUser(n); return; }
+  for (const a of ['placeholder','aria-label']) if (n.hasAttribute(a)) { const v=n.getAttribute(a), h=HI.T(v); if (h!==v) n.setAttribute(a,h); }
+  [...n.childNodes].forEach(trNode);
+}
+const trObs = new MutationObserver(l=>{ for (const m of l) { if (m.type==='characterData') trNode(m.target); else m.addedNodes.forEach(trNode); } trObs.takeRecords(); });
+function trOn(){ document.documentElement.lang=isHi()?'hi':'en'; if (isHi()) { trNode(document.body); trObs.observe(document.body,{childList:true,subtree:true,characterData:true}); } else trObs.disconnect(); }
+function setLang(x){
+  LS.set('robust_lang',x); trOn(); toast(x==='hi'?'अब ऐप हिंदी में है':'The app is in English now','ok');
+  if (S.home && !S.locked) { render(); if (pushIsOn()) pushSave(true).catch(()=>{}); }      // notifications follow the language
+}
+const langBtn = () => window.HI ? `<button type="button" class="langbtn" data-lang>${isHi()?'English':'हिंदी'}</button>` : '';
+addEventListener('DOMContentLoaded',trOn);
+const confirmEn = window.confirm.bind(window); window.confirm = m => confirmEn(T(m));
+
 /* ================= UI HELPERS ================= */
 let toastT;
 function okToast(msg){ if(!S.offline) toast(msg,'ok'); }
@@ -636,12 +686,13 @@ function pinScreen(mode, onDone){
   let val = '';
   const title = mode==='set' ? 'Create your app PIN' : mode==='confirm' ? 'Enter the PIN again' : 'Enter your PIN';
   const sub = mode==='unlock' ? esc(S.home ? S.home.user.name : S.auth.email) : 'You will enter these 4 digits every time you open the app';
-  $('#app').innerHTML = `<div class="pinwrap">
+  $('#app').innerHTML = `<div class="pinwrap">${langBtn()}
     <div class="pintop"><img class="rmark" src="brand/r-mark-light.png" alt="ROBUST">
       <div class="pinlock">${sm(I.lock,26)}</div><h2>${title}</h2><p>${sub}</p>
       <div class="dots" id="dots">${'<i></i>'.repeat(4)}</div><div class="pinerr" id="pinerr"></div></div>
     <div class="pad">${[1,2,3,4,5,6,7,8,9].map(n=>`<button data-k="${n}">${n}</button>`).join('')}
       <button data-k="forgot" class="sm">${mode==='unlock'?'Forgot?':''}</button><button data-k="0">0</button><button data-k="del" aria-label="Delete">${sm(I.back,26)}</button></div></div>`;
+  $('.pinwrap [data-lang]')?.addEventListener('click',()=>{ setLang(isHi()?'en':'hi'); pinScreen(mode,onDone); });
   const paint = () => $('#dots').querySelectorAll('i').forEach((d,i)=>d.classList.toggle('on', i<val.length));
   $('.pad').onclick = async e => {
     const b = e.target.closest('button'); if(!b) return; const k=b.dataset.k; vib(6);
@@ -707,7 +758,7 @@ function iosHelp(){
 function showLogin(step, email){
   const demo = isDemo();
   $('#app').innerHTML = `
-  <div class="login">
+  <div class="login">${langBtn()}
     <div class="top"><img class="wordmark" src="brand/robust-logo-light.png" alt="ROBUST"><div class="tag">Work App</div></div>
     <form class="sheet" id="lf">
       <div class="instslot">${installBar()}</div>
@@ -723,6 +774,7 @@ function showLogin(step, email){
         ${demo?'<div class="demo-note"><b>Demo mode</b>: the app is not connected to the ROBUST sheets yet, so it shows sample data. Try <b>admin@robust.demo</b>, <b>yash@robust.demo</b> or any new email.</div>':''}`}
     </form>
   </div>`;
+  $('.login [data-lang]')?.addEventListener('click',()=>{ const e=$('#lemail'); setLang(isHi()?'en':'hi'); showLogin(step, e?e.value:email); });
   const btn=$('#lbtn'), busy=on=>{ btn.disabled=on; btn.innerHTML = on?'<div class="spin"></div>':(step==='code'?'Verify & continue':'Send login code'); };
   if (step==='code') {
     $('#chg').onclick = e=>{ e.preventDefault(); showLogin('email', email); };
@@ -892,7 +944,7 @@ function vHome(){
   <header class="hdr"><div class="row">
     <img class="rmark" src="brand/r-mark-light.png" alt="ROBUST">
     <div class="hi"><small>${greet()},</small><h1>${esc(u.name)}</h1></div>
-    ${bell()}<button class="avatar" onclick="profileSheet()" aria-label="Profile">${initials(u.name)}</button>
+    ${window.HI?`<button class="langbtn" onclick="setLang(isHi()?'en':'hi')">${isHi()?'English':'हिंदी'}</button>`:''}${bell()}<button class="avatar" onclick="profileSheet()" aria-label="Profile">${initials(u.name)}</button>
   </div></header>
   <main class="page lift">${noteCard()}${pushCard()}
     ${isDemo()?'<div class="card hint"><b>Demo mode</b> · sample data. The app is not connected to the ROBUST sheets yet.</div>':''}
@@ -907,7 +959,7 @@ function vHome(){
     </div>
     ${eaCard()}${stockCard()}
     <div class="sec"><h3>Up next</h3></div>
-    ${next.length ? next.slice(0,6).map((n,i)=>`<button class="item" style="width:100%;text-align:left;animation-delay:${i*40}ms" onclick="go('${n.go}')"><div class="lead" style="background:${n.c[0]};color:${n.c[1]}">${n.l}</div><div class="body"><div class="t">${esc(n.t)}</div><div class="m">${n.m}</div></div></button>`).join('')
+    ${next.length ? next.slice(0,6).map((n,i)=>`<button class="item" style="width:100%;text-align:left;animation-delay:${i*40}ms" onclick="go('${n.go}')"><div class="lead" style="background:${n.c[0]};color:${n.c[1]}">${n.l}</div><div class="body"><div class="t" data-u="2">${esc(n.t)}</div><div class="m">${n.m}</div></div></button>`).join('')
       : `<div class="card empty"><div class="big">🎉</div><b>All clear!</b><div>Nothing pending for you right now.</div></div>`}
     ${homeReports()}
   </main>`;
@@ -980,10 +1032,10 @@ function openNote(tab){ seenAll(); if ($('#bsheet').classList.contains('show')) 
 function bell(){ if (!S.home || !S.home.notes) return ''; const n=unread().length;
   return `<button class="avatar bell" onclick="notesSheet()" aria-label="Notifications${n?', '+n+' new':''}">${sm(I.bell,20)}${n?`<i>${n>9?'9+':n}</i>`:''}</button>`; }
 function noteCard(){ const l=unread(); if (!l.length) return ''; const n=l[0];
-  return `<button class="card ncard" onclick="${l.length>1?'notesSheet()':`openNote('${noteTab(n)}')`}"><b>🔔 ${esc(n.t)}</b><p>${esc(n.b)}</p><small>${noteWhen(n.at)}${l.length>1?` · <b style="display:inline;font-size:13px;color:var(--brand)">+${l.length-1} more, tap to see all</b>`:' · Tap to open'}</small></button>`; }
+  return `<button class="card ncard" onclick="${l.length>1?'notesSheet()':`openNote('${noteTab(n)}')`}"><b>🔔 <span data-u="1">${esc(n.t)}</span></b><p data-u="1">${esc(n.b)}</p><small>${noteWhen(n.at)}${l.length>1?` · <b style="display:inline;font-size:13px;color:var(--brand)">+${l.length-1} more, tap to see all</b>`:' · Tap to open'}</small></button>`; }
 function notesSheet(){
   const u=unread(), l=notes();
-  sheet(`<h3>Notifications</h3>${l.length?l.map(n=>`<button class="nrow${u.includes(n)?' new':''}" onclick="openNote('${noteTab(n)}')"><b>${esc(n.t)}</b><p>${esc(n.b)}</p><small class="muted">${noteWhen(n.at)}</small></button>`).join(''):'<p class="sub">Nothing yet. You are told here when it is your turn in the FMS, when admin gives you a task, and every morning at 7 about your tasks for the day.</p>'}`);
+  sheet(`<h3>Notifications</h3>${l.length?l.map(n=>`<button class="nrow${u.includes(n)?' new':''}" onclick="openNote('${noteTab(n)}')"><b data-u="1">${esc(n.t)}</b><p data-u="1">${esc(n.b)}</p><small class="muted">${noteWhen(n.at)}</small></button>`).join(''):'<p class="sub">Nothing yet. You are told here when it is your turn in the FMS, when admin gives you a task, and every morning at 7 about your tasks for the day.</p>'}`);
   seenAll(); render();
 }
 /* Work came in while another screen is open: a message at the top that stays until it is opened or closed */
@@ -991,7 +1043,7 @@ function notePop(){
   const l=unread(), n=l[0]; if (!n || S.locked || S.tab==='home' || S.popped===n.i) { if (!n || S.tab==='home') popOff(); return; }
   S.popped=n.i; popOff(); vib([60,60,60]);
   const d=document.createElement('div'); d.id='notepop'; d.setAttribute('role','alert');
-  d.innerHTML=`<button class="tx" onclick="openNote('${noteTab(n)}')"><b>🔔 ${esc(n.t)}</b>${esc(n.b)}</button><button class="x" aria-label="Close" onclick="popOff()">×</button>`;
+  d.innerHTML=`<button class="tx" onclick="openNote('${noteTab(n)}')"><b>🔔 <span data-u="1">${esc(n.t)}</span></b><span data-u="1">${esc(n.b)}</span></button><button class="x" aria-label="Close" onclick="popOff()">×</button>`;
   document.body.appendChild(d);
 }
 const pushCan = () => !isDemo() && S.home && S.home.config.pushKey && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -1023,7 +1075,7 @@ async function pushSave(force){
   if (sub && was.key && was.key!==key) { await sub.unsubscribe(); sub=null; }
   if (!sub) sub=await inTime(reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))}), 20000, 'The phone\'s notification service did not answer');
   if (!force && was.who===who && was.ep===sub.endpoint && was.key===key && Date.now()-was.at<7*864e5) return;
-  const r=await rawCall('pushOn',{sub:sub.toJSON()}); if (!r.ok) throw new Error(r.error);
+  const r=await rawCall('pushOn',{sub:sub.toJSON(),lang:isHi()?'hi':'en'}); if (!r.ok) throw new Error(r.error);
   LS.set('robust_push',{who,key,ep:sub.endpoint,at:Date.now()});
 }
 /* Turns notifications on and tests every part, so a phone that gets nothing shows where it stops */
@@ -1057,6 +1109,7 @@ function profileSheet(){
   <div style="min-width:0"><h3>${esc(u.name)}</h3><div class="muted" style="font-size:13px;word-break:break-all">${esc(u.email)}</div><div class="muted" style="font-size:13px">${esc(u.dept)}${u.attId?' · '+esc(u.attId):''} · ${u.role==='admin'?'Admin':u.inSheets?'Staff':'New (not in sheets)'}</div></div></div>
   ${u.appUser && !u.inSheets ? '<button class="btn ghost" style="margin-bottom:10px" onclick="closeSheet();setTimeout(()=>showName(),250)">Change my name</button>' : ''}
   <button class="menuitem" onclick="closeSheet();refresh()">${sm(I.refresh,22)} Refresh data</button>
+  ${window.HI?`<div class="menuitem"><b style="width:22px;text-align:center;font-size:18px">अ</b><span style="flex:1">Language</span><span class="langs"><button class="${isHi()?'':'on'}" onclick="setLang('en');profileSheet()">English</button><button class="${isHi()?'on':''}" onclick="setLang('hi');profileSheet()">हिंदी</button></span></div>`:''}
   ${pushMenu()}
   <button class="menuitem" onclick="closeSheet();setPin()">${sm(I.lock,22)} Change PIN</button>
   <button class="menuitem" style="color:var(--red)" onclick="logout()">${sm(I.out,22)} Log out</button><p class="demo-note">App version ${APP_V}</p>${S.ms?`<p class="demo-note">Google Sheets answered in ${(S.ms/1000).toFixed(1)} s</p>`:''}`);
@@ -1065,7 +1118,7 @@ function profileSheet(){
 /* ---------- CHECKLIST ---------- */
 function chkItem(x,i){
   return `<div class="item ${x.done?'done':''}" style="animation-delay:${Math.min(i,12)*25}ms">
-      <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.auto?'<span class="chip">Auto by Check IN/OUT</span>':''}
+      <div class="body"><div class="t" data-u="2">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.auto?'<span class="chip">Auto by Check IN/OUT</span>':''}
       ${x.done?plannedDone(x.planned||x.day, x.doneOn||(S.home.today+(x.doneAt?' '+x.doneAt:''))):dueChips(x)}
       ${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div></div>
       ${x.done?`<div class="chk on">${I.tick}</div>`:x.auto?'':`<button class="btn sm donebtn" onclick="tickSheet('${esc(x.id)}')" aria-label="Done: ${esc(x.task)}">${sm(I.tick,16)} Done</button>`}</div>`;
@@ -1086,7 +1139,7 @@ function vChecklist(){
 }
 function tickSheet(id){
   const x=S.home.checklist.find(c=>c.id===id);
-  sheet(`<h3>Mark as done?</h3><p class="sub">${esc(x.task)}${x.overdue?'<br><span style="color:var(--red)">This was due '+niceDate(x.day)+'</span>':''}</p>
+  sheet(`<h3>Mark as done?</h3><p class="sub"><span data-u="2">${esc(x.task)}</span>${x.overdue?'<br><span style="color:var(--red)">This was due '+niceDate(x.day)+'</span>':''}</p>
   <button class="btn" id="go">${sm(I.tick)} Mark done</button>`);
   $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('tickChecklist',{taskId:id}); closeSheet(); vib(25); okToast('Great job! ✔'); render(); }catch(e){ $('#go').disabled=false; } };
 }
@@ -1095,8 +1148,8 @@ function tickSheet(id){
 function delItem(x,i){
   return `<div class="item" style="animation-delay:${Math.min(i,12)*30}ms;align-items:flex-start">
       <div class="lead" style="background:${x.overdue?'#FDE3D6':'#F6E6D6'};color:${x.overdue?'#C83C0A':'#8F5A2C'}">${sm(I.task)}</div>
-      <div class="body"><div class="t" style="white-space:pre-line">${esc(x.task)}</div>
-        <div class="m">${dueChips(x)}${x.revisions?`<span class="chip">${x.revisions} date change${x.revisions>1?'s':''}</span>`:''}${x.remark?`<span style="flex-basis:100%">Remark: ${esc(x.remark)}</span>`:''}${byChip(x.by)}${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div>
+      <div class="body"><div class="t" data-u="2" style="white-space:pre-line">${esc(x.task)}</div>
+        <div class="m">${dueChips(x)}${x.revisions?`<span class="chip">${x.revisions} date change${x.revisions>1?'s':''}</span>`:''}${x.remark?`<span style="flex-basis:100%">Remark: <span data-u="1">${esc(x.remark)}</span></span>`:''}${byChip(x.by)}${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div>
         <div class="acts"><button class="btn sm donebtn" onclick="doneTaskSheet('${esc(x.id)}')">${sm(I.tick,16)} Done</button>${eaEdit()?`<button class="btn sm plain" onclick="reviseSheet('${esc(x.id)}')">Change date</button>`:''}</div></div></div>`;
 }
 /* Everything this person still has to do: given tasks + checklist + FMS steps, each saved to its own sheet */
@@ -1136,15 +1189,15 @@ const eaTabs = () => !isEA() ? '' : `<div class="seg" style="margin-bottom:10px"
 function eaDates(x){ const L=[x.first,x.r1,x.r2].filter(Boolean); if (x.due && L[L.length-1]!==x.due) L.push(x.due); return L.length<2?'':`<div class="muted" style="font-size:13px;margin-top:6px">First date ${esc(niceDate(L[0]))} → Revised <b style="color:var(--ink,#222)">${L.slice(1).map(d=>esc(niceDate(d))).join(' → ')}</b></div>`; }
 function eaItem(x){
   const [bg,fg]=avc(x.name);
-  return `<div class="item ea" style="align-items:flex-start"><div class="lead" style="background:${bg};color:${fg}">${initials(x.name)}</div><div class="body"><div class="muted" style="font-size:13px;font-weight:600">${esc(x.name)}</div><div class="t" style="white-space:pre-line">${esc(x.task)}</div>
+  return `<div class="item ea" style="align-items:flex-start"><div class="lead" style="background:${bg};color:${fg}">${initials(x.name)}</div><div class="body"><div class="muted" style="font-size:13px;font-weight:600">${esc(x.name)}</div><div class="t" data-u="2" style="white-space:pre-line">${esc(x.task)}</div>
     <div class="m">${x.done?(x.doneOn?plannedDone(x.due,x.doneOn):`<span class="chip">Due ${esc(niceDate(x.due))}</span><span class="chip green">Completed</span>`):dueChips({due:x.due})}${x.revisions?`<span class="chip amber">Revised ${x.revisions} time${x.revisions>1?'s':''}</span>`:''}${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div>
-    ${eaDates(x)}${x.by?`<div class="m">${byChip(x.by,eaData().me)}</div>`:''}${x.remark?`<div style="font-size:13.5px;margin-top:6px"><b>Remark:</b> ${esc(x.remark)}</div>`:''}
+    ${eaDates(x)}${x.by?`<div class="m">${byChip(x.by,eaData().me)}</div>`:''}${x.remark?`<div style="font-size:13.5px;margin-top:6px"><b>Remark:</b> <span data-u="1">${esc(x.remark)}</span></div>`:''}
     <div class="acts">${x.done||!eaEdit()?'':`<button class="btn sm" onclick="eaRevise('${esc(x.id)}')">Revise date</button>`}${eaEdit()||(x.hist||[]).length?`<button class="btn sm plain" onclick="eaMore('${esc(x.id)}')">${eaEdit()?'More options':'History'}</button>`:''}${canDel(x)?`<button class="btn sm plain" style="color:var(--red,#c0392b)" onclick="eaDelete('${esc(x.id)}')">Delete</button>`:''}</div></div></div>`;
 }
 function eaList(){
   const d=eaData(); if (!d) return S.eaErr?`<div class="card empty"><b>${esc(S.eaErr)}</b></div>`:'<div class="skel" style="height:110px;margin-bottom:10px"></div>'.repeat(3);
   const f=S.eaF||'open', q=(S.eaQ||'').trim().toLowerCase(), P=S.eaP||'', hit=x=>(!P||x.name.trim()===P)&&(!q||(x.task+' '+x.name+' '+(x.remark||'')).toLowerCase().includes(q));
-  if (f==='gone') { const L=(d.gone||[]).filter(hit); return L.map(x=>`<div class="item" style="align-items:flex-start"><div class="body"><div class="muted" style="font-size:13px;font-weight:600">${esc(x.name)}</div><div class="t" style="white-space:pre-line">${esc(x.task)}</div><div class="m"><span class="chip red">Deleted ${esc(niceDate(x.at))}</span><span>by ${esc(x.by)}</span></div>${x.note?`<div style="font-size:13.5px;margin-top:6px"><b>Reason:</b> ${esc(x.note)}</div>`:''}${eaEdit()?`<div class="acts"><button class="btn sm plain" onclick="eaDo(this,'eaRestore',{taskId:'${esc(x.id)}'},'Task is back')">Bring back</button></div>`:''}</div></div>`).join('')||'<div class="card empty"><b>No deleted tasks</b></div>'; }
+  if (f==='gone') { const L=(d.gone||[]).filter(hit); return L.map(x=>`<div class="item" style="align-items:flex-start"><div class="body"><div class="muted" style="font-size:13px;font-weight:600">${esc(x.name)}</div><div class="t" data-u="2" style="white-space:pre-line">${esc(x.task)}</div><div class="m"><span class="chip red">Deleted ${esc(niceDate(x.at))}</span><span>by ${esc(x.by)}</span></div>${x.note?`<div style="font-size:13.5px;margin-top:6px"><b>Reason:</b> ${esc(x.note)}</div>`:''}${eaEdit()?`<div class="acts"><button class="btn sm plain" onclick="eaDo(this,'eaRestore',{taskId:'${esc(x.id)}'},'Task is back')">Bring back</button></div>`:''}</div></div>`).join('')||'<div class="card empty"><b>No deleted tasks</b></div>'; }
   const L=d.tasks.filter(x=>(f==='done'?x.done:!x.done&&(f!=='late'||eaLate(x))&&(f!=='me'||x.by===d.me))&&hit(x)), n=S.eaMax||60;
   return (S.eaErr?`<div class="card hint">${esc(S.eaErr)}</div>`:'')+(L.slice(0,n).map(eaItem).join('')||`<div class="card empty"><b>No tasks here</b></div>`)+(L.length>n?`<button class="btn ghost" onclick="S.eaMax=${n+100};render()">Show more (${L.length-n})</button>`:'');
 }
@@ -1177,7 +1230,7 @@ async function eaDo(b, action, payload, msg){
   closeSheet(); vib(25); if (!was) toast(msg,'ok'); render();
 }
 const eaGet = id => eaData().tasks.find(x=>x.id===id);
-const eaTop = x => `<p class="sub" style="white-space:pre-line"><b>${esc(x.name)}</b> · ${esc(x.task)}</p>`;
+const eaTop = x => `<p class="sub" style="white-space:pre-line"><b>${esc(x.name)}</b> · <span data-u="2">${esc(x.task)}</span></p>`;
 const eaRem = (ph,v) => `<div class="field"><label>${ph}</label><textarea id="er" rows="2" maxlength="500" placeholder="Write a remark">${esc(v||'')}</textarea></div>`;
 const tomorrow = () => ymd(new Date(Date.now()+864e5));
 function eaGive(){
@@ -1235,7 +1288,7 @@ function vTasks(){
 }
 function doneTaskSheet(id){
   const x=S.home.delegations.find(d=>d.id===id);
-  sheet(`<h3>Complete task</h3><p class="sub" style="white-space:pre-line">${esc(x.task)}</p><button class="btn" id="go">Mark completed</button>`);
+  sheet(`<h3>Complete task</h3><p class="sub" data-u="2" style="white-space:pre-line">${esc(x.task)}</p><button class="btn" id="go">Mark completed</button>`);
   $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('doneDelegation',{taskId:id}); S.dash=null; closeSheet(); vib(25); okToast('Task completed ✔'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 function reviseSheet(id){
@@ -1400,10 +1453,10 @@ function stockCancelSheet(id){
 function fmsItem(f,i,all){
   return `<div class="item" style="animation-delay:${i*30}ms;align-items:flex-start">
     <div class="lead" style="background:${isLate(f)?'#FDE3D6':'#E2EEF0'};color:${isLate(f)?'#C83C0A':'#3F7279'}">${esc(f.stepCode)}</div>
-    <div class="body"><div class="t">${esc(f.step)}</div>
+    <div class="body"><div class="t" data-u="2">${esc(f.step)}</div>
       <div class="m"><b style="color:var(--ink)">${esc(f.customer)}</b><span>${esc(f.orderId)}</span></div>
       <div class="m">${dueChips(f)}${f.zone?`<span>${esc(f.zone)}</span>`:''}${f.mode?`<span>· ${esc(f.mode)}</span>`:''}${all?`<span>· ${esc(f.doerName)}</span>`:''}</div>
-      ${f.how?`<div class="m">${esc(f.how)}</div>`:''}
+      ${f.how?`<div class="m"><span data-u="1">${esc(f.how)}</span></div>`:''}
       ${!all ? `<div class="acts"><button class="btn sm donebtn" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}')">${sm(I.tick,16)} Done</button></div>`:''}
     </div></div>`;
 }
@@ -1421,12 +1474,12 @@ function vFms(){
 }
 /* Every step on its own line, so none is hidden off the side. Tap = the orders waiting there. */
 function pipe(steps, pending){ return `<div class="card steps">${steps.map(s=>{ const L=pending.filter(x=>x.stepCode===s.code), late=L.filter(isLate).length, who=s.doer||(L[0]&&L[0].doerName)||'';
-  return `<button onclick="S.ordF='${esc(s.code)}';go('fms')"><span class="no">${esc(s.code)}</span><span class="nm">${esc(s.name)}<small>${esc(who)}</small></span>${late?`<em class="chip red">${late} late</em>`:L.length?'<em class="chip green">On time</em>':''}<b>${L.length}</b></button>`; }).join('')}</div>`; }
+  return `<button onclick="S.ordF='${esc(s.code)}';go('fms')"><span class="no">${esc(s.code)}</span><span class="nm"><span data-u="1">${esc(s.name)}</span><small>${esc(who)}</small></span>${late?`<em class="chip red">${late} late</em>`:L.length?'<em class="chip green">On time</em>':''}<b>${L.length}</b></button>`; }).join('')}</div>`; }
 function fmsDoneSheet(orderId, code){
   const f=[...S.home.fms, ...((S.board&&S.board.pending)||[])].find(x=>x.orderId===orderId && x.stepCode===code);
   const fields=(S.home.config.stepFields||{})[code]||[];
-  sheet(`<h3>${esc(f.step)}</h3><p class="sub">${esc(f.customer)} · ${esc(orderId)}<br>${esc(f.how)}</p>
-  ${fields.map(fl=>`<div class="field"><label>${esc(fl.label)}${fl.required?' *':''}</label>${fl.options?`<div class="opts" data-col="${fl.col}">${fl.options.map(o=>`<button type="button" class="opt${fl.options.length===1?' on':''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`
+  sheet(`<h3 data-u="2">${esc(f.step)}</h3><p class="sub">${esc(f.customer)} · ${esc(orderId)}<br><span data-u="1">${esc(f.how)}</span></p>
+  ${fields.map(fl=>`<div class="field"><label><span data-u="1">${esc(fl.label)}</span>${fl.required?' *':''}</label>${fl.options?`<div class="opts" data-col="${fl.col}">${fl.options.map(o=>`<button type="button" class="opt${fl.options.length===1?' on':''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`
     :`<input data-col="${fl.col}" type="${fl.type==='number'?'number':'text'}" inputmode="${fl.type==='number'?'numeric':'text'}" placeholder="0">`}</div>`).join('')}
   <button class="btn" id="go">Mark step done</button>`);
   document.querySelectorAll('.opts').forEach(g=>g.onclick=e=>{ const b=e.target.closest('.opt'); if(!b) return; g.querySelectorAll('.opt').forEach(x=>x.classList.toggle('on',x===b)); });
@@ -1773,6 +1826,7 @@ const Demo = (()=>{
       case 'person': return ok({name:p.name,from:p.from,to:p.to,late:'10:30',days:[t,at(-1,1).slice(0,10)],chk:[{t:'Update dispatch register',p:t+' 11:00',a:''},{t:'Attendance - LOG OUT',p:at(-1,18),a:at(-1,18,25)}],del:[{t:'Repair sealing machine',p:at(-1,1).slice(0,10),a:t+' 10:55',done:true,rev:1}],fms:[{t:'S4 Pack & Dispatch',s:'Pet Point · ORD-0061',p:at(-1,17,30),a:at(-1,16)}],att:[{d:at(-1,1).slice(0,10),i:'09:50',o:'18:30'},{d:t,i:'10:48',o:''}],stk:outs.filter(o=>o.by===p.name).map(o=>({at:o.at,n:o.n,q:o.q,u:o.u,r:o.r,why:o.why}))});
       case 'stockOut': { const x=mats.find(m=>sid(m)===p.k); outs.push({id:Math.random().toString(36).slice(2,9),at:Date.now(),t:x[0],r:x[5],n:x[1],q:TO(p.qty,p.unit,x[3]),u:x[3],as:p.unit===x[3]?'':p.qty+' '+p.unit,why:p.why||'',by:u.name,e:u.email,m:false,c:false}); return ok(stock(u)); }
       case 'stockCancel': outs.find(o=>o.id===p.id).c=true; return ok(stock(u));
+      case 'translate': { const H={'Stock count of finished goods':'तैयार माल की गिनती','Update dispatch register':'डिस्पैच रजिस्टर अपडेट करें','Check courier pickups':'कूरियर पिकअप देखें'}; return ok(p.list.map(x=>H[x]||'')); }
       case 'stockMaster': outs.filter(o=>p.ids.includes(o.id)).forEach(o=>o.m=p.on!==false); return ok(stock(u));
       case 'punch': { const x=att[u.email]||(att[u.email]={state:'out',entries:[],firstIn:'',lastOut:'',hours:0}); if(p.type==='IN'){x.state='in'; if(!x.firstIn)x.firstIn=hm();} else {x.state='out'; x.lastOut=hm(); x.hours=7.9;} x.entries.push({type:p.type,time:hm()}); return ok(home(u)); }
       case 'tickChecklist': { const c=chk.find(x=>x.id===p.taskId); c.done=true; c.doneAt=hm(); c.doneOn=t+' '+hm(); return ok(home(u)); }
@@ -1808,7 +1862,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v36';                                          // same number as CACHE in sw.js
+const APP_V = 'v37';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;

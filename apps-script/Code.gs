@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23r';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23s';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -119,6 +119,7 @@ const ACTIONS = {
   stock: (u, p) => { FRESH_ = !!p.fresh; return stock_(u); },
   stockFind: stockFind2_,
   person: person_,
+  translate: (u, p) => hindi_((Array.isArray(p.list) ? p.list : []).slice(0, 40)),
   pushOn: pushOn_, pushOff: pushOff_, pushTest: pushTest_,
   stockOut: stockOut_,
   stockCancel: stockCancel_,
@@ -1191,7 +1192,7 @@ function pushOn_(u, p) {
   if (e.length > 1500 || !PUSH_HOSTS_.test(e) || pt.length !== 65 || pt[0] !== 4 || un64_(k.auth || '').length !== 16) throw new Error('This phone cannot get notifications');
   const x = big_(pt.slice(1, 33)), y = big_(pt.slice(33)), q = EC_.p;
   if (x >= q || y >= q || mod_(y * y - x * x * x + BigInt(3) * x - EC_.b, q)) throw new Error('This phone cannot get notifications');
-  props_().setProperty(pushId_(e), JSON.stringify({ e: u.email, u: e, k: k.p256dh, a: k.auth }));
+  props_().setProperty(pushId_(e), JSON.stringify({ e: u.email, u: e, k: k.p256dh, a: k.auth, l: p.lang === 'hi' ? 'hi' : '' }));
   return true;
 }
 function pushOff_(u, p) { const k = pushId_(str_(p.endpoint)), v = props_().getProperty(k); if (v && JSON.parse(v).e === u.email) props_().deleteProperty(k); return true; }
@@ -1202,6 +1203,22 @@ function pushTest_(u) {
   return n;
 }
 function pushPhones_(email) { const a = props_().getProperties(); return Object.keys(a).filter(k => k.indexOf('ps_') === 0 && (!email || JSON.parse(a[k]).e === email)).length; }
+/** English texts of the sheets in Hindi, with Google's own translator. '' = not translated (the app then shows the English). */
+function hindi_(list) {
+  const c = cache_(), want = list.map(x => str_(x).replace(/\s+/g, ' ').slice(0, 400)), key = x => 'hi_' + hex_(sha_(txt_(x))).slice(0, 32);
+  const have = want.length ? c.getAll(want.map(key)) : {}, out = {}, todo = [];
+  want.forEach(x => { const h = have[key(x)]; if (h) out[x] = h; else if (x && todo.indexOf(x) < 0) todo.push(x); });
+  const tr = x => LanguageApp.translate(x, 'en', 'hi');
+  try {
+    for (let i = 0; i < todo.length; i += 10) {                       // ten lines in one go: faster and fewer calls
+      const part = todo.slice(i, i + 10); let got = part.length > 1 ? str_(tr(part.join('\n'))).split('\n') : [tr(part[0])];
+      if (got.length !== part.length) got = part.map(tr);
+      const save = {}; part.forEach((x, j) => { const h = str_(got[j]); if (h) { out[x] = h; save[key(x)] = h; } });
+      c.putAll(save, 21600);
+    }
+  } catch (e) { Logger.log('Hindi: ' + e.message); }                  // daily limit or no service: English stays
+  return want.map(x => out[x] || '');
+}
 /** Sends what was collected during this request. Never stops the save itself. Returns how many phones took it. */
 function pushSend_() {
   const out = NOTE_OUT_; NOTE_OUT_ = []; if (!out.length) return 0;
@@ -1211,7 +1228,8 @@ function pushSend_() {
     Object.keys(all).forEach(k => {
       if (k.indexOf('ps_') !== 0) return;
       const s = JSON.parse(all[k]), l = by[s.e]; if (!l) return;
-      const msg = l.length <= 3 ? l : [{ i: l[0].i, k: l[0].k, t: l.length + ' new things for you', b: l.slice(0, 3).map(n => n.t).join(', ') + '…' }];
+      let msg = l.length <= 3 ? l : [{ i: l[0].i, k: l[0].k, t: l.length + ' new things for you', b: l.slice(0, 3).map(n => n.t).join(', ') + '…' }];
+      if (s.l === 'hi') { const h = hindi_([].concat.apply([], msg.map(n => [n.t, n.b]))); msg = msg.map((n, i) => ({ i: n.i, k: n.k, t: h[2 * i] || n.t, b: h[2 * i + 1] || n.b })); }
       msg.forEach(n => {
         req.push({ url: s.u, method: 'post', contentType: 'application/octet-stream', muteHttpExceptions: true, payload: sgn_(seal_(s, JSON.stringify({ i: n.i, k: n.k, t: n.t, b: n.b }))),
           headers: { TTL: '86400', Urgency: 'high', 'Content-Encoding': 'aes128gcm', Authorization: pushAuth_(s.u.match(/^https:\/\/[^\/]+/)[0]) } });
