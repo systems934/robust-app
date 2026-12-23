@@ -266,6 +266,10 @@ details.room[open]>summary{background:#F6E6D6}
 .range{gap:6px}.range button{padding-left:11px;padding-right:11px}
 .donebtn{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;min-height:42px}
 .atthead{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;margin-bottom:10px}.atthead span{font-size:12.5px;color:var(--muted)}
+.bell{position:relative;margin-right:8px;flex:none}.bell i{position:absolute;top:-4px;right:-4px;background:var(--red);color:#fff;font:600 11px/18px Poppins,sans-serif;min-width:18px;height:18px;border-radius:9px;padding:0 4px;text-align:center}
+.ncard{display:block;width:100%;text-align:left;padding:14px 16px;margin-bottom:12px;border-left:5px solid #F5510A}.ncard b{display:block;font-size:15px}.ncard p{margin:4px 0 0;font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}.ncard small{color:var(--muted,#777)}
+.nrow{display:block;width:100%;text-align:left;padding:12px 0;border-bottom:1px solid rgba(0,0,0,.08);overflow-wrap:anywhere}.nrow b{font-size:14.5px}.nrow.new b:before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-right:7px;vertical-align:1px}.nrow p{margin:3px 0;font-size:13px;line-height:1.45}
+#notepop{position:fixed;left:12px;right:12px;top:calc(10px + env(safe-area-inset-top));z-index:58;background:#fff;color:#222123;border-radius:16px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.28);border-left:5px solid #F5510A;display:flex;gap:10px;align-items:flex-start;text-align:left}#notepop .tx{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.45;text-align:left}#notepop b{display:block;font-size:14.5px}#notepop .x{font-size:20px;line-height:1;padding:4px 8px}
 #newver{position:fixed;left:16px;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:60;padding:14px;border-radius:14px;background:var(--brand);color:#fff;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25)}
 #rephost{position:absolute;display:none;z-index:2;min-height:0}
 .report iframe{width:100%;height:100%;border:0}
@@ -288,6 +292,7 @@ details.room[open]>summary{background:#F6E6D6}
 <script>
 /* ================= ICONS ================= */
 const I = {
+  bell:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>',
   home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
   check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/></svg>',
   task:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>',
@@ -732,6 +737,8 @@ async function logout(force){
   const n = S.auth ? queue().length : 0;
   if (!force && n && !confirm(n+' offline action(s) are not synced yet. They stay saved on this phone and sync after you log in again. Log out?')) return;
   closeSheet();
+  popOff(); const psh=LS.get('robust_push'); LS.del('robust_push');
+  if (S.auth && psh && S.auth.token) { try { await Promise.race([rawCall('pushOff',{endpoint:psh.ep}), wait(6000)]); } catch(e){} }      // the next person on this phone must not get these
   if (S.auth && !force) { try { await rawCall('logout'); } catch(e){} }
   if (S.auth) LS.del('robust_pin_'+S.auth.email);
   LS.del('robust_auth'); LS.set('robust_pintries',0);
@@ -742,7 +749,7 @@ async function logout(force){
 
 /* ================= RENDER ================= */
 function isAdmin(){ return S.home && S.home.user.role==='admin'; }
-function enterApp(){ S.tab = S.tab || 'home'; render(); refreshQuiet().then(()=>{ if (isEA() && S.auth && !S.locked) loadEA(); if (isAdmin()) setTimeout(()=>{ if (S.auth && !S.locked) { loadDash(); if (S.home.stock) loadStock(); } }, 300); }); }
+function enterApp(){ S.tab = S.tab || 'home'; render(); setTimeout(()=>pushSave().catch(()=>{}), 4000); refreshQuiet().then(()=>{ if (isEA() && S.auth && !S.locked) loadEA(); if (isAdmin()) setTimeout(()=>{ if (S.auth && !S.locked) { loadDash(); if (S.home.stock) loadStock(); } }, 300); }); }
 const looks = h => JSON.stringify(h, (k,v)=>k==='hours'||k==='delayHrs'||k==='quick' ? undefined : v);
 let quietP = null;
 function refreshQuiet(){
@@ -776,6 +783,7 @@ function render(){
     + (S.tab==='fms' && !adm && h.config.orderFormUrl ? `<button class="fab" onclick="openLink(S.home.config.orderFormUrl)" aria-label="New order">${I.plus}</button>` : '');
   if (keep) { const e=document.getElementById(keep[0]); if (e) { e.focus({preventScroll:true}); try { e.setSelectionRange(keep[1],keep[1]); } catch(x){} } }
   if (S.tab==='home') tickClock();
+  notePop();
 }
 async function go(tab){
   S.tab=tab; window.scrollTo(0,0); vib(8);
@@ -802,7 +810,7 @@ async function refresh(){
 }
 function header(title, sub, extra){
   return `<header class="hdr slim"><div class="row"><div class="hi"><h1>${title}</h1>${sub?`<div class="subt">${sub}</div>`:''}</div>
-  <button class="avatar" onclick="refresh()" aria-label="Refresh">${sm(I.refresh)}</button></div>${extra||''}</header>`;
+  ${bell()}<button class="avatar" onclick="refresh()" aria-label="Refresh">${sm(I.refresh)}</button></div>${extra||''}</header>`;
 }
 
 /* ---------- HOME + ATTENDANCE ---------- */
@@ -837,9 +845,9 @@ function vHome(){
   <header class="hdr"><div class="row">
     <img class="rmark" src="brand/r-mark-light.png" alt="ROBUST">
     <div class="hi"><small>${greet()},</small><h1>${esc(u.name)}</h1></div>
-    <button class="avatar" onclick="profileSheet()">${initials(u.name)}</button>
+    ${bell()}<button class="avatar" onclick="profileSheet()" aria-label="Profile">${initials(u.name)}</button>
   </div></header>
-  <main class="page lift">
+  <main class="page lift">${noteCard()}${pushCard()}
     ${isDemo()?'<div class="card hint"><b>Demo mode</b> · sample data. The app is not connected to the ROBUST sheets yet.</div>':''}
     ${!u.inSheets && u.role!=='admin'?`<div class="card hint">Your email <b>${esc(u.email)}</b> is not in the ROBUST sheets yet, so no tasks show. Ask MIS to add it to the <b>Doer List</b>; your tasks then show here.</div>`:''}
     <div class="card atthead"><b>Attendance</b><span>Office Check IN / OUT</span></div>
@@ -912,12 +920,76 @@ async function punchSheet(photo){
       if (!photo && /selfie/i.test(x.message||'')) { S.home.config.selfie = true; closeSheet(); setTimeout(()=>punchStart(punchType),300); return; }
       $('#go').disabled=false; $('#go').textContent='Try again'; } };
 }
+/* ---------- NOTIFICATIONS ----------
+   h.notes comes with the home data (your turn in the FMS, a task was given). Unread ones stay on Home and on the bell until opened.
+   A phone that allowed it also gets a real notification when the app is closed (sw.js). */
+const notes = () => (S.home && S.home.notes) || [];
+const unread = () => { const t=LS.get(ck('seen'))||0; return notes().filter(n=>n.at>t); };
+const noteTab = n => isAdmin() ? 'home' : n.k==='d' ? 'tasks' : 'fms';
+const noteWhen = at => { const d=new Date(at); return (ymd(d)===ymd(new Date())?'Today':niceDate(ymd(d)))+', '+d.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}); };
+function seenAll(){ const n=notes(); if (n.length) LS.set(ck('seen'), Math.max(...n.map(x=>x.at))); popOff(); }
+function popOff(){ const p=$('#notepop'); if (p) p.remove(); }
+function openNote(tab){ seenAll(); if ($('#bsheet').classList.contains('show')) closeSheet(); go(tab); }
+function bell(){ if (!S.home || !S.home.notes) return ''; const n=unread().length;
+  return `<button class="avatar bell" onclick="notesSheet()" aria-label="Notifications${n?', '+n+' new':''}">${sm(I.bell,20)}${n?`<i>${n>9?'9+':n}</i>`:''}</button>`; }
+function noteCard(){ const l=unread(); if (!l.length) return ''; const n=l[0];
+  return `<button class="card ncard" onclick="${l.length>1?'notesSheet()':`openNote('${noteTab(n)}')`}"><b>🔔 ${esc(n.t)}</b><p>${esc(n.b)}</p><small>${noteWhen(n.at)}${l.length>1?` · <b style="display:inline;font-size:13px;color:var(--brand)">+${l.length-1} more, tap to see all</b>`:' · Tap to open'}</small></button>`; }
+function notesSheet(){
+  const u=unread(), l=notes();
+  sheet(`<h3>Notifications</h3>${l.length?l.map(n=>`<button class="nrow${u.includes(n)?' new':''}" onclick="openNote('${noteTab(n)}')"><b>${esc(n.t)}</b><p>${esc(n.b)}</p><small class="muted">${noteWhen(n.at)}</small></button>`).join(''):'<p class="sub">Nothing yet. You are told here when it is your turn in the FMS or when someone gives you a task.</p>'}`);
+  seenAll(); render();
+}
+/* Work came in while another screen is open: a message at the top that stays until it is opened or closed */
+function notePop(){
+  const l=unread(), n=l[0]; if (!n || S.locked || S.tab==='home' || S.popped===n.i) { if (!n || S.tab==='home') popOff(); return; }
+  S.popped=n.i; popOff(); vib([60,60,60]);
+  const d=document.createElement('div'); d.id='notepop'; d.setAttribute('role','alert');
+  d.innerHTML=`<button class="tx" onclick="openNote('${noteTab(n)}')"><b>🔔 ${esc(n.t)}</b>${esc(n.b)}</button><button class="x" aria-label="Close" onclick="popOff()">×</button>`;
+  document.body.appendChild(d);
+}
+const pushCan = () => !isDemo() && S.home && S.home.config.pushKey && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+function pushCard(){ return pushCan() && Notification.permission==='default' ? `<div class="card hint" style="display:flex;gap:12px;align-items:center"><div style="flex:1"><b>Get a notification when it is your turn</b><br>Also when the app is closed.</div><button class="btn" style="width:auto;padding:10px 16px;flex:none" onclick="pushAsk()">Turn on</button></div>` : ''; }
+function pushMenu(){
+  if (!S.home.config.pushKey || isDemo()) return '';
+  if (!pushCan()) return isIOS() && !isStandalone() ? `<button class="menuitem" onclick="closeSheet();setTimeout(iosHelp,280)">${sm(I.bell,22)} Notifications: first add the app to your Home Screen</button>` : '';
+  if (Notification.permission==='granted') return `<button class="menuitem" onclick="pushTry()">${sm(I.bell,22)} Send me a test notification</button>`;
+  if (Notification.permission==='denied') return `<p class="sub">🔕 Notifications are blocked on this phone. Open the phone's Settings → Apps → ROBUST (or Chrome) → Notifications → Allow.</p>`;
+  return `<button class="menuitem" onclick="closeSheet();pushAsk()">${sm(I.bell,22)} Turn on notifications</button>`;
+}
+async function pushAsk(){
+  let p; try { p = await Notification.requestPermission(); } catch(e){ p='default'; }
+  if (p==='granted') { try { await pushSave(true); toast('Notifications are on ✓','ok'); } catch(e){ toast('Could not turn on notifications. Try again.','err'); } }
+  else if (p==='denied') toast('Notifications are blocked on this phone');
+  render();
+}
+/* Tell the backend which phone this is: once, again after a change, and once a week */
+async function pushSave(force){
+  if (!pushCan() || Notification.permission!=='granted' || !S.auth) return;
+  const who=S.auth.email, key=S.home.config.pushKey, was=LS.get('robust_push')||{};
+  const reg=await navigator.serviceWorker.ready; let sub=await reg.pushManager.getSubscription();
+  if (sub && was.key && was.key!==key) { await sub.unsubscribe(); sub=null; }
+  if (!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))});
+  if (!force && was.who===who && was.ep===sub.endpoint && was.key===key && Date.now()-was.at<7*864e5) return;
+  const r=await rawCall('pushOn',{sub:sub.toJSON()}); if (!r.ok) throw new Error(r.error);
+  LS.set('robust_push',{who,key,ep:sub.endpoint,at:Date.now()});
+}
+async function pushTry(){
+  toast('Sending…');
+  try { await pushSave(true); const r=await rawCall('pushTest'); if (!r.ok) throw new Error(r.error); toast(r.data ? 'Sent. It comes in a few seconds.' : 'The notification did not go out. Tell MIS.', r.data?'ok':'err'); }
+  catch(e){ toast('Could not send. Try again.','err'); }
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e=>{
+  const d=e.data||{}; if (d.type!=='note') return;
+  if (d.go && S.auth) { if (S.locked || !S.home) S.tab = isAdmin() ? 'home' : d.go; else openNote(isAdmin()?'home':d.go); }
+  if (S.auth && S.home) refreshQuiet();
+});
 function profileSheet(){
   const u=S.home.user;
   sheet(`<div style="display:flex;gap:14px;align-items:center;margin-bottom:18px"><div class="lead" style="width:56px;height:56px;border-radius:18px;font-size:18px;background:var(--brand-soft);color:var(--brand)">${initials(u.name)}</div>
   <div style="min-width:0"><h3>${esc(u.name)}</h3><div class="muted" style="font-size:13px;word-break:break-all">${esc(u.email)}</div><div class="muted" style="font-size:13px">${esc(u.dept)}${u.attId?' · '+esc(u.attId):''} · ${u.role==='admin'?'Admin':u.inSheets?'Staff':'New (not in sheets)'}</div></div></div>
   ${u.appUser && !u.inSheets ? '<button class="btn ghost" style="margin-bottom:10px" onclick="closeSheet();setTimeout(()=>showName(),250)">Change my name</button>' : ''}
   <button class="menuitem" onclick="closeSheet();refresh()">${sm(I.refresh,22)} Refresh data</button>
+  ${pushMenu()}
   <button class="menuitem" onclick="closeSheet();setPin()">${sm(I.lock,22)} Change PIN</button>
   <button class="menuitem" style="color:var(--red)" onclick="logout()">${sm(I.out,22)} Log out</button><p class="demo-note">App version ${APP_V}</p>${S.ms?`<p class="demo-note">Google Sheets answered in ${(S.ms/1000).toFixed(1)} s</p>`:''}`);
 }
@@ -1494,7 +1566,7 @@ function vOverview(){
   const u=S.home.user, d=team();
   const top=`<header class="hdr"><div class="row"><img class="rmark" src="brand/r-mark-light.png" alt="ROBUST">
     <div class="hi"><small>${greet()}, ${esc(u.name)}</small><h1>Company overview</h1><div class="subt">${new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'})} · ${teamAt(d)}</div></div>
-    <button class="avatar" onclick="refresh()" aria-label="Refresh" style="margin-right:8px">${sm(I.refresh)}</button><button class="avatar" onclick="profileSheet()" aria-label="Profile">${initials(u.name)}</button></div></header>
+    ${bell()}<button class="avatar" onclick="refresh()" aria-label="Refresh" style="margin-right:8px">${sm(I.refresh)}</button><button class="avatar" onclick="profileSheet()" aria-label="Profile">${initials(u.name)}</button></div></header>
   <main class="page lift">${isDemo()?'<div class="card hint"><b>Demo mode</b> · sample data. The app is not connected to the ROBUST sheets yet.</div>':''}<div class="instslot">${installBar()}</div>`;
   if (!d) return top+teamWait()+'</main>';
   const A=d.attendance, inNow=A.filter(x=>x.status==='In office').length, none=A.filter(x=>x.status==='No entry'), lateIn=A.filter(x=>x.late);
@@ -1606,6 +1678,7 @@ const Demo = (()=>{
   ].map(x=>({id:x[0],task:x[1],email:x[2],freq:x[3],planned:x[4],day:x[4].slice(0,10),done:false,doneAt:'',doneOn:''}));
   let dels=[{id:'k6v9c1c',name:'Yash',task:'Arrange light for packing area',due:ymd(new Date(now-864e5)),revisions:0,status:'Pending'},{id:'a1b2c3d',name:'Yash',task:'Call transporter for Pune rates',due:t,revisions:1,status:'Pending'},{id:'z9y8x7w',name:'Owner',task:'Approve dealer scheme',due:ymd(new Date(+now+2*864e5)),revisions:0,status:'Pending'}];
   const steps=[['S1','PI Prepared','admin@robust.demo','Prepare Proforma Invoice'],['S2','Payment Received/ Credit OK ?','admin@robust.demo','Verify Payment / Credit Approval'],['S3','Stock Check?','yash@robust.demo','Get Confirmation with Preeti Mam'],['S4','Pack & Dispatch','yash@robust.demo','Pack Order and arrange dispatch'],['S5','Confirm Delivery With Client','admin@robust.demo','Call/WhatsApp to Client']];
+  const nts={}, tell=(em,k,t,b)=>(nts[em]=nts[em]||[]).unshift({i:Math.random().toString(36).slice(2),at:Date.now(),k,t,b});
   let open=[{o:'ORD-0061',c:'Pet Point',z:'Delhi NCR',m:'Courier',s:'S4',pl:at(0,17,30)},{o:'ORD-0062',c:'Happy Paws',z:'Pune',m:'Transporter',s:'S3',pl:at(-1,15)},{o:'ORD-0063',c:'VetCare Clinic',z:'Delhi NCR',m:'Courier',s:'S1',pl:at(0,13)}];
   const fo=x=>{ const st=steps.find(s=>s[0]===x.s), p=new Date(x.pl.replace(' ','T')), dl=new Date()>p;
     return {orderId:x.o,customer:x.c,zone:x.z,mode:x.m,stepCode:x.s,step:st[1],how:st[3],doerEmail:st[2],doerName:people[st[2]].name,planned:x.pl,delayed:dl,delayHrs:dl?Math.round((new Date()-p)/36e5*10)/10:0}; };
@@ -1616,7 +1689,7 @@ const Demo = (()=>{
   const sid=x=>x[0]+'|'+x[1]+'|'+x[5];
   const stock=u=>{ const adm=u.role==='admin', rs=rooms[u.email]||[]; return JSON.parse(JSON.stringify({rooms:rs,admin:adm,errors:[],all:adm?[{r:'Packing stock',name:'Yash',ok:true},{r:'RM-2',name:'Lakshman',ok:true},{r:'RM-1',name:'Sonu',ok:true},{r:'Finished Goods',name:'Babloo',ok:false}]:[],moves:[{at:Date.now()-5*36e5,h:true,t:'RM',n:'Fish Oil',d:'In',q:5,u:'Ltr',r:'RM-2',why:'Inward from supplier'},{at:Date.now()-30*36e5,h:true,t:'PM',n:'Pouch 500 gm',d:'Out',q:100,u:'Pcs',r:'Packing stock',why:'Dispatch'}].filter(x=>adm||rs.includes(x.r)),items:mats.filter(x=>adm||rs.includes(x[5])).map(x=>({k:sid(x),t:x[0],n:x[1],s:x[2],u:x[3],st:x[4],r:x[5],out:outs.filter(o=>!o.m&&!o.c&&o.n===x[1]).reduce((a,o)=>a+o.q,0)})),
     entries:outs.filter(o=>adm||rs.includes(o.r)).sort((a,z)=>z.at-a.at).map(o=>({...o,own:o.e===u.email}))})); };
-  const home=u=>({user:u,today:t,stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'Payment received / credit OK?',options:['Yes'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead time to prepare stock (days)',type:'number'}]}},
+  const home=u=>({user:u,today:t,notes:[...(nts[u.email]||[])],stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'Payment received / credit OK?',options:['Yes'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead time to prepare stock (days)',type:'number'}]}},
     attendance:Object.assign({linked:true,state:'out',entries:[],firstIn:'',lastOut:'',hours:0},att[u.email]||{}),
     checklist:chk.filter(c=>c.email===u.email&&(c.day===t||!c.done||(c.doneOn||'').slice(0,10)===t)).map(c=>({...c,overdue:!c.done&&c.day<t})),
     delegations:dels.filter(d=>d.name===u.delName&&d.status!=='Completed').map(d=>({...d,overdue:d.due<t})),
@@ -1646,7 +1719,7 @@ const Demo = (()=>{
       case 'eaTasks': case 'eaAdd': case 'eaRevise': case 'eaDoer': case 'eaRemark': case 'eaDone': case 'eaDelete': case 'eaRestore': {
         const me=u.role==='admin'?u.name+' (Admin)':u.name; if (!u.ea && u.role!=='admin') return {ok:false,error:'Only the EA can do this'};
         const G=Demo.gone||(Demo.gone=[]), d=dels.find(x=>x.id===p.taskId), log=(x,act,old,nw)=>(x.hist=x.hist||[]).push({at:t+' '+hm(),act,old:old||'',now:nw||'',note:p.remark||'',by:me}), rm=x=>{ if(p.remark) x.remark=p.remark; };
-        if (action==='eaAdd') { const x={id:p.id||Math.random().toString(36).slice(2,9),name:p.name,task:p.task,due:p.date,first:p.date,by:me,revisions:0,status:'Pending'}; rm(x); log(x,'Given'); dels.push(x); }
+        if (action==='eaAdd') { const x={id:p.id||Math.random().toString(36).slice(2,9),name:p.name,task:p.task,due:p.date,first:p.date,by:me,revisions:0,status:'Pending'}; rm(x); log(x,'Given'); dels.push(x); const to=Object.values(people).find(z=>z.delName===p.name); if (to&&to!==u) tell(to.email,'d','New task from '+me,p.task+' · Due '+p.date); }
         if (action==='eaRevise') { log(d,'Date changed',d.due,p.date); d.first=d.first||d.due; if(!d.r1) d.r1=p.date; else d.r2=p.date; d.due=p.date; d.revisions++; rm(d); }
         if (action==='eaDoer') { log(d,'Doer changed',d.name,p.name); d.name=p.name; rm(d); }
         if (action==='eaRemark') { d.remark=p.remark; log(d,'Remark'); }
@@ -1659,7 +1732,7 @@ const Demo = (()=>{
       case 'doneDelegation': dels.find(d=>d.id===p.taskId).status='Completed'; return ok(home(u));
       case 'reviseDelegation': { const d=dels.find(x=>x.id===p.taskId); d.due=p.date; d.revisions++; return ok(home(u)); }
       case 'addDelegation': if(!p.task) return {ok:false,error:'Write the task'}; dels.push({id:Math.random().toString(36).slice(2,9),name:p.name.trim(),task:p.task,due:p.date,revisions:0,status:'Pending'}); return ok(home(u));
-      case 'fmsDone': { const x=open.find(o=>o.o===p.orderId&&o.s===p.stepCode); const i=steps.findIndex(s=>s[0]===x.s); if(i<steps.length-1){ x.s=steps[i+1][0]; x.pl=at(1,17,30);} else open=open.filter(o=>o!==x); return ok(home(u)); }
+      case 'fmsDone': { const x=open.find(o=>o.o===p.orderId&&o.s===p.stepCode); const i=steps.findIndex(s=>s[0]===x.s); if(i<steps.length-1){ x.s=steps[i+1][0]; x.pl=at(1,17,30); const nx=steps[i+1]; tell(nx[2],'f','Your turn: '+nx[1],(nx[2]===u.email?'You have done ':u.name+' has done ')+steps[i][1]+' for '+x.o+' · '+x.c+'. Now you have to do: '+nx[1]+'.');} else open=open.filter(o=>o!==x); return ok(home(u)); }
       case 'fmsBoard': return ok(board());
       case 'dashboard': return ok({from:p.from,to:p.to,today:t,lateAfter:'10:30',
         attendance:[{name:'Yash',status:att['yash@robust.demo']?.state==='in'?'In office':'Checked out',inTime:'09:41',outTime:'',hours:3.2,late:false,auto:false,selfie:'',map:''},{name:'Preeti Saini',status:'In office',inTime:'10:48',outTime:'',hours:1.1,late:true,auto:false},{name:'Abul Hasan',status:'Auto out',inTime:'09:58',outTime:'20:00',hours:10,late:false,auto:true},{name:'Sonu',status:'No entry',inTime:'',outTime:'',hours:0}],
@@ -1675,7 +1748,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v31';                                          // same number as CACHE in sw.js
+const APP_V = 'v32';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
@@ -1696,6 +1769,7 @@ function watchUpdates(){
 (async function boot(){
   watchUpdates();
   const hideSplash = () => { const sp=$('#splash'); if(!sp) return; sp.style.opacity='0'; setTimeout(()=>sp.remove(),400); };
+  const goTo=new URLSearchParams(location.search).get('go'); if (/^(fms|tasks)$/.test(goTo||'')) { S.tab=goTo; history.replaceState(null,'',location.pathname); }      // opened from a notification
   const saved = LS.get('robust_auth');
   if (!saved) await new Promise(r=>setTimeout(r,500));
   if (saved && saved.token) {

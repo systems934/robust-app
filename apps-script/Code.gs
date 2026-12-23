@@ -12,14 +12,15 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23k';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23m';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
   const stk = stockOn_() ? stockBase_() : null;
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
   return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n + ' · 5-minute timer: ' + (cache_().get('warm_at') ? 'on' : 'not seen') +
-    ' · stock out: ' + (!stk ? 'not set' : stk.error ? 'cannot open its sheet' : stk.items.length + ' materials, ' + stk.admins.length + ' room emails' + (stk.errors.length ? ', ' + stk.errors.length + ' sheet problem' : '')));
+    ' · stock out: ' + (!stk ? 'not set' : stk.error ? 'cannot open its sheet' : stk.items.length + ' materials, ' + stk.admins.length + ' room emails' + (stk.errors.length ? ', ' + stk.errors.length + ' sheet problem' : '')) +
+    ' · notifications: ' + (props_().getProperty('push_pub') ? 'on, last answer ' + (cache_().get('push_last') || '-') : 'off (run warmUp once)'));
 }
 
 function doPost(e) {
@@ -31,6 +32,8 @@ function doPost(e) {
   } catch (err) {
     res = { ok: false, error: 'Bad request: ' + err.message };
   }
+  try { noteScan_(); } catch (e) {}
+  pushSend_();                // after the save, and after the lock
   res.ms = Date.now() - t0;   // how long the sheets took (shown in the app under your profile)
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -111,6 +114,7 @@ const ACTIONS = {
   stock: (u, p) => { FRESH_ = !!p.fresh; return stock_(u); },
   stockFind: stockFind2_,
   person: person_,
+  pushOn: pushOn_, pushOff: pushOff_, pushTest: pushTest_,
   stockOut: stockOut_,
   stockCancel: stockCancel_,
   stockMaster: stockMaster_,
@@ -262,6 +266,7 @@ function warmUp() {
   FRESH_ = true;
   directory_(); chkSnap_(); fmsSnap_(); delOpen_(); attSettings_(); attToday_();
   if (stockOn_()) { stockBase_(); stockLog_(); }
+  try { pushKeys_(); noteScan_(); pushSend_(); } catch (e) { Logger.log('Notifications: ' + e.message); }
   snap_('dash', () => dashAll_(null, dashRanges_()));
 }
 /** Backend link + ?speed=1 : how long each sheet takes, in seconds. Only times, no data. At most once a minute. */
@@ -508,7 +513,7 @@ function home_(u) {
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
   // The company's own attendance page: a different one for admin and staff (empty = no button)
   const pages = CONFIG.ATTENDANCE_PAGES || {}, attUrl = str_(u.role === 'admin' ? pages.admin : pages.staff);
-  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {} };
+  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {}, pushKey: props_().getProperty('push_pub') || '' };
   // New email: ask the name first
   if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
@@ -520,6 +525,7 @@ function home_(u) {
     delegations: delegationsFor_(u),
     fms: fmsPending_().filter(x => low_(x.doerEmail) === u.email),
     stock: stockInfo_(u),
+    notes: notes_(u.email),
     people: directory_().delNames.map(n => str_(n)).filter(String)
   };
 }
@@ -729,7 +735,7 @@ function delOut_(t, r) {
 function delIsOpen_(st) { return low_(st) !== 'completed' && low_(st).indexOf('shifted') < 0; }
 function delOpen_() {
   return snap_('del', () => { const t = table_('delegation', 'Master');
-    return t.rows.filter(r => delIsOpen_(r[t.c('Status')]) && str_(r[t.c('Task ID')])).map(r => delOut_(t, r)); });
+    const l = t.rows.filter(r => delIsOpen_(r[t.c('Status')]) && str_(r[t.c('Task ID')])).map(r => delOut_(t, r)); DEL_NEW_ = l; return l; });
 }
 function delegationsFor_(u) {
   if (!u.delName) return [];
@@ -788,6 +794,7 @@ function addDelegation_(u, p) {
   row[t.c('First Date')] = d; row[t.c('Latest Revision')] = d;
   row[t.c('Total Revisions')] = 0; row[t.c('Status')] = 'Pending';
   t.sheet.appendRow(row);
+  noteTask_(u, row[t.c('Task ID')], name, task, date);
   forget_('delegation', 'Master'); snapSaved_('del');
   return home_(u);
 }
@@ -870,6 +877,7 @@ function eaDoer_(u, p) {
   x.t.sheet.getRange(x.row._row, x.t.c('Name') + 1).setValue(name);
   if (n) eaSetRemark_(x, n);
   eaLog_(u, 'Doer changed', x.d.id, str_(name), x.d.task, x.d.name, str_(name), n);
+  noteTask_(u, x.d.id, name, x.d.task, x.d.due);
   return eaEnd_(u);
 }
 function eaRemark_(u, p) {
@@ -957,7 +965,8 @@ function fmsRead_(sig) {
         doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: m.C.id, _ac: s.actual });
     }));
     out.sort((a, b) => a.planned < b.planned ? -1 : 1);
-    return { sig: sig, steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: s.doerName })), orders: m.orders.length, open: out };
+    FMS_NEW_ = { steps: m.steps, orders: m.orders.map(r => ({ id: str_(r[m.C.id]), cust: str_(r[m.C.cust]), t: turn_(r, m.steps) })) };
+    return { sig: sig, steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: s.doerName, doerEmail: s.doerEmail, planned: s.planned, actual: s.actual })), orders: m.orders.length, open: out };
 }
 function fmsPending_() {
   const now = Date.now();
@@ -990,7 +999,8 @@ function fmsDone_(u, p) {
   const cell = tab_('o2d', 'FMS').getRange(item._row, item._ac + 1), typed = !cell.getFormula();   // asked before the save: after it the sheet recalculates first
   data.appendRow(row);
   if (typed) cell.setValue(row[2]);
-  const s = fmsSnap_(); s.open = s.open.filter(x => x !== item);
+  const s = fmsSnap_(); noteStep_(u, item, s.steps);
+  s.open = s.open.filter(x => x !== item);
   snapSaved_('fms', true);
   // the Data tab now has one more row, so the next person's request reads the FMS tab again and sees the next step
   return home_(u);
@@ -1006,6 +1016,212 @@ function fmsBoard_() {
     pending: pending.slice().sort((a, b) => b.delayHrs - a.delayHrs),
     totals: { open: Object.keys(open).length, orders: m.orders }
   };
+}
+
+// ---------------- Notifications ----------------
+// "Your turn" messages. Kept per person in Script Properties (last 25) and shown in the app; phones that allowed it also get a real notification.
+// FMS: when a step is done, the doer of the next step is told. Tasks: the person is told when a task is given to them.
+// Work done outside the app (sheet, forms, Data Studio) is noticed when the sheet is read again: about a minute while someone has the app open, else 5 minutes.
+let NOTE_OUT_ = [], FMS_NEW_ = null, DEL_NEW_ = null;
+function props_() { return PropertiesService.getScriptProperties(); }
+/** A map too long for one property (9 KB) is kept in parts */
+function bigGet_(k) { const p = props_(), n = Number(p.getProperty(k + '_n') || 0); if (!n) return null; let s = ''; for (let i = 0; i < n; i++) s += p.getProperty(k + '_' + i) || ''; try { return JSON.parse(s); } catch (e) { return null; } }
+function bigPut_(k, o) { const p = props_(), s = JSON.stringify(o), n = Math.ceil(s.length / 8000); for (let i = 0; i < n; i++) p.setProperty(k + '_' + i, s.slice(i * 8000, (i + 1) * 8000)); p.setProperty(k + '_n', String(n)); }
+function notes_(email) { try { return JSON.parse(props_().getProperty('nt_' + email) || '[]'); } catch (e) { return []; } }
+function note_(email, kind, title, body) {
+  const e = main_(email); if (!e || e.indexOf('@') < 0) return;
+  const n = { i: Utilities.getUuid().slice(0, 8), at: Date.now(), k: kind, t: str_(title).slice(0, 90), b: str_(body).slice(0, 260) };
+  const l = [n].concat(notes_(e)).slice(0, 25), size = () => JSON.stringify(l).replace(/[^\x00-\x7f]/g, 'xxx').length;
+  while (l.length > 1 && size() > 8500) l.pop();
+  props_().setProperty('nt_' + e, JSON.stringify(l));
+  NOTE_OUT_.push({ e: e, n: n });
+}
+/** The step whose turn it is = the first one after the last step that is done. wait: it is not open yet (payment or stock answer is "No"). */
+function turn_(r, steps) {
+  let last = -1; steps.forEach((s, i) => { if (str_(r[s.actual])) last = i; });
+  const s = steps[last + 1]; if (!s) return { end: true };
+  const no = last >= 0 && low_(r[steps[last].actual + 1]) === 'no';
+  return { i: last + 1, last: last, wait: no || !asDate_(r[s.planned]) };
+}
+function noteTurn_(steps, t, order, cust, by) {
+  const nice = x => str_(x).replace(/\s*\?+$/, ''), s = steps[t.i], what = order + (cust ? ' · ' + cust : '');
+  if (t.last < 0) return note_(s.doerEmail, 'f', 'New order: ' + nice(s.name), what + '. This is the first step. Now it is your turn.');
+  const p = steps[t.last], own = by ? by.email === s.doerEmail : p.doerEmail === s.doerEmail;
+  note_(s.doerEmail, 'f', 'Your turn: ' + nice(s.name), (own ? 'You have done ' : (by ? by.name : p.doerName || 'The team') + ' has done ') + nice(p.name) + ' for ' + what + '. Now you have to do: ' + nice(s.name) + '.');
+}
+/** Just after a step was saved in the app: tell the next person at once (the save already holds the lock) */
+function noteStep_(u, item, steps) {
+  try {
+    if (!steps[0] || steps[0].actual === undefined) return;                 // an older picture: the next reading of the sheet tells it
+    SpreadsheetApp.flush();
+    const r = tab_('o2d', 'FMS').getRange(item._row, 1, 1, Math.max.apply(null, steps.map(s => s.actual)) + 2).getValues()[0], t = turn_(r, steps), m = bigGet_('ft');
+    if (str_(r[item._id]) !== item.orderId || t.end || t.wait || !m || m[item.orderId] >= t.i) return;
+    m[item.orderId] = t.i; bigPut_('ft', m);
+    noteTurn_(steps, t, item.orderId, item.customer, { email: u.email, name: u.role === 'admin' ? giver_(u) : u.name });
+  } catch (e) { Logger.log('note: ' + e.message); }
+}
+function delMail_(name) { const b = directory_().byEmail, e = Object.keys(b).find(k => same_(b[k].delName, name)); return e || ''; }
+function delMark_(name) { return low_(name).replace(/[^a-z]/g, '').slice(0, 5); }
+/** A task was given (or moved to this person) in the app */
+function noteTask_(u, id, name, task, due) {
+  try {
+    const m = bigGet_('dt'), e = delMail_(name); if (m) { m[id] = delMark_(name); bigPut_('dt', m); }
+    if (e && e !== u.email) note_(e, 'd', 'New task from ' + giver_(u), str_(task).slice(0, 180) + ' · Due ' + dmy_(due));
+  } catch (x) { Logger.log('note: ' + x.message); }
+}
+function dmy_(s) { return str_(s).slice(0, 10).split('-').reverse().join('/'); }
+/** After the sheets were read again: what is new since the last look? The first look only remembers, it tells nobody. */
+function noteScan_() {
+  const f = FMS_NEW_, d = DEL_NEW_; FMS_NEW_ = DEL_NEW_ = null;
+  if (!f && !d) return;
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(4000)) return;
+  try {
+    if (f) {
+      const old = bigGet_('ft'), m = {}, tell = [];
+      f.orders.forEach(o => {
+        if (o.t.end) return;
+        const was = old && old[o.id] !== undefined ? old[o.id] : -1;
+        m[o.id] = Math.max(was, o.t.wait ? o.t.last : o.t.i);                // never back: an older picture must not tell twice
+        if (old && !o.t.wait && o.t.i > was) tell.push(o);
+      });
+      if (JSON.stringify(m) !== JSON.stringify(old)) bigPut_('ft', m);
+      tell.forEach(o => noteTurn_(f.steps, o.t, o.id, o.cust, null));
+    }
+    if (d) {
+      const old = bigGet_('dt'), m = {}, tell = [];
+      d.forEach(x => { if (!x.id) return; m[x.id] = delMark_(x.name); if (old && old[x.id] !== m[x.id]) tell.push(x); });
+      if (JSON.stringify(m) !== JSON.stringify(old)) {
+        // given in the app a moment ago, after this picture was read: keep it known
+        const now = tell.length || (old && Object.keys(old).some(k => !m[k])) ? delNow_() : null;
+        if (now) Object.keys(now.open).forEach(k => { if (m[k] !== undefined || old[k] !== undefined) m[k] = now.open[k].replace('-', ''); });
+        bigPut_('dt', m);
+        tell.forEach(x => {
+          if (now.open[x.id] !== (delMark_(x.name) || '-') || now.moved[low_(x.name) + '|' + low_(x.task)]) return;      // the same task moved on to the next week is not new
+          note_(delMail_(x.name), 'd', x.by ? 'New task from ' + x.by : 'You have a new task', str_(x.task).slice(0, 180) + ' · Due ' + dmy_(x.due));
+        });
+      }
+    }
+  } finally { lock.releaseLock(); }
+}
+function delNow_() {
+  forget_('delegation', 'Master');
+  const t = table_('delegation', 'Master'), o = { open: {}, moved: {} }, c = n => t.c(n);
+  t.rows.forEach(r => { const s = low_(r[c('Status')]), id = str_(r[c('Task ID')]);
+    if (s.indexOf('shifted') >= 0) o.moved[low_(r[c('Name')]) + '|' + low_(r[c('Task')])] = 1; else if (id && s !== 'completed') o.open[id] = delMark_(r[c('Name')]) || '-'; });
+  return o;
+}
+
+// ---------------- Phone notifications (Web Push: RFC 8291 + 8292) ----------------
+// The text is encrypted for that one phone; Google / Apple only pass it on. The keys are made here once and never leave Script Properties.
+const N_ = h => BigInt('0x' + h), Z_ = BigInt(0), I_ = BigInt(1);
+const EC_ = { p: N_('ffffffff00000001000000000000000000000000ffffffffffffffffffffffff'), n: N_('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+  b: N_('5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b'),
+  g: [N_('6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), N_('4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')] };
+function mod_(a, m) { const r = a % m; return r < Z_ ? r + m : r; }
+function inv_(a, m) { let r0 = m, r1 = mod_(a, m), t0 = Z_, t1 = I_; while (r1) { const q = r0 / r1; [r0, r1] = [r1, r0 - q * r1]; [t0, t1] = [t1, t0 - q * t1]; } return mod_(t0, m); }
+/** k x point (Jacobian coordinates: only one slow division at the end) */
+function ecMul_(k, P) {
+  const p = EC_.p, two = BigInt(2), three = BigInt(3), four = BigInt(4), eight = BigInt(8);
+  const dbl = A => { if (!A || !A[1]) return null; const z2 = A[2] * A[2] % p, y2 = A[1] * A[1] % p, s = four * A[0] * y2 % p, m = mod_(three * (A[0] - z2) * (A[0] + z2), p), x = mod_(m * m - two * s, p);
+    return [x, mod_(m * (s - x) - eight * y2 * y2, p), two * A[1] * A[2] % p]; };
+  const add = A => { if (!A) return [P[0], P[1], I_]; const z2 = A[2] * A[2] % p, h = mod_(P[0] * z2 - A[0], p), r = mod_(P[1] * z2 * A[2] - A[1], p);
+    if (!h) return r ? null : dbl(A); const h2 = h * h % p, h3 = h2 * h % p, v = A[0] * h2 % p, x = mod_(r * r - h3 - two * v, p); return [x, mod_(r * (v - x) - A[1] * h3, p), A[2] * h % p]; };
+  let A = null; for (const c of k.toString(2)) { A = dbl(A); if (c === '1') A = add(A); }
+  const z = inv_(A[2], p), zz = z * z % p; return [A[0] * zz % p, A[1] * zz * z % p];
+}
+function hex_(b) { return b.map(x => ('0' + (x & 255).toString(16)).slice(-2)).join(''); }
+function big_(b) { return N_(hex_(b)); }
+function b32_(n) { const h = ('0'.repeat(64) + n.toString(16)).slice(-64), o = []; for (let i = 0; i < 64; i += 2) o.push(parseInt(h.substr(i, 2), 16)); return o; }
+function sgn_(b) { return b.map(x => x << 24 >> 24); }                       // Apps Script wants bytes from -128 to 127
+function txt_(s) { return unescape(encodeURIComponent(s)).split('').map(c => c.charCodeAt(0)); }
+function sha_(b) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sgn_(b)).map(x => x & 255); }
+function mac_(key, b) { return Utilities.computeHmacSha256Signature(sgn_(b), sgn_(key)).map(x => x & 255); }
+function b64_(b) { return Utilities.base64EncodeWebSafe(sgn_(b)).replace(/=+$/, ''); }
+function un64_(s) { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Array.from(Utilities.base64Decode(s)).map(x => x & 255); }
+function rand_() { return sha_(txt_([1, 2, 3, 4].map(() => Utilities.getUuid()).join('') + Date.now())); }
+function key1_() { let k; do { k = big_(rand_()); } while (!k || k >= EC_.n); return k; }
+function pub_(P) { return [4].concat(b32_(P[0]), b32_(P[1])); }
+function sign_(d, text) {
+  const e = big_(sha_(txt_(text))), n = EC_.n; let r, s;
+  do { const k = mod_(big_(mac_(b32_(d), rand_().concat(b32_(e)))), n); if (!k) continue; r = mod_(ecMul_(k, EC_.g)[0], n); s = mod_(inv_(k, n) * (e + r * d), n); } while (!r || !s);
+  return b32_(r).concat(b32_(s));
+}
+/** AES-128-GCM for one short message */
+function gcm_(key, iv, data) {
+  const xt = a => (a << 1 ^ (a & 128 ? 27 : 0)) & 255, S = new Array(256); let a = 1, c = 1;
+  do { a = a ^ xt(a); c ^= c << 1; c ^= c << 2; c ^= c << 4; c &= 255; if (c & 128) c ^= 9; const q = c ^ (c << 1 | c >> 7) ^ (c << 2 | c >> 6) ^ (c << 3 | c >> 5) ^ (c << 4 | c >> 4); S[a] = (q ^ 99) & 255; } while (a !== 1); S[0] = 99;
+  const w = key.slice(); let rc = 1;
+  for (let i = 16; i < 176; i += 4) { let t = w.slice(i - 4, i); if (i % 16 === 0) { t = [S[t[1]] ^ rc, S[t[2]], S[t[3]], S[t[0]]]; rc = xt(rc); } for (let j = 0; j < 4; j++) w[i + j] = w[i + j - 16] ^ t[j]; }
+  const aes = b => { let s = b.map((x, i) => x ^ w[i]);
+    for (let r = 1; r < 11; r++) { const t = []; for (let i = 0; i < 16; i++) t[i] = S[s[(i + 4 * (i % 4)) % 16]];
+      if (r < 10) for (let i = 0; i < 16; i += 4) { const z = t.slice(i, i + 4), q = z[0] ^ z[1] ^ z[2] ^ z[3]; for (let j = 0; j < 4; j++) t[i + j] = z[j] ^ q ^ xt(z[j] ^ z[(j + 1) % 4]); }
+      s = t.map((x, i) => x ^ w[r * 16 + i]); } return s; };
+  const ctr = n => aes(iv.concat([n >> 24 & 255, n >> 16 & 255, n >> 8 & 255, n & 255])), out = [];
+  for (let i = 0; i < data.length; i += 16) { const k = ctr(2 + i / 16); data.slice(i, i + 16).forEach((x, j) => out.push(x ^ k[j])); }
+  const H = big_(aes(new Array(16).fill(0))), R = BigInt(225) << BigInt(120);
+  const mul = x => { let z = Z_, v = H; for (let i = 127; i >= 0; i--) { if (x >> BigInt(i) & I_) z ^= v; v = v & I_ ? (v >> I_) ^ R : v >> I_; } return z; };
+  let y = Z_; for (let i = 0; i < out.length; i += 16) { const b = out.slice(i, i + 16); while (b.length < 16) b.push(0); y = mul(y ^ big_(b)); }
+  y = mul(y ^ BigInt(out.length * 8));
+  const t = b32_(y).slice(16), k1 = ctr(1); return out.concat(t.map((x, i) => x ^ k1[i]));
+}
+/** The message in the form a phone's browser can open (aes128gcm) */
+function seal_(sub, text) {
+  const ua = un64_(sub.k), auth = un64_(sub.a), d = key1_(), me = pub_(ecMul_(d, EC_.g)), salt = rand_().slice(0, 16);
+  const z = b32_(ecMul_(d, [big_(ua.slice(1, 33)), big_(ua.slice(33))])[0]);
+  const ikm = mac_(mac_(auth, z), txt_('WebPush: info\0').concat(ua, me, [1])), prk = mac_(salt, ikm);
+  const cek = mac_(prk, txt_('Content-Encoding: aes128gcm\0').concat([1])).slice(0, 16), iv = mac_(prk, txt_('Content-Encoding: nonce\0').concat([1])).slice(0, 12);
+  return salt.concat([0, 0, 16, 0, 65], me, gcm_(cek, iv, txt_(text).concat([2])));
+}
+/** Our own key pair, made once */
+function pushKeys_() {
+  const p = props_(); if (p.getProperty('push_pub')) return;
+  const d = key1_(); p.setProperty('push_key', b64_(b32_(d))); p.setProperty('push_pub', b64_(pub_(ecMul_(d, EC_.g))));
+}
+function pushAuth_(origin) {
+  const k = 'vapid_' + origin.slice(8, 60), old = cache_().get(k); if (old) return old;
+  const p = props_(), part = o => b64_(txt_(JSON.stringify(o)));
+  const t = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: origin, exp: Math.floor(Date.now() / 1000) + 43200, sub: str_(CONFIG.APP_URL) || 'https://systems934.github.io/robust-app/' });
+  const h = 'vapid t=' + t + '.' + b64_(sign_(big_(un64_(p.getProperty('push_key'))), t)) + ', k=' + p.getProperty('push_pub');
+  cache_().put(k, h, 21000); return h;
+}
+const PUSH_HOSTS_ = /^https:\/\/([a-z0-9-]+\.)*(googleapis\.com|google\.com|push\.apple\.com|notify\.windows\.com|push\.services\.mozilla\.com)\/\S+$/i;
+function pushId_(endpoint) { return 'ps_' + hex_(sha_(txt_(endpoint))).slice(0, 24); }
+/** This phone wants notifications for this person. A phone has one owner: the last login. */
+function pushOn_(u, p) {
+  const s = p.sub || {}, k = s.keys || {}, e = str_(s.endpoint), pt = un64_(k.p256dh || '');
+  if (e.length > 1500 || !PUSH_HOSTS_.test(e) || pt.length !== 65 || pt[0] !== 4 || un64_(k.auth || '').length !== 16) throw new Error('This phone cannot get notifications');
+  const x = big_(pt.slice(1, 33)), y = big_(pt.slice(33)), q = EC_.p;
+  if (x >= q || y >= q || mod_(y * y - x * x * x + BigInt(3) * x - EC_.b, q)) throw new Error('This phone cannot get notifications');
+  props_().setProperty(pushId_(e), JSON.stringify({ e: u.email, u: e, k: k.p256dh, a: k.auth }));
+  return true;
+}
+function pushOff_(u, p) { const k = pushId_(str_(p.endpoint)), v = props_().getProperty(k); if (v && JSON.parse(v).e === u.email) props_().deleteProperty(k); return true; }
+function pushTest_(u) {
+  NOTE_OUT_.push({ e: u.email, n: { i: 'test', at: Date.now(), k: 'f', t: 'Notifications are working', b: 'ROBUST will tell you here when it is your turn.' } });
+  return pushSend_();
+}
+/** Sends what was collected during this request. Never stops the save itself. Returns how many phones took it. */
+function pushSend_() {
+  const out = NOTE_OUT_; NOTE_OUT_ = []; if (!out.length) return 0;
+  try {
+    const p = props_(), all = p.getProperties(), by = {}, req = [], keys = []; if (!all.push_pub) return 0;
+    out.forEach(x => (by[x.e] = by[x.e] || []).push(x.n));
+    Object.keys(all).forEach(k => {
+      if (k.indexOf('ps_') !== 0) return;
+      const s = JSON.parse(all[k]), l = by[s.e]; if (!l) return;
+      const msg = l.length <= 3 ? l : [{ i: l[0].i, k: l[0].k, t: l.length + ' new things for you', b: l.slice(0, 3).map(n => n.t).join(', ') + '…' }];
+      msg.forEach(n => {
+        req.push({ url: s.u, method: 'post', contentType: 'application/octet-stream', muteHttpExceptions: true, payload: sgn_(seal_(s, JSON.stringify({ i: n.i, k: n.k, t: n.t, b: n.b }))),
+          headers: { TTL: '86400', Urgency: 'high', 'Content-Encoding': 'aes128gcm', Authorization: pushAuth_(s.u.match(/^https:\/\/[^\/]+/)[0]) } });
+        keys.push(k);
+      });
+    });
+    if (!req.length) return 0;
+    const codes = UrlFetchApp.fetchAll(req).map(r => r.getResponseCode());
+    codes.forEach((c, i) => { if (c === 404 || c === 410) p.deleteProperty(keys[i]); });      // the app was removed from that phone
+    cache_().put('push_last', codes.join(','), 21600);
+    return codes.filter(c => c >= 200 && c < 300).length;
+  } catch (e) { cache_().put('push_last', 'error: ' + e.message.slice(0, 80), 21600); return 0; }
 }
 
 // ---------------- Dashboard (admin) ----------------

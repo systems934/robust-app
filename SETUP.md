@@ -128,6 +128,15 @@ Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?spee
    In / Out rows in the "Stock" tab of a master sheet show in the app too. An Out row with the same item and quantity
    closes the app entry by itself; otherwise the admin taps **Updated in master** on that entry.
 
+## Notifications
+
+- **FMS:** when a step is done, the doer of the next step is told ("Preeti has done PI Prepared for ORD-… Now you have to do …"). Doers come from the **Doer Emails** tab. If the answer of a step is "No", the next person is told only after it becomes "Yes".
+- **Tasks:** a person is told when a task is given to them, in the app or by typing it in the delegation sheet.
+- Work done in the app tells the next person at once. Work done in a sheet, form or Data Studio is noticed in about a minute while someone has the app open, else within 5 minutes (8 am to 10 pm, needs the `warmUp` timer).
+- **First time:** paste the new `Code.gs`, run **`warmUp`** once in the editor and allow the new permission ("connect to an external service"). Only then make the new deployment. That run remembers today's open work, so nobody gets old messages.
+- Each person taps **Turn on** on Home. iPhone: iOS 16.4 or newer, and only after **Add to Home Screen**.
+- **Profile → Send me a test notification** checks one phone. The backend link shows the last answer (201 = sent).
+
 ## Admin app
 
 People in `ADMIN_EMAILS` get a view-only company app: Overview, Team, FMS, Stock, Reports. It has no checklist,
