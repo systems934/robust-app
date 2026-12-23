@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23f';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23g';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -185,7 +185,7 @@ function forget_(key, name) { delete TABLES_[key + '|' + name]; }
 const SNAP_SECONDS = 360;
 let FRESH_ = false, NO_HOME_ = false, QUICK_ = false;
 const KEEP_SECONDS = 21600;            // an older picture is still kept this long, so nobody has to wait for a sheet
-const SNAP_AGE = { att: 60, del: 60, dash: 120, attset: 3600, stk: 300, stl: 20 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
+const SNAP_AGE = { att: 60, del: 60, dash: 120, attset: 3600, stk: 60, stl: 20 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
 function snapAge_(name) { return (SNAP_AGE[name] || SNAP_SECONDS) * 1000; }
 const MEM_ = {};
 function cache_() { return CacheService.getScriptCache(); }
@@ -975,19 +975,21 @@ function key_(s) { return low_(s).replace(/[^a-z0-9]/g, ''); }          // "RM-1
 /** Room admins + materials of all active master sheets */
 function stockBase_() {
   return snap_('stk', () => {
-    const out = { admins: [], items: [], errors: [] };
+    const out = { admins: [], rooms: [], items: [], moves: [], errors: [] };
     try {
       const a = table_('stock', 'Room Admins'), no = v => ['no', 'n', 'false'].indexOf(low_(v)) >= 0;
       a.rows.forEach(r => {
         const e = low_(r[a.c('Email')]), room = str_(r[a.c('Room')]);
-        if (e.indexOf('@') > 0 && room && !no(r[a.c('Active')])) out.admins.push({ e: e, room: room, name: str_(r[a.c('Name')]) });
+        if (!room || no(r[a.c('Active')])) return;
+        out.rooms.push({ r: room, name: str_(r[a.c('Name')]), ok: e.indexOf('@') > 0 });
+        if (e.indexOf('@') > 0) out.admins.push({ e: e, room: room, name: str_(r[a.c('Name')]) });
       });
       const m = table_('stock', 'Material Sheets');
       m.rows.forEach(r => {
         const type = str_(r[m.c('Type')]), id = (str_(r[m.c('Sheet Link')]).match(/[-\w]{25,}/) || [])[0], tab = str_(r[m.c('Tab')]);
         if (!type || !id || low_(r[m.c('Active')]) !== 'yes') return;
         try {
-          const sh = SpreadsheetApp.openById(id).getSheetByName(tab);
+          const ss = SpreadsheetApp.openById(id), sh = ss.getSheetByName(tab), n0 = out.items.length;
           if (!sh) throw new Error('tab "' + tab + '" not found');
           const v = sh.getDataRange().getValues(), h = v.slice(0, 10).findIndex(x => x.some(y => low_(y) === 'item name'));
           if (h < 0) throw new Error('no "Item Name" column');
@@ -998,17 +1000,57 @@ function stockBase_() {
             out.items.push({ t: type, n: n, s: cS < 0 ? '' : str_(x[cS]), u: cU < 0 ? '' : str_(x[cU]), st: q === null || isNaN(q) ? null : Math.round(q * 1000) / 1000,
               r: (cR < 0 ? '' : str_(x[cR])) || str_(r[m.c('Room if the Rooms cell is empty')]) });
           });
+          masterMoves_(ss.getSheetByName('Stock'), type, out.items.slice(n0)).forEach(x => out.moves.push(x));
         } catch (e) { out.errors.push(type + ': ' + e.message); }
       });
     } catch (e) { out.error = e.message; }
     return out;
   });
 }
+/** In / Out rows that MIS writes in the "Stock" tab of a master sheet (last 60 days) */
+function masterMoves_(sh, type, items) {
+  if (!sh || sh.getLastRow() < 2) return [];
+  const rg = sh.getDataRange(), v = rg.getValues(), shown = rg.getDisplayValues(), h = v.slice(0, 10).findIndex(x => x.some(y => low_(y) === 'item name'));
+  if (h < 0) return [];
+  const c = n => v[h].findIndex(y => low_(y).indexOf(n) === 0), cD = c('date'), cH = c('time'), cN = c('item name'), cU = c('unit'), cT = c('type'), cQ = c('quantity'), cR = c('remarks');
+  if (cD < 0 || cT < 0 || cQ < 0) return [];
+  const room = {}, from = Date.now() - 60 * 864e5, out = [];
+  items.forEach(x => { room[low_(x.n)] = x; });
+  for (let i = h + 1; i < v.length; i++) {
+    const n = str_(v[i][cN]), d = low_(v[i][cT]), day = asDate_(v[i][cD]), q = Number(v[i][cQ]), it = room[low_(n)];
+    if (!n || !day || !q || (d !== 'in' && d !== 'out')) continue;
+    // the time as the sheet shows it: "05:41 pm" or "17:41"
+    const t = cH < 0 ? null : str_(shown[i][cH]).match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?/i), at = new Date(day.getFullYear(), day.getMonth(), day.getDate());
+    if (t) at.setHours(t[3] ? (+t[1] % 12) + (/p/i.test(t[3]) ? 12 : 0) : +t[1], +t[2]);
+    if (at.getTime() < from) continue;
+    out.push({ at: at.getTime(), h: !!t, t: type, n: n, d: d === 'in' ? 'In' : 'Out', q: q, u: str_(v[i][cU]) || (it ? it.u : ''), r: it ? it.r : '', why: cR < 0 ? '' : str_(v[i][cR]).slice(0, 160) });
+  }
+  return out.slice(-600);
+}
+/**
+ * Finds each app entry in the master's own Out rows: same item, same quantity, written at the same time or up to 15 days later.
+ * One master row is used for one entry only. Returns {app entry id: number of the master row in the list}.
+ */
+function stockMatch_(log, moves) {
+  const used = {}, hit = {};
+  log.filter(x => !x.c && !x.no).sort((a, z) => a.at - z.at).forEach(x => {
+    const day = new Date(x.at); day.setHours(0, 0, 0, 0);
+    let best = -1;
+    moves.forEach((m, i) => {
+      if (used[i] || m.d !== 'Out' || m.t !== x.t || low_(m.n) !== low_(x.n)) return;
+      if (m.at < (m.h ? x.at - 15 * 60000 : day.getTime()) || m.at > x.at + 15 * 864e5) return;
+      let q; try { q = toUnit_(m.q, m.u, x.u); } catch (e) { return; }
+      if (Math.abs(q - x.q) < 0.0005 && (best < 0 || m.at < moves[best].at)) best = i;
+    });
+    if (best >= 0) { used[best] = 1; hit[x.id] = best; }
+  });
+  return hit;
+}
 function stockTab_() { return tab_('stock', 'Stock Out'); }
 function stockRow_(r) {
   const at = asDate_(r[STK_.at]);
   return { id: str_(r[STK_.id]), at: at ? at.getTime() : 0, t: str_(r[STK_.type]), r: str_(r[STK_.room]), n: str_(r[STK_.item]), q: Number(r[STK_.q]) || 0, u: str_(r[STK_.unit]),
-    as: str_(r[STK_.as]), why: str_(r[STK_.why]), by: str_(r[STK_.by]), e: low_(r[STK_.email]), m: low_(r[STK_.master]) === 'yes', c: low_(r[STK_.cancel]) === 'yes' };
+    as: str_(r[STK_.as]), why: str_(r[STK_.why]), by: str_(r[STK_.by]), e: low_(r[STK_.email]), m: low_(r[STK_.master]) === 'yes', no: low_(r[STK_.master]) === 'no', c: low_(r[STK_.cancel]) === 'yes' };
 }
 /** Entries of the last 60 days, and older ones that are not in the master yet */
 function stockLog_() {
@@ -1034,10 +1076,14 @@ function stock_(u) {
   const b = stockBase_(); if (b.error) throw new Error('The Stock Out sheet did not open. Tell MIS.');
   const adm = u.role === 'admin', rooms = stockRooms_(u), mine = {}; rooms.forEach(r => mine[key_(r)] = 1);
   if (!adm && !rooms.length) throw new Error('You are not a room admin. Ask MIS to add your email.');
-  const log = stockLog_(), out = {};
+  const raw = stockLog_(), hit = stockMatch_(raw, b.moves), seen = {}, out = {};
+  Object.keys(hit).forEach(k => { seen[hit[k]] = 1; });
+  const log = raw.map(x => hit[x.id] === undefined ? x : Object.assign({}, x, { m: true, auto: !x.m, mAt: b.moves[hit[x.id]].at, mH: b.moves[hit[x.id]].h }));
   log.forEach(x => { if (!x.c && !x.m) out[stockId_(x)] = (out[stockId_(x)] || 0) + x.q; });
   return {
-    rooms: rooms, admin: adm, errors: adm ? b.errors : [],
+    rooms: rooms, admin: adm, all: adm ? b.rooms : [],
+    moves: b.moves.filter((x, i) => !seen[i] && (adm || mine[key_(x.r)])).sort((a, z) => z.at - a.at).slice(0, 300),      // a row that is already shown as an app entry is not shown twice
+    errors: adm ? b.errors : [],
     items: b.items.filter(x => adm || mine[key_(x.r)]).map(x => ({ k: stockId_(x), t: x.t, n: x.n, s: x.s, u: x.u, st: x.st, r: x.r, out: Math.round((out[stockId_(x)] || 0) * 1000) / 1000 })),
     entries: log.filter(x => adm || mine[key_(x.r)] || x.e === u.email).sort((a, z) => z.at - a.at).slice(0, 400).map(x => { const o = Object.assign({}, x, { own: x.e === u.email }); delete o.e; return o; })
   };
@@ -1077,10 +1123,10 @@ function stockCancel_(u, p) {
   snapSaved_('stl');
   return stock_(u);
 }
-/** Admin: "I have updated the master sheet" (on = false takes it back) */
+/** Admin: "I have updated the master sheet". on = false takes it back; "No" also stops the automatic match for that entry */
 function stockMaster_(u, p) {
   const sh = stockTab_(), on = p.on !== false;
-  stockFind_(p.ids).filter(o => !o.x.c && o.x.m !== on).forEach(o => sh.getRange(o.row, STK_.master + 1, 1, 2).setValues([[on ? 'Yes' : '', on ? new Date() : '']]));
+  stockFind_(p.ids).filter(o => !o.x.c).forEach(o => sh.getRange(o.row, STK_.master + 1, 1, 2).setValues([[on ? 'Yes' : 'No', on ? new Date() : '']]));
   snapSaved_('stl');
   return stock_(u);
 }

@@ -138,6 +138,11 @@ input,select,textarea{font:inherit;color:inherit}
 .nb{background:var(--red);color:#fff;font-size:11px;border-radius:9px;padding:1px 6px;font-weight:700}
 .daysep{font-size:13px;font-weight:700;color:var(--muted);margin:16px 4px 8px}
 .qty{font-size:19px;font-weight:700;white-space:nowrap;text-align:right}.qty small{display:block;font-size:12px;font-weight:600;color:var(--muted)}
+details.room{margin-bottom:10px}
+details.room summary{display:flex;align-items:center;gap:8px;padding:14px;background:var(--card);border-radius:16px;margin-bottom:8px;list-style:none;cursor:pointer;box-shadow:0 1px 2px rgba(80,50,20,.04),0 4px 14px rgba(80,50,20,.05)}
+details.room summary::-webkit-details-marker{display:none}
+details.room summary .body{flex:1;min-width:0}details.room summary .t{font-weight:700}details.room summary .m{font-size:13px;color:var(--muted);margin-top:2px}
+details.room[open]>summary{background:#F6E6D6}
 .item.off{opacity:.55}.item.off .t{text-decoration:line-through}
 
 /* KPI grid */
@@ -964,46 +969,76 @@ function loadStock(fresh){
 function stockCard(){
   const k=S.home.stock; if(!k) return ''; const n=stockNew(), adm=k.admin;
   return `<button class="item" id="stkcard" style="width:100%;text-align:left;margin-top:14px" onclick="${adm?`S.dashSeg='stock';go('dash')`:`go('stock')`}"><div class="lead" style="background:#F6E6D6;color:#8F5A2C">${sm(I.out)}</div>
-    <div class="body"><div class="t">Stock Out</div><div class="m"><span>${adm?'What each room has taken out':esc(k.rooms.join(', '))}</span></div></div>${n?`<span class="nb">${n} new</span>`:''}</button>`;
+    <div class="body"><div class="t">${adm?'Stock':'Stock Out'}</div><div class="m"><span>${adm?'Stock of every room, in and out':esc(k.rooms.join(', '))}</span></div></div>${n?`<span class="nb">${n} new</span>`:''}</button>`;
+}
+/* In / Out rows written in the master sheet itself */
+const whenM = x => x.h===false ? new Date(x.at).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : when(x.at);
+const io = d => d==='In' ? '<span class="chip green">IN</span>' : '<span class="chip red">OUT</span>';
+function stockMoves(){ return (S.stock.moves||[]).map(x=>({...x, mv:true})); }
+function stockAll(){ return [...stockWaiting(), ...S.stock.entries, ...stockMoves()].sort((a,z)=>z.at-a.at); }
+function stockLast(){ const last={}; stockAll().forEach(x=>{ const k=x.n.toLowerCase()+'|'+x.r; if(!x.c && !last[k]) last[k]=x; }); return last; }
+function moveEntry(x){
+  return `<div class="item" style="align-items:flex-start"><div class="body"><div class="t">${esc(x.n)}</div>
+    <div class="m">${io(x.d)}<b style="color:var(--ink)">${whenM(x)}</b></div>
+    <div class="m"><span class="chip">${esc(x.r||'No room')}</span><span>Written in master sheet</span></div>${x.why?`<div class="m"><span>${esc(x.why)}</span></div>`:''}
+    </div><div class="qty" style="color:${x.d==='In'?'#5F6B22':'inherit'}">${x.d==='In'?'+':'−'}${num(x.q)} ${esc(x.u)}</div></div>`;
+}
+/* One material: stock now, what is out in the app, last in / out. btn = its number for the Out button */
+function stockRow(x, last, btn, room){
+  const l=last[x.n.toLowerCase()+'|'+x.r];
+  return `<div class="item stkitem" data-n="${esc((x.n+' '+x.s+' '+x.r).toLowerCase())}" style="${stockHit(x)?'':'display:none'}"><div class="body"><div class="t">${esc(x.n)}</div>
+    <div class="m">${btn==null?'':`<span class="chip">Master ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}</span>`}${x.out?`<span class="chip amber">${num(x.out)} ${esc(x.u)} out in app</span>`:''}${room?`<span class="chip">${esc(x.r||'No room')}</span>`:''}</div>
+    ${l?`<div class="m"><span>Last ${l.d==='In'?'in':'out'}: <b>${num(l.q)} ${esc(l.u)}</b> · ${whenM(l)}${l.by?' · '+esc(l.by):''}</span></div>`:''}</div>
+    ${btn==null?`<div class="qty">${x.st==null?'—':num(x.st)+' '+esc(x.u)}<small>in master</small></div>`:`<button class="btn sm donebtn" onclick="stockOutSheet(${btn})" aria-label="Out: ${esc(x.n)}">Out</button>`}</div>`;
+}
+const rk = r => String(r||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+/* Admin: every room with its room admin and all its materials */
+function stockRooms(){
+  const d=S.stock, last=stockLast(), rooms=[], open=S.stkOpen||(S.stkOpen={});
+  (d.all||[]).forEach(a=>{ const g=rooms.find(r=>rk(r.r)===rk(a.r)); if(g) g.who.push(a); else rooms.push({r:a.r, who:[a], items:[]}); });
+  d.items.forEach(x=>{ let g=rooms.find(r=>rk(r.r)===rk(x.r)); if(!g) rooms.push(g={r:x.r,who:[],items:[]}); g.items.push(x); });
+  rooms.sort((a,z)=>(a.r?0:1)-(z.r?0:1));
+  return `<div class="field"><input id="stkq" type="search" placeholder="Search material in all rooms" value="${esc(S.stkQ||'')}" oninput="S.stkQ=this.value;stockFilter()"></div>`+
+    rooms.map(g=>{ const k=rk(g.r)||'none', out=g.items.filter(x=>x.out).length;
+      return `<details class="room" data-k="${k}" ${open[k]||S.stkQ?'open':''} ontoggle="if(!S.stkQ)S.stkOpen['${k}']=this.open"><summary><div class="body"><div class="t">${esc(g.r||'No room written in master')}</div>
+        <div class="m"><span>${g.who.length?g.who.map(w=>esc(w.name)+(w.ok?'':' (email not added)')).join(', '):g.r?'No room admin':'Write the room in the Rooms column'}</span></div></div>${out?`<span class="chip amber">${out} out</span>`:''}<span class="chip">${g.items.length} item${g.items.length===1?"":"s"}</span></summary>
+        ${g.items.map(x=>stockRow(x,last,null)).join('')||'<div class="muted" style="padding:4px 4px 14px;font-size:13.5px">No materials yet</div>'}</details>`; }).join('');
 }
 /* Entries that are still on this phone (no internet) */
 function stockWaiting(){ return queue().filter(q=>q.action==='stockOut').map(q=>({ id:'', at:+new Date(q.at), n:q.payload.name, q:q.payload.qty, u:q.payload.unit, r:q.payload.room, why:q.payload.why, by:S.home.user.name, wait:true })); }
 function stockEntry(x, adm){
+  if (x.mv) return moveEntry(x);
   return `<div class="item ${x.c?'off':''}" style="align-items:flex-start"><div class="body"><div class="t">${esc(x.n)}</div>
-    <div class="m"><b style="color:var(--ink)">${when(x.at)}</b></div>
+    <div class="m">${io('Out')}<b style="color:var(--ink)">${when(x.at)}</b></div>
     <div class="m"><span class="chip">${esc(x.r||'No room')}</span><span>by <b>${esc(x.by)}</b></span>${x.why?`<span>· ${esc(x.why)}</span>`:''}</div>
-    <div class="m">${x.wait?'<span class="chip amber">Waiting to sync</span>':x.c?'<span class="chip">Cancelled</span>':x.m?'<span class="chip green">Updated in master</span>':`<span class="chip amber">Not in master yet</span>`}</div>
+    <div class="m">${x.wait?'<span class="chip amber">Waiting to sync</span>':x.c?'<span class="chip">Cancelled</span>':x.m?`<span class="chip green">${x.auto?'Found in master · '+whenM({at:x.mAt,h:x.mH}):'Updated in master'}</span>`:`<span class="chip amber">Not in master yet</span>`}</div>
     ${x.c||x.wait?'':`<div class="acts">${adm?(x.m?`<button class="btn sm plain" onclick="stockMark('${esc(x.id)}',false)">Undo</button>`:`<button class="btn sm donebtn" onclick="stockMark('${esc(x.id)}',true)">${sm(I.tick,16)} Updated in master</button>`):''}${!x.m&&(x.own||adm)?`<button class="btn sm plain" onclick="stockCancelSheet('${esc(x.id)}')">Cancel entry</button>`:''}</div>`}
-    </div><div class="qty">${num(x.q)} ${esc(x.u)}${x.as?`<small>${esc(x.as)}</small>`:''}</div></div>`;
+    </div><div class="qty">−${num(x.q)} ${esc(x.u)}${x.as?`<small>${esc(x.as)}</small>`:''}</div></div>`;
 }
 function stockList(list, adm){ let d=''; return list.map(x=>{ const k=ymd(new Date(x.at)), h = k!==d ? `<div class="daysep">${dayName(x.at)}</div>` : ''; d=k; return h+stockEntry(x,adm); }).join(''); }
 function stockEmpty(){ return S.stkErr && !S.stock ? `<div class="card empty"><b>Stock Out did not load</b><div>${esc(S.stkErr)}</div><button class="btn" style="margin-top:12px" onclick="loadStock(true)">Try again</button></div>` : '<div class="skel" style="height:84px;margin-bottom:10px"></div>'.repeat(4); }
 function vStock(){
   const d=S.stock, seg=S.stkSeg||'items', adm=isAdmin();
-  const hd = header('Stock Out', esc(((d&&!adm&&d.rooms)||(!adm&&S.home.stock&&S.home.stock.rooms)||['All rooms']).join(', ')), `<div class="seg"><button class="${seg==='items'?'on':''}" onclick="S.stkSeg='items';render()">Materials</button><button class="${seg==='log'?'on':''}" onclick="S.stkSeg='log';render()">Stock out list</button></div>`);
+  const hd = header('Stock Out', esc(((d&&!adm&&d.rooms)||(!adm&&S.home.stock&&S.home.stock.rooms)||['All rooms']).join(', ')), `<div class="seg"><button class="${seg==='items'?'on':''}" onclick="S.stkSeg='items';render()">Materials</button><button class="${seg==='log'?'on':''}" onclick="S.stkSeg='log';render()">Stock in / out</button></div>`);
   if (!d) return hd+`<main class="page" style="padding-top:16px">${stockEmpty()}</main>`;
-  const log=[...stockWaiting(),...d.entries];
-  if (seg==='log') return hd+`<main class="page" style="padding-top:4px">${stockList(log,false)||'<div class="card empty" style="margin-top:14px"><b>No stock out yet</b></div>'}</main>`;
-  const last={}; log.forEach(x=>{ const k=x.n+'|'+x.r; if(!x.c && !last[k]) last[k]=x; });
+  if (seg==='log') return hd+`<main class="page" style="padding-top:4px">${stockList(stockAll(),false)||'<div class="card empty" style="margin-top:14px"><b>No stock in or out yet</b></div>'}</main>`;
+  const last=stockLast();
   return hd+`<main class="page" style="padding-top:16px"><div class="field"><input id="stkq" type="search" placeholder="Search material" value="${esc(S.stkQ||'')}" oninput="S.stkQ=this.value;stockFilter()"></div>
-    ${d.items.length?d.items.map((x,i)=>{ const l=last[x.n+'|'+x.r]; return `<div class="item stkitem" data-n="${esc((x.n+' '+x.s+' '+x.r).toLowerCase())}" style="${stockHit(x)?'':'display:none'}"><div class="body"><div class="t">${esc(x.n)}</div>
-      <div class="m"><span class="chip">Master ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}</span>${x.out?`<span class="chip amber">${num(x.out)} ${esc(x.u)} out in app</span>`:''}${adm||d.rooms.length>1?`<span class="chip">${esc(x.r||'No room')}</span>`:''}</div>
-      ${l?`<div class="m"><span>Last out: <b>${num(l.q)} ${esc(l.u)}</b> · ${when(l.at)} · ${esc(l.by)}</span></div>`:''}</div>
-      <button class="btn sm donebtn" onclick="stockOutSheet(${i})" aria-label="Out: ${esc(x.n)}">Out</button></div>`; }).join('')
+    ${d.items.length?d.items.map((x,i)=>stockRow(x,last,i,adm||d.rooms.length>1)).join('')
     :`<div class="card empty"><b>No materials for this room yet</b><div>MIS writes the room name in the master sheet.</div></div>`}</main>`;
 }
 function stockHit(x){ return (x.n+' '+x.s+' '+x.r).toLowerCase().includes((S.stkQ||'').trim().toLowerCase()); }
-function stockFilter(){ const q=(S.stkQ||'').trim().toLowerCase(); document.querySelectorAll('.stkitem').forEach(e=>e.style.display=e.dataset.n.includes(q)?'':'none'); }
+function stockFilter(){ const q=(S.stkQ||'').trim().toLowerCase(); document.querySelectorAll('.stkitem').forEach(e=>e.style.display=e.dataset.n.includes(q)?'':'none'); document.querySelectorAll('details.room').forEach(e=>e.open = q ? !![...e.querySelectorAll('.stkitem')].find(i=>i.style.display!=='none') : !!S.stkOpen[e.dataset.k]); }
 function vStockAdmin(seg){
-  const d=S.stock, f=S.stkF||'todo'; stockSeen();
-  const all=d?[...stockWaiting(),...d.entries]:[], todo=all.filter(x=>!x.m&&!x.c), today=all.filter(x=>!x.c&&ymd(new Date(x.at))===ymd(new Date()));
-  const list = f==='todo'?todo : f==='today'?today : all;
-  const bar=`<div class="range">${[['todo','Not in master',todo.length],['today','Today',today.length],['all','All',all.length]].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.stkF='${x[0]}';render()">${x[1]} ${x[2]}</button>`).join('')}</div>`;
-  return header('Dashboard','Stock taken out of each room', seg+bar)+`<main class="page" style="padding-top:16px">
+  const d=S.stock; if (!S.stkF && d) S.stkF = stockNew() ? 'todo' : 'rooms';            // something new: show that first
+  const f=S.stkF||'rooms', all=d?stockAll():[], todo=all.filter(x=>!x.mv&&!x.m&&!x.c); if (d && f!=='rooms') stockSeen();
+  const bar=`<div class="range">${[['rooms','All rooms'],['todo','Not in master '+todo.length],['all','Stock in / out']].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.stkF='${x[0]}';render()">${x[1]}</button>`).join('')}</div>`;
+  return header('Dashboard','Stock of every room', seg+bar)+`<main class="page" style="padding-top:16px">
     ${d&&d.errors.length?`<div class="card hint">${d.errors.map(esc).join('<br>')}</div>`:''}
-    <button class="btn ghost" onclick="go('stock')">${sm(I.out)} Take out stock</button>
-    ${!d?`<div style="margin-top:14px">${stockEmpty()}</div>`:stockList(list,true)||`<div class="card empty" style="margin-top:14px"><div class="big">📦</div><b>${f==='todo'?'Nothing to update in the master sheet':'No stock out'}</b></div>`}</main>`;
+    ${!d?stockEmpty(): f==='rooms'?`${stockRooms()}<button class="btn ghost" style="margin-top:6px" onclick="go('stock')">${sm(I.out)} Take out stock</button>`
+      : stockList(f==='todo'?todo:all,true)||`<div class="card empty" style="margin-top:14px"><div class="big">📦</div><b>${f==='todo'?'Nothing to update in the master sheet':'No stock in or out'}</b></div>`}</main>`;
 }
+setInterval(()=>{ if (S.auth && !S.locked && !document.hidden && !S.offline && onStock() && !document.querySelector('#sq') && document.activeElement!==document.querySelector('#stkq')) loadStock(); }, 60000);   // the master sheet may have changed
 const ALT_UNIT = u => /^kgs?$/i.test(u)?['Kg','Gm']:/^(gm|gms|g|grams?)$/i.test(u)?[u,'Kg']:/^(ltr|l|litre|liter)$/i.test(u)?[u,'ml']:/^ml$/i.test(u)?[u,'Ltr']:[u];
 const TO = (q,a,b) => { const f={kg:1000,kgs:1000,gm:1,gms:1,g:1,gram:1,grams:1,ltr:1000,l:1000,litre:1000,liter:1000,ml:1}; a=a.toLowerCase(); b=b.toLowerCase(); return a===b||!f[a]||!f[b] ? q : q*f[a]/f[b]; };
 function stockOutSheet(i){
@@ -1160,7 +1195,7 @@ function vDash(){
   const ri = Math.min(S.rep||0, Math.max(reps.length-1,0)), url = reps.length ? reps[ri].url : '';
   const repTabs = reps.length>1 ? `<div class="range">${reps.map((r,i)=>`<button class="${i===ri?'on':''}" onclick="S.rep=${i};render()">${esc(r.name)}</button>`).join('')}</div>` : '';
   const linkBtns = (cf.links||[]).map(l=>`<button class="btn ghost" style="margin-top:10px" onclick="openLink('${esc(l.url)}')">${sm(I.ext)} ${esc(l.name)}</button>`).join('');
-  const seg = adm ? `<div class="seg"><button class="${S.dashSeg==='report'?'on':''}" onclick="setDashSeg('report')">Reports</button><button class="${S.dashSeg==='team'?'on':''}" onclick="setDashSeg('team')">Team today</button>${S.home.stock?`<button class="${S.dashSeg==='stock'?'on':''}" onclick="setDashSeg('stock')">Stock Out${stockNew()?` <span class="nb">${stockNew()}</span>`:''}</button>`:''}</div>` : '';
+  const seg = adm ? `<div class="seg"><button class="${S.dashSeg==='report'?'on':''}" onclick="setDashSeg('report')">Reports</button><button class="${S.dashSeg==='team'?'on':''}" onclick="setDashSeg('team')">Team today</button>${S.home.stock?`<button class="${S.dashSeg==='stock'?'on':''}" onclick="setDashSeg('stock')">Stock${stockNew()?` <span class="nb">${stockNew()}</span>`:''}</button>`:''}</div>` : '';
   if (adm && S.dashSeg==='stock' && S.home.stock) return vStockAdmin(seg);
   if (!adm || S.dashSeg==='report') {
     const body = reportView(url ? reps[ri] : null);
@@ -1227,7 +1262,7 @@ const Demo = (()=>{
   const rooms={'yash@robust.demo':['Packing stock']}, mats=[['PM','Pouch 500 gm','','Pcs',1200,'Packing stock'],['PM','Packing Tape','','Roll',45,'Packing stock'],['RM','Rice Flour','RF-01','Kg',45,'RM-1'],['RM','Fish Oil','FO-02','Ltr',8,'RM-2']];
   let outs=[{id:'d1',at:Date.now()-26*36e5,t:'PM',r:'Packing stock',n:'Packing Tape',q:3,u:'Roll',as:'',why:'Dispatch',by:'Yash',e:'yash@robust.demo',m:true,c:false},{id:'d2',at:Date.now()-2*36e5,t:'RM',r:'RM-1',n:'Rice Flour',q:0.5,u:'Kg',as:'500 Gm',why:'',by:'Sonu',e:'sonu@robust.demo',m:false,c:false}];
   const sid=x=>x[0]+'|'+x[1]+'|'+x[5];
-  const stock=u=>{ const adm=u.role==='admin', rs=rooms[u.email]||[]; return JSON.parse(JSON.stringify({rooms:rs,admin:adm,errors:[],items:mats.filter(x=>adm||rs.includes(x[5])).map(x=>({k:sid(x),t:x[0],n:x[1],s:x[2],u:x[3],st:x[4],r:x[5],out:outs.filter(o=>!o.m&&!o.c&&o.n===x[1]).reduce((a,o)=>a+o.q,0)})),
+  const stock=u=>{ const adm=u.role==='admin', rs=rooms[u.email]||[]; return JSON.parse(JSON.stringify({rooms:rs,admin:adm,errors:[],all:adm?[{r:'Packing stock',name:'Yash',ok:true},{r:'RM-2',name:'Lakshman',ok:true},{r:'RM-1',name:'Sonu',ok:true},{r:'Finished Goods',name:'Babloo',ok:false}]:[],moves:[{at:Date.now()-5*36e5,h:true,t:'RM',n:'Fish Oil',d:'In',q:5,u:'Ltr',r:'RM-2',why:'Inward from supplier'},{at:Date.now()-30*36e5,h:true,t:'PM',n:'Pouch 500 gm',d:'Out',q:100,u:'Pcs',r:'Packing stock',why:'Dispatch'}].filter(x=>adm||rs.includes(x.r)),items:mats.filter(x=>adm||rs.includes(x[5])).map(x=>({k:sid(x),t:x[0],n:x[1],s:x[2],u:x[3],st:x[4],r:x[5],out:outs.filter(o=>!o.m&&!o.c&&o.n===x[1]).reduce((a,o)=>a+o.q,0)})),
     entries:outs.filter(o=>adm||rs.includes(o.r)).sort((a,z)=>z.at-a.at).map(o=>({...o,own:o.e===u.email}))})); };
   const home=u=>({user:u,today:t,stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'Payment received / credit OK?',options:['Yes'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead time to prepare stock (days)',type:'number'}]}},
     attendance:Object.assign({linked:true,state:'out',entries:[],firstIn:'',lastOut:'',hours:0},att[u.email]||{}),

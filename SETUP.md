@@ -124,4 +124,5 @@ Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?spee
    - **Material Sheets**: Type, Sheet Link, Tab, Room if the Rooms cell is empty, Active, Note
 2. Put its ID in `Config.gs` under `SHEETS` as `stock`.
 3. The master sheets are only read. A person sees the materials whose **Rooms** cell is their room.
-   After updating the master by hand, the admin taps **Updated in master** on that entry.
+   In / Out rows in the "Stock" tab of a master sheet show in the app too. An Out row with the same item and quantity
+   closes the app entry by itself; otherwise the admin taps **Updated in master** on that entry.
