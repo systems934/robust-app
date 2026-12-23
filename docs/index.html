@@ -505,6 +505,16 @@ function ring(p, color){ const r=19, c=2*Math.PI*r, off=c*(1-p/100);
   return `<svg class="ring" viewBox="0 0 46 46"><circle cx="23" cy="23" r="${r}" fill="none" stroke="#F1EAE1" stroke-width="5"/><circle cx="23" cy="23" r="${r}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${off}" transform="rotate(-90 23 23)" style="transition:stroke-dashoffset .8s"/><text x="23" y="27" text-anchor="middle" font-size="11" font-weight="700" fill="#222123">${p}%</text></svg>`; }
 function niceDate(d){ if(!d) return ''; const x=new Date(String(d).replace(' ','T')); if(isNaN(x)) return d; return x.toLocaleDateString('en-IN',{day:'numeric',month:'short'}) + (String(d).length>10 ? ', '+x.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}) : ''); }
 function niceTime(d){ const x=new Date(String(d).replace(' ','T')); return isNaN(x)?'':x.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}); }
+/* Deadline + live timer: "Late by 2 days 3 h" / "3 h 20 min left". A task with only a date is late after that day ends. */
+function dueAt(x){ const d=String(x.planned||x.due||x.day||''); if(!d) return 0; const t=new Date(d.replace(' ','T')+(d.length>10?'':'T23:59:59')); return isNaN(t)?0:t.getTime(); }
+function isLate(x){ const t=dueAt(x); return !!t && Date.now()>t; }
+function span(ms){ const m=Math.floor(Math.abs(ms)/6e4), h=Math.floor(m/60), d=Math.floor(h/24);
+  return d ? `${d} day${d>1?'s':''}${h%24?' '+(h%24)+' h':''}` : h ? `${h} h${m%60?' '+(m%60)+' min':''}` : `${Math.max(1,m)} min`; }
+function timerText(t){ const left=t-Date.now(); return left<0 ? 'Late by '+span(left) : span(left)+' left'; }
+function timerCls(t){ const left=t-Date.now(); return 'chip '+(left<0?'red':left<864e5?'amber':'green'); }
+function timer(x){ const t=dueAt(x); return t ? `<span class="${timerCls(t)}" data-due="${t}">${timerText(t)}</span>` : ''; }
+function dueChips(x){ const d=x.planned||x.due||x.day; return d ? `<span class="chip">Due ${esc(niceDate(d))}</span>${timer(x)}` : ''; }
+setInterval(()=>document.querySelectorAll('[data-due]').forEach(e=>{ const t=+e.dataset.due, a=timerText(t); if(e.textContent!==a){ e.textContent=a; e.className=timerCls(t); } }), 20000);
 function greet(){ const h=new Date().getHours(); return h<12?'Good morning':h<17?'Good afternoon':'Good evening'; }
 /* Location: use the first fix within 100 m; after 8 s take the best one so far */
 function getPos(){ return new Promise(res=>{ if(!navigator.geolocation) return res({});
@@ -754,9 +764,9 @@ function vHome(){
   const attPage = h.config.attendanceUrl ? `<button class="btn ghost" style="margin:10px 0 14px" onclick="openLink('${esc(h.config.attendanceUrl)}')">${sm(I.ext)} Open attendance page</button>` : '';
   const overdueDel = h.delegations.filter(d=>d.overdue);
   const next = [
-    ...overdueDel.map(d=>({t:d.task, m:`<span class="chip red">Overdue · ${niceDate(d.due)}</span>`, go:'tasks', c:['#FDE3D6','#C83C0A'], l:'!'})),
-    ...h.fms.slice(0,3).map(f=>({t:`${f.step} · ${f.customer}`, m:`<span class="chip ${f.delayed?'red':'brand'}">${f.delayed?'Delayed '+f.delayHrs+'h':'Due '+niceDate(f.planned)}</span><span>${esc(f.orderId)}</span>`, go:'fms', c:['#E2EEF0','#3F7279'], l:'FMS'})),
-    ...h.checklist.filter(c=>!c.done).slice(0,4).map(c=>({t:c.task, m:`<span class="chip ${c.overdue?'red':''}">${c.overdue?'Pending · '+niceDate(c.day):esc(c.freq)}</span>`, go:'checklist', c:['#EEEEDA','#5F6B22'], l:'✓'}))
+    ...overdueDel.map(d=>({t:d.task, m:dueChips(d), go:'tasks', c:['#FDE3D6','#C83C0A'], l:'!'})),
+    ...h.fms.slice(0,3).map(f=>({t:`${f.step} · ${f.customer}`, m:`${dueChips(f)}<span>${esc(f.orderId)}</span>`, go:'fms', c:['#E2EEF0','#3F7279'], l:'FMS'})),
+    ...h.checklist.filter(c=>!c.done).slice(0,4).map(c=>({t:c.task, m:dueChips(c), go:'checklist', c:['#EEEEDA','#5F6B22'], l:'✓'}))
   ];
   return `
   <header class="hdr"><div class="row">
@@ -849,7 +859,7 @@ function profileSheet(){
 function chkItem(x,i){
   return `<div class="item ${x.done?'done':''}" style="animation-delay:${Math.min(i,12)*25}ms">
       <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.auto?'<span class="chip">Auto by Check IN/OUT</span>':''}
-      ${x.done?`<span class="chip green">Done ${esc(x.doneAt)}</span>`:x.overdue?`<span class="chip red">Was due ${niceDate(x.day)}</span>`:`<span class="chip brand">By ${niceTime(x.planned)}</span>`}
+      ${x.done?`<span class="chip green">Done ${esc(x.doneAt)}</span>`:dueChips(x)}
       ${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div></div>
       ${x.done?`<div class="chk on">${I.tick}</div>`:x.auto?'':`<button class="btn sm donebtn" onclick="tickSheet('${esc(x.id)}')" aria-label="Done: ${esc(x.task)}">${sm(I.tick,16)} Done</button>`}</div>`;
 }
@@ -878,17 +888,17 @@ function delItem(x,i){
   return `<div class="item" style="animation-delay:${Math.min(i,12)*30}ms;align-items:flex-start">
       <div class="lead" style="background:${x.overdue?'#FDE3D6':'#F6E6D6'};color:${x.overdue?'#C83C0A':'#8F5A2C'}">${sm(I.task)}</div>
       <div class="body"><div class="t" style="white-space:pre-line">${esc(x.task)}</div>
-        <div class="m"><span class="chip ${x.overdue?'red':'amber'}">${x.overdue?'Overdue':'Due'} ${niceDate(x.due)}</span>${x.revisions?`<span class="chip">${x.revisions} date change${x.revisions>1?'s':''}</span>`:''}${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div>
+        <div class="m">${dueChips(x)}${x.revisions?`<span class="chip">${x.revisions} date change${x.revisions>1?'s':''}</span>`:''}${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div>
         <div class="acts"><button class="btn sm donebtn" onclick="doneTaskSheet('${esc(x.id)}')">${sm(I.tick,16)} Done</button><button class="btn sm plain" onclick="reviseSheet('${esc(x.id)}')">Change date</button></div></div></div>`;
 }
 /* Everything this person still has to do: given tasks + checklist + FMS steps, each saved to its own sheet */
 function openTasks(){
   const h=S.home;
-  return { del:h.delegations, chk:h.checklist.filter(c=>!c.done && !c.auto).sort((a,b)=>b.overdue-a.overdue), fms:h.fms };
+  return { del:[...h.delegations].sort((a,b)=>dueAt(a)-dueAt(b)), chk:h.checklist.filter(c=>!c.done && !c.auto).sort((a,b)=>dueAt(a)-dueAt(b)), fms:h.fms };       // most late first
 }
 function openCount(){ const o=openTasks(); return o.del.length+o.chk.length+o.fms.length; }
 function vTasks(){
-  const o=openTasks(), all=openCount(), late=o.del.filter(x=>x.overdue).length+o.chk.filter(x=>x.overdue).length+o.fms.filter(x=>x.delayed).length;
+  const o=openTasks(), all=openCount(), late=[...o.del,...o.chk,...o.fms].filter(isLate).length;
   const parts=[['del','Given to me',o.del,delItem],['chk','Checklist',o.chk,chkItem],['fms','FMS',o.fms,(f,i)=>fmsItem(f,i,false)]];
   const f=S.taskSeg||'all';
   const bar=`<div class="range">${[['all','All',all],...parts.map(x=>[x[0],x[1],x[2].length])].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.taskSeg='${x[0]}';render()">${x[1]} ${x[2]}</button>`).join('')}</div>`;
@@ -924,10 +934,10 @@ function assignSheet(){
 /* ---------- FMS (O2D) ---------- */
 function fmsItem(f,i,all){
   return `<div class="item" style="animation-delay:${i*30}ms;align-items:flex-start">
-    <div class="lead" style="background:${f.delayed?'#FDE3D6':'#E2EEF0'};color:${f.delayed?'#C83C0A':'#3F7279'}">${esc(f.stepCode)}</div>
+    <div class="lead" style="background:${isLate(f)?'#FDE3D6':'#E2EEF0'};color:${isLate(f)?'#C83C0A':'#3F7279'}">${esc(f.stepCode)}</div>
     <div class="body"><div class="t">${esc(f.step)}</div>
       <div class="m"><b style="color:var(--ink)">${esc(f.customer)}</b><span>${esc(f.orderId)}</span></div>
-      <div class="m"><span class="chip ${f.delayed?'red':'brand'}">${f.delayed?'Delayed '+f.delayHrs+'h':'By '+niceDate(f.planned)}</span>${f.zone?`<span>${esc(f.zone)}</span>`:''}${f.mode?`<span>· ${esc(f.mode)}</span>`:''}${all?`<span>· ${esc(f.doerName)}</span>`:''}</div>
+      <div class="m">${dueChips(f)}${f.zone?`<span>${esc(f.zone)}</span>`:''}${f.mode?`<span>· ${esc(f.mode)}</span>`:''}${all?`<span>· ${esc(f.doerName)}</span>`:''}</div>
       ${f.how?`<div class="m">${esc(f.how)}</div>`:''}
       ${(!all || isAdmin()) ? `<div class="acts"><button class="btn sm donebtn" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}')">${sm(I.tick,16)} Done</button></div>`:''}
     </div></div>`;
