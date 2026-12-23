@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23q';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23r';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -78,10 +78,10 @@ function api(action, payload, auth) {
 /** Several saves from one phone in one go (quick taps, or work done offline). Each answers on its own. */
 const EA_WRITES = ['eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
 const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut'].concat(EA_WRITES);
-/** Delegation tasks: the EA gives, changes and completes them. Admin can look and give a task. An employee sees and completes only the tasks that admin gave. */
+/** Delegation tasks: the EA gives, changes and completes them. Admin can look, give a task and delete one that admin gave. An employee sees and completes only the tasks that admin gave. */
 const EA_ACTIONS = EA_WRITES.concat(['doneDelegation', 'reviseDelegation', 'addDelegation']);
 function eaMay_(user, action) {
-  if (user.role === 'admin' ? action === 'eaAdd' : action === 'doneDelegation') return;      // doneDelegation_ checks whose task it is
+  if (user.role === 'admin' ? action === 'eaAdd' || action === 'eaDelete' : action === 'doneDelegation') return;      // doneDelegation_ and eaDelete_ check whose task it is
   if (!user.ea && (EA_ACTIONS.indexOf(action) >= 0 || (/^ea[A-Z]/.test(action) && user.role !== 'admin'))) throw new Error('Only the EA can do this');
 }
 function batch_(user, p) {
@@ -901,6 +901,7 @@ function eaDone_(u, p) {
 }
 function eaDelete_(u, p) {
   const x = eaRow_(u, p), sh = x.t.sheet;
+  if (!u.ea && !byAdmin_(x.d.by)) throw new Error('Only the EA can do this. Admin can delete only tasks given by admin.');
   // first the copy, then the row
   eaLog_(u, 'Deleted', x.d.id, x.d.name, x.d.task, x.d.due, '', eaNote_(p), JSON.stringify(x.t.head.map((h, i) => [h, x.row[i] instanceof Date ? { d: x.row[i].getTime() } : x.row[i]]).filter(z => z[0])));
   if (str_(sh.getRange(x.row._row, x.t.c('Task ID') + 1).getValue()) !== x.d.id) throw new Error('The sheet changed just now. Try again');

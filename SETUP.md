@@ -131,7 +131,7 @@ Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?spee
 ## Notifications
 
 - **FMS:** when a step is done, the doer of the next step is told ("Preeti has done PI Prepared for ORD-… Now you have to do …"). Doers come from the **Doer Emails** tab. If the answer of a step is "No", the next person is told only after it becomes "Yes".
-- **Delegation tasks:** the EA (`EA_EMAILS`) sees, gives, changes and completes all of them; admin can look and give. When **admin** gives a task, the employee gets a notification and sees it with a Done button. Tasks given by the EA are not shown or told to the employee.
+- **Delegation tasks:** the EA (`EA_EMAILS`) sees, gives, changes and completes all of them; admin can look, give, and delete tasks that admin gave. When **admin** gives a task, the employee gets a notification and sees it with a Done button. Tasks given by the EA are not shown or told to the employee.
 - **Every working day at 7:00 am** (`warmUp` timer): today's checklist tasks, waiting FMS steps, open tasks from admin, and what is pending from earlier days. Not on days without any checklist.
 - Work done in the app tells the next person at once. Work done in a sheet, form or Data Studio is noticed in about a minute while someone has the app open, else within 5 minutes (8 am to 10 pm, needs the `warmUp` timer).
 - **First time:** paste the new `Code.gs`, run **`warmUp`** once in the editor and allow the new permission ("connect to an external service"). Only then make the new deployment. That run remembers today's open work, so nobody gets old messages.
@@ -142,3 +142,7 @@ Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?spee
 
 People in `ADMIN_EMAILS` get a view-only company app: Overview, Team, FMS, Stock, Reports. It has no checklist,
 Check IN or "Done" buttons. If an admin also has tasks of their own, they are listed under their name in Team.
+
+## Laptop
+
+The same link and login. On a screen 1000 px or wider the app shows a side menu and wide pages; the PIN can be typed on the keyboard. In Chrome or Edge use the install icon in the address bar to get it as a window of its own.

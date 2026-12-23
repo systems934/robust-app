@@ -258,7 +258,7 @@ details.room[open]>summary{background:#F6E6D6}
 .selfie{display:block;width:150px;height:150px;object-fit:cover;border-radius:50%;margin:4px auto 18px;border:4px solid var(--brand-soft)}
 .btn.orange{background:#F45209;box-shadow:0 6px 16px rgba(244,82,9,.3)}
 .btn.plain{background:none;color:var(--muted);box-shadow:none;padding:9px 10px}
-.acts{display:flex;gap:6px;margin-top:10px}
+.acts{display:flex;gap:6px;margin-top:10px}.acts:empty{display:none}
 .note{margin-top:16px;font-size:13.5px;color:var(--muted);line-height:1.5;background:#FBF5EE;border-radius:14px;padding:12px}
 .opts{display:flex;gap:8px;flex-wrap:wrap}
 .opt{padding:11px 20px;border-radius:12px;border:1.5px solid var(--line);font-weight:600;background:#FFFCF8}
@@ -275,6 +275,41 @@ details.room[open]>summary{background:#F6E6D6}
 #rephost{position:absolute;display:none;z-index:2;min-height:0}
 .report iframe{width:100%;height:100%;border:0}
 .demo-note a{color:var(--brand2);font-weight:600}
+/* ================= LAPTOP: same link and login, side menu and wide pages. The phone layout above is untouched. ================= */
+@media (min-width:1000px){
+  #app{max-width:none;padding-left:228px}
+  #app:has(>.login){padding-left:0}
+  .tabbar{left:0;top:0;bottom:0;transform:none;width:228px;max-width:none;flex-direction:column;gap:4px;padding:104px 14px 20px;background:#222123 url(brand/robust-logo-light.png) no-repeat 26px 34px / 132px auto;border:0;backdrop-filter:none;-webkit-backdrop-filter:none}
+  .tabbar button{flex:none;flex-direction:row;gap:14px;padding:13px 14px;font-size:15px;border-radius:12px;color:#C9C2BA}
+  .tabbar button:hover{background:rgba(255,255,255,.07);color:#fff}
+  .tabbar button.on{background:var(--accent);color:#fff}.tabbar button.on svg{transform:none}
+  .tabbar .badge{position:static;order:3;margin-left:auto;border:0;min-width:22px;height:20px;font-size:11.5px}.tabbar button.on .badge{background:#fff;color:var(--accent)}
+  .hdr{border-radius:0;padding:26px 36px 70px}.hdr.slim{padding-bottom:22px}
+  .hdr>*{max-width:1240px;margin-left:auto;margin-right:auto}
+  .hdr .rmark{display:none}.hdr .hi h1,.hdr.slim h1{font-size:25px}
+  .seg{max-width:1240px}.seg button{cursor:pointer}
+  .page{max-width:1312px;margin:0 auto;padding:18px 36px 48px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;align-content:start}
+  .page.lift{margin-top:-70px}
+  .page>*{grid-column:1/-1;min-width:0}
+  .page>.item,.page>details.room,.page>.mis{grid-column:auto}
+  #ealist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}#ealist>*{grid-column:1/-1}#ealist>.item{grid-column:auto}
+  .kpis{grid-template-columns:repeat(3,1fr)}
+  .hdr{background-position:right -128px top -74px}
+  .page>.btn,.page>.instbar{width:auto;justify-self:start;padding-left:28px;padding-right:28px}
+  .report{height:calc(100vh - 210px)}
+  .fab{right:36px;bottom:32px}
+  .item,.kpi,.stat,.btn,.menuitem{transition:box-shadow .15s,transform .1s}
+  .btn:hover{filter:brightness(1.05)}.lnk:hover,.steps button:hover,.wbar:hover,.menuitem:hover,.nrow:hover{background:#FBF5EE}
+  /* the sheet from below becomes a window in the middle */
+  .bsheet{left:50%;top:50%;bottom:auto;max-width:560px;border-radius:22px;padding:26px 28px;transform:translate(-50%,-46%);opacity:0;visibility:hidden;transition:transform .2s,opacity .2s,visibility .2s;max-height:86vh}
+  .bsheet.show{transform:translate(-50%,-50%);opacity:1;visibility:visible}
+  .grab{display:none}
+  .login{align-items:center}.login .top{flex:none;padding:9vh 0 34px}.login .sheet{width:440px;border-radius:24px;padding:30px}
+  .pinwrap{max-width:none;align-items:center;justify-content:center}.pintop{flex:none}.pad{width:340px;padding:10px 34px}
+  #notepop{left:auto;right:28px;width:380px;top:20px}
+  #newver{left:auto;right:28px;bottom:28px;width:380px}
+}
+@media (min-width:1500px){.page{grid-template-columns:repeat(3,minmax(0,1fr))}.kpis{grid-template-columns:repeat(6,1fr)}}
 </style>
 </head>
 <body>
@@ -650,7 +685,7 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); instal
 window.addEventListener('appinstalled', () => { installEvt = null; paintInstall(); toast('App installed ✓ Open it from your home screen', 'ok'); });
 function installBar(){
   if (isStandalone()) return '';
-  if (installEvt) return `<button type="button" class="instbar" onclick="doInstall()">📲 Install ROBUST app on this phone</button>`;
+  if (installEvt) return `<button type="button" class="instbar" onclick="doInstall()">📲 ${isWide()?'Install ROBUST on this laptop':'Install ROBUST app on this phone'}</button>`;
   if (isIOS()) return `<button type="button" class="instbar" onclick="iosHelp()">📲 Add ROBUST to your Home Screen</button>`;
   return '';
 }
@@ -748,6 +783,16 @@ async function logout(force){
   Object.assign(S,{auth:null,tab:'home',home:null,dash:null,board:null,stock:null,stkQ:'',hq:'',hy:'',hres:null,who:'',per:null,empQ:'',ea:null,eaWork:null,taskTab:'',eaF:'',eaQ:'',eaP:'',locked:false});
   showLogin('email', last);
 }
+
+const isWide = () => matchMedia('(min-width:1000px)').matches;
+/* Laptop keyboard: digits for the PIN, Enter for the main button, Esc closes a window */
+document.addEventListener('keydown', e=>{
+  if (e.ctrlKey||e.metaKey||e.altKey) return;
+  const pad=document.querySelector('.pad'), k=e.key;
+  if (pad && !(S.home && $('#bsheet') && $('#bsheet').classList.contains('show'))) { const b=pad.querySelector(`[data-k="${/^\d$/.test(k)?k:k==='Backspace'?'del':'x'}"]`); if (b) { e.preventDefault(); if (!e.repeat) b.click(); } return; }
+  if (k==='Escape' && $('#bsheet') && $('#bsheet').classList.contains('show')) return closeSheet();
+  if (k==='Enter' && e.target.tagName==='INPUT' && !e.target.closest('form')) { const b=e.target.closest('.login') ? $('#lbtn') : e.target.closest('#bsheet') ? $('#go') : null; if (b && !b.disabled) { e.preventDefault(); b.click(); } }
+});
 
 /* ================= RENDER ================= */
 function isAdmin(){ return S.home && S.home.user.role==='admin'; }
@@ -1094,7 +1139,7 @@ function eaItem(x){
   return `<div class="item ea" style="align-items:flex-start"><div class="lead" style="background:${bg};color:${fg}">${initials(x.name)}</div><div class="body"><div class="muted" style="font-size:13px;font-weight:600">${esc(x.name)}</div><div class="t" style="white-space:pre-line">${esc(x.task)}</div>
     <div class="m">${x.done?(x.doneOn?plannedDone(x.due,x.doneOn):`<span class="chip">Due ${esc(niceDate(x.due))}</span><span class="chip green">Completed</span>`):dueChips({due:x.due})}${x.revisions?`<span class="chip amber">Revised ${x.revisions} time${x.revisions>1?'s':''}</span>`:''}${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div>
     ${eaDates(x)}${x.by?`<div class="m">${byChip(x.by,eaData().me)}</div>`:''}${x.remark?`<div style="font-size:13.5px;margin-top:6px"><b>Remark:</b> ${esc(x.remark)}</div>`:''}
-    <div class="acts">${x.done||!eaEdit()?'':`<button class="btn sm" onclick="eaRevise('${esc(x.id)}')">Revise date</button>`}${eaEdit()||(x.hist||[]).length?`<button class="btn sm plain" onclick="eaMore('${esc(x.id)}')">${eaEdit()?'More options':'History'}</button>`:''}</div></div></div>`;
+    <div class="acts">${x.done||!eaEdit()?'':`<button class="btn sm" onclick="eaRevise('${esc(x.id)}')">Revise date</button>`}${eaEdit()||(x.hist||[]).length?`<button class="btn sm plain" onclick="eaMore('${esc(x.id)}')">${eaEdit()?'More options':'History'}</button>`:''}${canDel(x)?`<button class="btn sm plain" style="color:var(--red,#c0392b)" onclick="eaDelete('${esc(x.id)}')">Delete</button>`:''}</div></div></div>`;
 }
 function eaList(){
   const d=eaData(); if (!d) return S.eaErr?`<div class="card empty"><b>${esc(S.eaErr)}</b></div>`:'<div class="skel" style="height:110px;margin-bottom:10px"></div>'.repeat(3);
@@ -1117,7 +1162,7 @@ function eaBar(){
 }
 function eaMain(){
   const d=eaData(), names=[...new Set([...(d?d.people.map(n=>n.trim()):[]),...(d?d.tasks.map(x=>x.name.trim()):[])])].sort();
-  return `<button class="btn" onclick="eaGive()">${sm(I.plus)} Give a task</button>${eaEdit()?'':'<div class="muted" style="font-size:13px;margin-top:8px">The EA changes dates and marks tasks completed.</div>'}
+  return `<button class="btn" onclick="eaGive()">${sm(I.plus)} Give a task</button>${eaEdit()?'':'<div class="muted" style="font-size:13px;margin-top:8px">You can delete tasks given by admin. The EA changes dates and everything else.</div>'}
     <div style="display:flex;gap:8px;margin:12px 0"><div class="field" style="flex:1.4;margin:0;min-width:0"><input id="eaq" type="search" aria-label="Search task" placeholder="Search task" value="${esc(S.eaQ||'')}" oninput="S.eaQ=this.value;document.querySelector('#ealist').innerHTML=eaList()"></div>
     <div class="field" style="flex:1;margin:0;min-width:0"><select aria-label="Person" onchange="S.eaP=this.value;render()"><option value="">Everyone</option>${names.map(n=>`<option ${n===S.eaP?'selected':''}>${esc(n)}</option>`).join('')}</select></div></div>
     <div id="ealist">${eaList()}</div>`;
@@ -1163,6 +1208,7 @@ function eaRemark(id){
   $('#go').onclick=e=>eaDo(e.currentTarget,'eaRemark',{taskId:id,remark:$('#er').value},'Remark saved');
 }
 function eaDoneSheet(id){ const x=eaGet(id); sheet(`<h3>Mark completed?</h3>${eaTop(x)}<button class="btn" id="go">${sm(I.tick)} Mark completed</button>`); $('#go').onclick=e=>eaDo(e.currentTarget,'eaDone',{taskId:id},'Task completed'); }
+const canDel = x => !eaEdit() && isAdmin() && !/shifted/i.test(x.status||'') && /^Admin \(|\(Admin\)$/.test(x.by||'');      // admin deletes only what admin gave
 function eaDelete(id){
   const x=eaGet(id);
   sheet(`<h3>Delete this task?</h3>${eaTop(x)}<p class="sub">It is removed from the Delegation Sheet. You can bring it back from <b>Deleted</b>.</p>${eaRem('Reason (if any)')}<button class="btn" id="go" style="background:var(--red)">Delete task</button><button class="btn plain" onclick="closeSheet()">Keep task</button>`);
@@ -1731,7 +1777,7 @@ const Demo = (()=>{
       case 'punch': { const x=att[u.email]||(att[u.email]={state:'out',entries:[],firstIn:'',lastOut:'',hours:0}); if(p.type==='IN'){x.state='in'; if(!x.firstIn)x.firstIn=hm();} else {x.state='out'; x.lastOut=hm(); x.hours=7.9;} x.entries.push({type:p.type,time:hm()}); return ok(home(u)); }
       case 'tickChecklist': { const c=chk.find(x=>x.id===p.taskId); c.done=true; c.doneAt=hm(); c.doneOn=t+' '+hm(); return ok(home(u)); }
       case 'eaTasks': case 'eaAdd': case 'eaRevise': case 'eaDoer': case 'eaRemark': case 'eaDone': case 'eaDelete': case 'eaRestore': {
-        const me=u.role==='admin'?u.name+' (Admin)':u.name; if (!u.ea && (u.role!=='admin'||!/^ea(Tasks|Add)$/.test(action))) return {ok:false,error:'Only the EA can do this'};
+        const me=u.role==='admin'?u.name+' (Admin)':u.name; if (!u.ea && (u.role!=='admin'||!(/^ea(Tasks|Add)$/.test(action)||(action==='eaDelete'&&/\(Admin\)$/.test((dels.find(x=>x.id===p.taskId)||{}).by||''))))) return {ok:false,error:'Only the EA can do this'};
         const G=Demo.gone||(Demo.gone=[]), d=dels.find(x=>x.id===p.taskId), log=(x,act,old,nw)=>(x.hist=x.hist||[]).push({at:t+' '+hm(),act,old:old||'',now:nw||'',note:p.remark||'',by:me}), rm=x=>{ if(p.remark) x.remark=p.remark; };
         if (action==='eaAdd') { const x={id:p.id||Math.random().toString(36).slice(2,9),name:p.name,task:p.task,due:p.date,first:p.date,by:me,revisions:0,status:'Pending'}; rm(x); log(x,'Given'); dels.push(x); const to=Object.values(people).find(z=>z.delName===p.name); if (u.role==='admin'&&to&&to!==u) tell(to.email,'d','New task from '+me,p.task+' · Due '+p.date); }
         if (action==='eaRevise') { log(d,'Date changed',d.due,p.date); d.first=d.first||d.due; if(!d.r1) d.r1=p.date; else d.r2=p.date; d.due=p.date; d.revisions++; rm(d); }
@@ -1762,7 +1808,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v35';                                          // same number as CACHE in sw.js
+const APP_V = 'v36';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
