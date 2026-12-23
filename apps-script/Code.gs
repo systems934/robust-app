@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23h';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23i';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -36,7 +36,7 @@ function doPost(e) {
 }
 
 const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockCancel', 'stockMaster'];
-const ADMIN_ACTIONS = ['dashboard', 'fmsBoard', 'stockMaster'];  // the Data Studio report itself is for everyone
+const ADMIN_ACTIONS = ['dashboard', 'person', 'fmsBoard', 'stockMaster'];  // the Data Studio report itself is for everyone
 
 function api(action, payload, auth) {
   try {
@@ -103,6 +103,8 @@ const ACTIONS = {
   addDelegation: addDelegation_,
   fmsDone: fmsDone_,
   stock: (u, p) => { FRESH_ = !!p.fresh; return stock_(u); },
+  stockFind: stockFind2_,
+  person: person_,
   stockOut: stockOut_,
   stockCancel: stockCancel_,
   stockMaster: stockMaster_,
@@ -185,7 +187,7 @@ function forget_(key, name) { delete TABLES_[key + '|' + name]; }
 const SNAP_SECONDS = 360;
 let FRESH_ = false, NO_HOME_ = false, QUICK_ = false;
 const KEEP_SECONDS = 21600;            // an older picture is still kept this long, so nobody has to wait for a sheet
-const SNAP_AGE = { att: 60, del: 60, dash: 120, attset: 3600, stk: 60, stl: 20 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
+const SNAP_AGE = { att: 60, del: 60, als: 600, sth: 120, dash: 120, attset: 3600, stk: 60, stl: 20 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
 function snapAge_(name) { return (SNAP_AGE[name] || SNAP_SECONDS) * 1000; }
 const MEM_ = {};
 function cache_() { return CacheService.getScriptCache(); }
@@ -195,7 +197,7 @@ function mine_(name) { const k = 'bl_' + name; if (cache_().get(k)) return false
 function looked_(name) { return !!cache_().get('lc_' + name); }
 function look_(name) { cache_().put('lc_' + name, '1', 25); }
 function snap_(name, build, changed) {
-  const k = 'sn_' + name + '_' + today_();
+  const k = 'sp_' + name + '_' + today_();
   if (MEM_[k] && !changed) return MEM_[k].data;
   if (!FRESH_) {
     const c = MEM_[k] || snapGet_(k);
@@ -211,7 +213,7 @@ function snap_(name, build, changed) {
 function snapPreload_(names) {
   if (FRESH_) return;
   try {
-    const day = today_(), ks = names.map(n => 'sn_' + n + '_' + day), metas = cache_().getAll(ks), want = [];
+    const day = today_(), ks = names.map(n => 'sp_' + n + '_' + day), metas = cache_().getAll(ks), want = [];
     const ok = ks.map((k, i) => { const m = metas[k] && !MEM_[k] ? JSON.parse(metas[k]) : null; return m && (QUICK_ || Date.now() - m.at < snapAge_(names[i])) ? m : null; });
     ok.forEach(m => { if (m) for (let i = 0; i < m.n; i++) want.push(m.id + i); });
     const got = want.length ? cache_().getAll(want) : {};
@@ -241,7 +243,7 @@ function snapPut_(k, x) {
 }
 /** After a save: keep the changed snapshot for everyone (keep=true), or read that sheet again next time */
 function snapSaved_(name, keep) {
-  const k = 'sn_' + name + '_' + today_();
+  const k = 'sp_' + name + '_' + today_();
   cache_().put('snv_' + name, Utilities.getUuid(), 21600);
   cache_().remove('lc_' + name);
   if (keep && MEM_[k]) snapPut_(k, MEM_[k]);
@@ -262,8 +264,8 @@ function speedText_() {
   cache_().put('speed_v1', 'Measuring now. Open this again in one minute.', 60);
   const out = ['Version ' + APP_VERSION], step = (n, f) => { const t = Date.now(); let e = ''; try { f(); } catch (x) { e = ' (error)'; } out.push(n + ': ' + ((Date.now() - t) / 1000).toFixed(1) + ' s' + e); };
   const names = ['att', 'attset', 'chk', 'del', 'fms'], day = today_();
-  const have = cache_().getAll(names.map(n => 'sn_' + n + '_' + day));
-  out.push('Ready pictures: ' + (names.filter(n => have['sn_' + n + '_' + day]).join(', ') || 'none'));
+  const have = cache_().getAll(names.map(n => 'sp_' + n + '_' + day));
+  out.push('Ready pictures: ' + (names.filter(n => have['sp_' + n + '_' + day]).join(', ') || 'none'));
   QUICK_ = true;
   step('Quick answer (what a phone waits for)', () => { directory_(); snapPreload_(names); chkSnap_(); fmsSnap_(); delOpen_(); attSettings_(); attToday_(); });
   QUICK_ = false;
@@ -285,7 +287,28 @@ function testSpeed() {
 
 // ---------------- People directory (email -> person) ----------------
 let DIR_ = null;
-const DIR_CACHE_ = 'dir_v2';
+const DIR_CACHE_ = 'dir_v3';
+/**
+ * One person with two emails: tab "Same Person" of the Stock Out sheet (Name, Main Email, Other Email).
+ * Every email read from a sheet, or used to log in, is changed to the main one, so all work shows in both logins.
+ * An admin email is never joined to another one this way.
+ */
+let ALIAS_ = null;
+function main_(email) {
+  const e = low_(email); if (!e || !stockOn_()) return e;
+  if (!ALIAS_) ALIAS_ = snap_('als', () => {
+    const o = {}, adm = (CONFIG.ADMIN_EMAILS || []).map(low_);
+    try {
+      const sh = book_('stock').getSheetByName('Same Person'); if (!sh) return o;
+      sh.getDataRange().getValues().slice(1).forEach(r => {
+        const a = low_(r[1]), b = low_(r[2]);
+        if (a.indexOf('@') > 0 && b.indexOf('@') > 0 && a !== b && adm.indexOf(a) < 0 && adm.indexOf(b) < 0) o[b] = a;
+      });
+    } catch (x) {}
+    return o;
+  });
+  return Object.prototype.hasOwnProperty.call(ALIAS_, e) ? ALIAS_[e] : e;
+}
 function directory_() {
   if (DIR_) return DIR_;
   // Speed: who-is-who is read again every 10 minutes, by a background request; a quick answer uses the list it has (max 1 hour old)
@@ -295,7 +318,7 @@ function directory_() {
   } catch (e) {}
   const dir = {};
   const put = (email, data) => {
-    const e = low_(email); if (!e || e.indexOf('@') < 0) return;
+    const e = main_(email); if (!e || e.indexOf('@') < 0) return;
     const p = dir[e] || (dir[e] = { email: e });
     Object.keys(data).forEach(k => { if (data[k] && !p[k]) p[k] = data[k]; });
   };
@@ -364,7 +387,7 @@ function masterPeople_() {
   return out;
 }
 function profile_(email) {
-  const p = directory_().byEmail[low_(email)];
+  const p = directory_().byEmail[main_(email)];
   if (!p) return null;
   return { email: p.email, name: p.attName || p.chkName || p.name || p.email.split('@')[0], dept: p.dept, role: p.role, attId: p.attId || '', delName: p.delName || '',
     inSheets: !!p.sheet, appUser: !!p.appUser, chkName: str_(p.chkName) };
@@ -378,7 +401,7 @@ function newUsersOk_(email) {
 function newUser_(email) {
   return { email: low_(email), name: '', dept: '', role: 'staff', attId: '', delName: '', inSheets: false, appUser: false, isNew: true };
 }
-function isBlocked_(email) { return !!directory_().blocked[low_(email)]; }
+function isBlocked_(email) { return !!directory_().blocked[low_(email)] || !!directory_().blocked[main_(email)]; }
 function appUsersTab_(create) {
   const b = book_(CONFIG.APP_USERS_SHEET || 'checklist');
   let s = b.getSheetByName('App Users');
@@ -598,7 +621,7 @@ function chkHead_() {
     freq: c('Freq'), task: c('Task'), planned: c('Planned'), actual: c('Actual'), status: c('Status'), email: c('Email') } };
   return TABLES_._chk;
 }
-function chkEmail_(c, r) { return low_((c.email >= 0 && r[c.email]) || r[c.acc]); }
+function chkEmail_(c, r) { return main_((c.email >= 0 && r[c.email]) || r[c.acc]); }
 /** Master rows planned from..to only (the tab holds thousands of future tasks). Reads the Planned column, then just those rows. */
 function chkRows_(from, to) {
   const m = chkHead_(), out = [], runs = [], old = TABLES_._chkRows;
@@ -631,7 +654,8 @@ function chkSnap_() {
     if (!con) count();
     const key = today_(), from = day_(new Date(Date.now() - (CONFIG.CHECKLIST_PENDING_DAYS || 365) * 864e5)), c = chkHead_().c;
     return { last: n, rows: chkRows_(from, key).map(r => ({ e: chkEmail_(c, r), id: str_(r[c.id]), t: str_(r[c.task]), f: freqName_(r[c.freq]), p: dt_(r[c.planned]), d: day_(r[c.planned]),
-      a: str_(r[c.actual]) ? hm_(r[c.actual]) || '-' : '' })).filter(x => x.d === key || !x.a) };
+      a: str_(r[c.actual]) ? hm_(r[c.actual]) || '-' : '', b: str_(r[c.actual]) ? dt_(r[c.actual]) : '' }))
+      .filter(x => x.d === key || !x.a || x.b.slice(0, 10) === key) };
   };
   let s = snap_('chk', build);
   if (!con && (QUICK_ || (!FRESH_ && looked_('chk')))) { CHK_LIVE_ = s.rows; return CHK_LIVE_; }
@@ -639,8 +663,8 @@ function chkSnap_() {
   if (n < s.last) s = snap_('chk', build, true);              // rows were deleted: read again
   if (n > s.last) {
     const done = {};
-    con.getRange(1, 1, n, 2).getValues().forEach(r => { const id = str_(r[0]); if (id && !done[id]) done[id] = hm_(r[1]) || '-'; });
-    s.rows.forEach(x => { if (!x.a && done[x.id]) x.a = done[x.id]; });
+    con.getRange(1, 1, n, 2).getValues().forEach(r => { const id = str_(r[0]); if (id && !done[id]) done[id] = { a: hm_(r[1]) || '-', b: dt_(r[1]) }; });
+    s.rows.forEach(x => { if (!x.a && done[x.id]) { x.a = done[x.id].a; x.b = done[x.id].b; } });
     s.last = n; snapSaved_('chk', true);
   }
   look_('chk');
@@ -653,8 +677,8 @@ function checklistFor_(u, now) {
     if (x.e !== u.email) return;
     // Attendance tasks are ticked by the Check IN / OUT button: show today's, marked "auto"; skip older ones
     const auto = hideAtt && isAttTask_(x.t), done = !!x.a;
-    if (x.d < key && (auto || done)) return;
-    out.push({ id: x.id, task: x.t, freq: x.f, planned: x.p, day: x.d, done: done, doneAt: x.a === '-' ? '' : x.a, overdue: !done && x.d < key, auto: auto });
+    if (x.d < key && (auto || (done && str_(x.b).slice(0, 10) !== key))) return;      // an old task done today stays till the day ends
+    out.push({ id: x.id, task: x.t, freq: x.f, planned: x.p, day: x.d, done: done, doneAt: x.a === '-' ? '' : x.a, doneOn: x.b || '', overdue: !done && x.d < key, auto: auto });
   });
   return out.sort((a, b) => (a.done - b.done) || (a.planned < b.planned ? -1 : 1));
 }
@@ -671,7 +695,7 @@ function chkFind_(taskId) {
 function markChecklist_(taskId, when) {
   const list = chkSnap_(), id = /^\d+$/.test(str_(taskId)) ? Number(taskId) : str_(taskId);
   tab_('checklist', 'Consolidated').appendRow([id, when]);   // "Actual", "Task Status" and Data Studio follow from this row
-  list.forEach(r => { if (r.id === str_(taskId) && !r.a) r.a = p2_(when.getHours()) + ':' + p2_(when.getMinutes()); });
+  list.forEach(r => { if (r.id === str_(taskId) && !r.a) { r.a = p2_(when.getHours()) + ':' + p2_(when.getMinutes()); r.b = dt_(when); } });
   snapSaved_('chk', true);                                 
 }
 function tickChecklist_(u, p) {
@@ -768,7 +792,7 @@ function fmsModel_() {
     const name = str_(r2[c - 1]) || code;
     const d = doers.rows.find(r => same_(r[doers.c('Step Name')], name)) || [];
     steps.push({ code: code.toUpperCase(), name: name, how: str_(r4[c - 1]), planned: c - 1, actual: c,
-      doerEmail: low_(d[doers.c('Doer Email')]), doerName: str_(d[doers.c('Doer Name')]) });
+      doerEmail: main_(d[doers.c('Doer Email')]), doerName: str_(d[doers.c('Doer Name')]) });
   });
   const C = { id: col('Unique'), cust: col('Customer'), terms: col('Payment'), zone: col('Delivery Zone'), cdd: col('Committed'), mode: col('Dispatch Mode'), ts: 0 };
   // The tab has many empty prepared rows: read only down to the last order
@@ -871,7 +895,7 @@ function dashAll_(u, ranges) {
   const out = { mis: {}, span: {} };
   names.forEach(k => {
     const d = dashboard_(u, ranges[k]);
-    out.mis[k] = d.mis; out.span[k] = { from: d.from, to: d.to };
+    out.mis[k] = d.mis; out.span[k] = { from: d.from, to: d.to, days: d.days };
     delete d.mis; out.base = d;
   });
   Object.assign(out.base, overview_());
@@ -891,24 +915,28 @@ function overview_() {
   const days = {}, from = new Date(); from.setDate(from.getDate() - 6);
   for (let i = 0; i < 7; i++) { const d = new Date(from); d.setDate(d.getDate() + i); days[day_(d)] = { d: day_(d), p: 0, n: 0 }; }
   const c = chkHead_().c, first = Object.keys(days).sort()[0], month = dashRanges_().month.from;
+  const log = [];                                             // checklist of the last 7 days: planned and actual date of every task
   let chk = 0, del = 0, fms = 0;
   chkRows_(first < month ? first : month, t).forEach(r => {
     const pd = days[day_(r[c.planned])], ac = r[c.actual], done = !!str_(ac);
+    const today = done && day_(ac) === t;
     if (pd) { pd.p++; if (done) pd.n++; }
-    if (done && day_(ac) === t) { chk++; feed.push({ h: hm_(ac), n: nameOf(chkEmail_(c, r)), k: 'c', t: str_(r[c.task]) }); }
+    if (pd || today) log.push({ n: nameOf(chkEmail_(c, r)), t: str_(r[c.task]), p: dt_(r[c.planned]), a: done ? dt_(ac) : '' });
+    if (today) { chk++; feed.push({ h: hm_(ac), n: nameOf(chkEmail_(c, r)), k: 'c', t: str_(r[c.task]), p: dt_(r[c.planned]), a: dt_(ac) }); }
   });
   const fm = fmsModel_();
   fm.orders.forEach(r => fm.steps.forEach(s => {
     const ac = asDate_(r[s.actual]); if (!ac || day_(ac) !== t) return;
-    fms++; feed.push({ h: hm_(ac), n: s.doerEmail && D.byEmail[s.doerEmail] ? nameOf(s.doerEmail) : s.doerName, k: 'f', t: s.name + ' · ' + str_(r[fm.C.cust]) });
+    fms++; feed.push({ p: dt_(asDate_(r[s.planned])), a: dt_(ac), h: hm_(ac), n: s.doerEmail && D.byEmail[s.doerEmail] ? nameOf(s.doerEmail) : s.doerName, k: 'f', t: s.name + ' · ' + str_(r[fm.C.cust]) });
   }));
   const dt = table_('delegation', 'Master'), cOn = dt.c('Completed On');
   if (cOn >= 0) dt.rows.forEach(r => {
     if (low_(r[dt.c('Status')]) !== 'completed' || day_(r[cOn]) !== t) return;
-    del++; feed.push({ h: hm_(r[cOn]), n: delName(r[dt.c('Name')]), k: 'd', t: str_(r[dt.c('Task')]).slice(0, 200) });
+    del++; feed.push({ p: day_(r[dt.c('Latest Revision')] || r[dt.c('First Date')]), a: dt_(asDate_(r[cOn])), h: hm_(r[cOn]), n: delName(r[dt.c('Name')]), k: 'd', t: str_(r[dt.c('Task')]).slice(0, 200) });
   });
   return {
     work: Object.keys(people).map(k => people[k]),
+    log: log.sort((a, b) => a.p < b.p ? 1 : -1).slice(0, 1200),
     trend: Object.keys(days).sort().map(k => days[k]),
     did: { chk: chk, del: del, fms: fms, feed: feed.sort((a, b) => a.h < b.h ? 1 : -1).slice(0, 60) }
   };
@@ -976,6 +1004,7 @@ function dashboard_(u, p) {
   Object.keys(firstIns).forEach(k => { const f = firstIns[k]; const m = P(f.id, f.name); m.att.p++; if (f.tm > set.lateAfter) m.att.l++; });
 
   return {
+    days: Object.keys(Object.keys(firstIns).reduce((o, k) => { o[k.split('|').pop()] = 1; return o; }, {})).length,      // working days: at least one person came
     from: from, to: to, today: t, lateAfter: set.lateAfter,
     attendance: attRows,
     checklist: { due: due, done: done },
@@ -1016,7 +1045,7 @@ function stockBase_() {
     try {
       const a = table_('stock', 'Room Admins'), no = v => ['no', 'n', 'false'].indexOf(low_(v)) >= 0;
       a.rows.forEach(r => {
-        const e = low_(r[a.c('Email')]), room = str_(r[a.c('Room')]);
+        const e = main_(r[a.c('Email')]), room = str_(r[a.c('Room')]);
         if (!room || no(r[a.c('Active')])) return;
         out.rooms.push({ r: room, name: str_(r[a.c('Name')]), ok: e.indexOf('@') > 0 });
         if (e.indexOf('@') > 0) out.admins.push({ e: e, room: room, name: str_(r[a.c('Name')]) });
@@ -1045,13 +1074,13 @@ function stockBase_() {
   });
 }
 /** In / Out rows that MIS writes in the "Stock" tab of a master sheet (last 60 days) */
-function masterMoves_(sh, type, items) {
+function masterMoves_(sh, type, items, all) {
   if (!sh || sh.getLastRow() < 2) return [];
   const rg = sh.getDataRange(), v = rg.getValues(), shown = rg.getDisplayValues(), h = v.slice(0, 10).findIndex(x => x.some(y => low_(y) === 'item name'));
   if (h < 0) return [];
   const c = n => v[h].findIndex(y => low_(y).indexOf(n) === 0), cD = c('date'), cH = c('time'), cN = c('item name'), cU = c('unit'), cT = c('type'), cQ = c('quantity'), cR = c('remarks');
   if (cD < 0 || cT < 0 || cQ < 0) return [];
-  const room = {}, from = Date.now() - 60 * 864e5, out = [];
+  const room = {}, from = all ? 0 : Date.now() - 60 * 864e5, out = [];
   items.forEach(x => { room[low_(x.n)] = x; });
   for (let i = h + 1; i < v.length; i++) {
     const n = str_(v[i][cN]), d = low_(v[i][cT]), day = asDate_(v[i][cD]), q = Number(v[i][cQ]), it = room[low_(n)];
@@ -1062,7 +1091,7 @@ function masterMoves_(sh, type, items) {
     if (at.getTime() < from) continue;
     out.push({ at: at.getTime(), h: !!t, t: type, n: n, d: d === 'in' ? 'In' : 'Out', q: q, u: str_(v[i][cU]) || (it ? it.u : ''), r: it ? it.r : '', why: cR < 0 ? '' : str_(v[i][cR]).slice(0, 160) });
   }
-  return out.slice(-600);
+  return all ? out : out.slice(-600);
 }
 /**
  * Finds each app entry in the master's own Out rows: same item, same quantity, written at the same time or up to 15 days later.
@@ -1087,7 +1116,7 @@ function stockTab_() { return tab_('stock', 'Stock Out'); }
 function stockRow_(r) {
   const at = asDate_(r[STK_.at]);
   return { id: str_(r[STK_.id]), at: at ? at.getTime() : 0, t: str_(r[STK_.type]), r: str_(r[STK_.room]), n: str_(r[STK_.item]), q: Number(r[STK_.q]) || 0, u: str_(r[STK_.unit]),
-    as: str_(r[STK_.as]), why: str_(r[STK_.why]), by: str_(r[STK_.by]), e: low_(r[STK_.email]), m: low_(r[STK_.master]) === 'yes', no: low_(r[STK_.master]) === 'no', c: low_(r[STK_.cancel]) === 'yes' };
+    as: str_(r[STK_.as]), why: str_(r[STK_.why]), by: str_(r[STK_.by]), e: main_(r[STK_.email]), m: low_(r[STK_.master]) === 'yes', no: low_(r[STK_.master]) === 'no', c: low_(r[STK_.cancel]) === 'yes' };
 }
 /** Entries of the last 60 days, and older ones that are not in the master yet */
 function stockLog_() {
@@ -1095,6 +1124,68 @@ function stockLog_() {
     const sh = stockTab_(), last = sh.getLastRow(), from = Date.now() - 60 * 864e5;
     return last < 2 ? [] : sh.getRange(2, 1, last - 1, 16).getValues().map(stockRow_).filter(x => x.id && (x.at >= from || (!x.m && !x.c)));
   });
+}
+/** Every In and Out there is, any year: the master "Stock" tabs + the app's own entries */
+function stockAll_() {
+  return snap_('sth', () => {
+    const b = stockBase_(), m = table_('stock', 'Material Sheets'), moves = [], sh = stockTab_(), last = sh.getLastRow();
+    m.rows.forEach(r => {
+      const type = str_(r[m.c('Type')]), id = (str_(r[m.c('Sheet Link')]).match(/[-\w]{25,}/) || [])[0];
+      if (!type || !id || low_(r[m.c('Active')]) !== 'yes') return;
+      try { masterMoves_(SpreadsheetApp.openById(id).getSheetByName('Stock'), type, b.items.filter(x => x.t === type), true).forEach(x => moves.push(x)); } catch (e) {}
+    });
+    return { moves: moves, log: last < 2 ? [] : sh.getRange(2, 1, last - 1, 16).getValues().map(stockRow_).filter(x => x.id) };
+  });
+}
+/** Search one product (or a year) in the whole history */
+function stockFind2_(u, p) {
+  const adm = u.role === 'admin', mine = {}; stockRooms_(u).forEach(r => mine[key_(r)] = 1);
+  if (!adm && !Object.keys(mine).length) throw new Error('You are not a room admin. Ask MIS to add your email.');
+  const words = low_(p.q).split(/\s+/).filter(String), yr = str_(p.year), A = stockAll_(), hit = stockMatch_(A.log, A.moves), seen = {}, years = {};
+  Object.keys(hit).forEach(k => { seen[hit[k]] = 1; });
+  const mayRoom = x => adm || mine[key_(x.r)], word = x => words.every(w => low_(x.n).indexOf(w) >= 0);
+  const year = x => { const y = String(new Date(x.at).getFullYear()); years[y] = 1; return !yr || y === yr; };
+  const moves = A.moves.map((x, i) => seen[i] ? Object.assign({}, x, { app: true }) : x).filter(x => mayRoom(x) && word(x) && year(x));
+  const log = A.log.filter(x => (mayRoom(x) || x.e === u.email) && word(x) && year(x)).map(x => {
+    const o = Object.assign({}, x, { own: x.e === u.email }); delete o.e;
+    if (hit[x.id] !== undefined) { o.auto = !x.m; o.m = true; o.mAt = A.moves[hit[x.id]].at; o.mH = A.moves[hit[x.id]].h; }
+    return o;
+  });
+  const cut = l => l.sort((a, z) => z.at - a.at).slice(0, 800);
+  return { more: moves.length > 800 || log.length > 800, moves: cut(moves), entries: cut(log), years: Object.keys(years).sort().reverse() };
+}
+/** Everything one person did or had to do between two dates (admin) */
+function person_(u, p) {
+  const t = today_(), from = str_(p.from), to = str_(p.to) > t ? t : str_(p.to), want = low_(p.name), D = directory_();
+  if (!want || !/^\d{4}-\d\d-\d\d$/.test(from) || !/^\d{4}-\d\d-\d\d$/.test(to)) throw new Error('Choose a person and dates');
+  const nameOf = e => { const x = D.byEmail[e]; return x ? (x.attName || x.chkName || x.name) : e; }, isMe = n => low_(n) === want, inn = d => !!d && d >= from && d <= to;
+  const byDel = {}; Object.keys(D.byEmail).forEach(k => { const n = low_(D.byEmail[k].delName); if (n && !byDel[n]) byDel[n] = k; });
+  const c = chkHead_().c, chk = chkRows_(from, to).filter(r => isMe(nameOf(chkEmail_(c, r)))).map(r => ({ t: str_(r[c.task]), p: dt_(r[c.planned]), a: str_(r[c.actual]) ? dt_(r[c.actual]) : '' }));
+  const dt = table_('delegation', 'Master'), cOn = dt.c('Completed On');
+  const del = dt.rows.filter(r => { const n = str_(r[dt.c('Name')]), e = byDel[low_(n)]; return n && isMe(e ? nameOf(e) : n) && inn(day_(r[dt.c('First Date')])); }).map(r => {
+    const done = low_(r[dt.c('Status')]) === 'completed', on = cOn >= 0 ? asDate_(r[cOn]) : null;
+    return { t: str_(r[dt.c('Task')]).slice(0, 300), p: day_(r[dt.c('Latest Revision')] || r[dt.c('First Date')]), done: done, moved: low_(r[dt.c('Status')]).indexOf('shifted') >= 0, a: done && on ? dt_(on) : '', rev: Number(r[dt.c('Total Revisions')]) || 0 };
+  });
+  const fm = fmsModel_(), fms = [];
+  fm.orders.forEach(r => fm.steps.forEach(s => {
+    const pl = asDate_(r[s.planned]); if (!pl || !s.doerEmail || !inn(day_(pl)) || !isMe(nameOf(s.doerEmail))) return;
+    const ac = asDate_(r[s.actual]); fms.push({ t: s.code + ' ' + s.name, s: str_(r[fm.C.cust]) + ' · ' + str_(r[fm.C.id]), p: dt_(pl), a: ac ? dt_(ac) : '' });
+  }));
+  const at = table_('attendance', 'Attendance'), ids = {}, days = {}, my = {}, late = attSettings_().lateAfter;
+  D.attList.forEach(x => { if (isMe(x.name)) ids[str_(x.id)] = 1; });
+  at.rows.forEach(r => {
+    const d = day_(r[at.c('Date')] || r[at.c('Timestamp')]); if (!inn(d)) return;
+    const ty = str_(r[at.c('Type')]).toUpperCase(), tm = r[at.c('Time')] instanceof Date ? hm_(r[at.c('Time')]) : str_(r[at.c('Time')]).slice(0, 5);
+    if (ty === 'IN') days[d] = 1;
+    if (!ids[str_(r[at.c('Employee ID')])]) return;
+    const m = my[d] || (my[d] = { d: d, i: '', o: '' });
+    if (ty === 'IN' && (!m.i || tm < m.i)) m.i = tm;
+    if (ty === 'OUT' && tm > m.o) m.o = tm;
+  });
+  let stk = [];
+  if (stockOn_()) try { stk = stockAll_().log.filter(x => !x.c && isMe(nameOf(x.e)) && inn(day_(new Date(x.at)))).map(x => ({ at: x.at, n: x.n, q: x.q, u: x.u, r: x.r, why: x.why })); } catch (e) {}
+  const desc = k => (a, b) => a[k] < b[k] ? 1 : -1;
+  return { name: str_(p.name), from: from, to: to, late: late, days: Object.keys(days).sort().reverse(), chk: chk.sort(desc('p')), del: del.sort(desc('p')), fms: fms.sort(desc('p')), att: Object.keys(my).sort().reverse().map(k => my[k]), stk: stk.sort(desc('at')) };
 }
 function stockRooms_(u) { return stockBase_().admins.filter(a => a.e === u.email).map(a => a.room); }
 /** Small part for the Home screen: has this person a room, and (admin) when stock went out */
@@ -1144,7 +1235,7 @@ function stockOut_(u, p) {
   if (/^(pcs|pc|pieces?|box|boxes)$/i.test(x.u) && q % 1) throw new Error(x.u + ' must be a whole number');
   const me = b.admins.find(a => a.e === u.email), sh = stockTab_();
   sh.appendRow(['S' + Utilities.getUuid().slice(0, 8), when_(p), x.t, x.r, plain_(x.n, 200), plain_(x.s, 60), q, x.u, low_(as) === low_(x.u) ? '' : typed + ' ' + as, plain_(p.why, 200), plain_((me && me.name) || u.name, 60), u.email, '', '', '', '']);
-  snapSaved_('stl');
+  snapSaved_('stl'); snapSaved_('sth');
   return NO_HOME_ ? null : stock_(u);
 }
 function stockFind_(ids) {
@@ -1157,13 +1248,13 @@ function stockCancel_(u, p) {
   if (o.x.e !== u.email && u.role !== 'admin') throw new Error('This entry is not yours');
   if (o.x.m) throw new Error('Already updated in the master sheet. Tell MIS.');
   if (!o.x.c) stockTab_().getRange(o.row, STK_.cancel + 1, 1, 2).setValues([['Yes', plain_(u.name || u.email, 60)]]);
-  snapSaved_('stl');
+  snapSaved_('stl'); snapSaved_('sth');
   return stock_(u);
 }
 /** Admin: "I have updated the master sheet". on = false takes it back; "No" also stops the automatic match for that entry */
 function stockMaster_(u, p) {
   const sh = stockTab_(), on = p.on !== false;
   stockFind_(p.ids).filter(o => !o.x.c).forEach(o => sh.getRange(o.row, STK_.master + 1, 1, 2).setValues([[on ? 'Yes' : 'No', on ? new Date() : '']]));
-  snapSaved_('stl');
+  snapSaved_('stl'); snapSaved_('sth');
   return stock_(u);
 }

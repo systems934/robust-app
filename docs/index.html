@@ -162,7 +162,12 @@ details.room[open]>summary{background:#F6E6D6}
 .tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .tbl th{text-align:left;font-size:11.5px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.4px;padding:0 6px 8px}
 .tbl td{padding:10px 6px;border-top:1px solid var(--line)}
+.lnk{font-weight:600;text-align:left;color:inherit;text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px;overflow-wrap:anywhere;padding:4px 0}
+.sct{font-size:12.5px;table-layout:fixed}.sct th{font-size:10px;letter-spacing:0;text-transform:none;text-align:center;padding:0 2px 8px;hyphens:manual}.sct th:first-child,.sct td.nm{text-align:left;width:23%}
+.sct td{text-align:center;padding:9px 2px}.sct td.nm{font-weight:600;overflow-wrap:anywhere}.sct td b{font-size:14px;display:block}.sct td small{color:var(--muted);font-size:10.5px;display:block;line-height:1.3}.sct .ov{background:#FBF5EE;border-radius:8px}.sct .tot td{border-top:2px solid var(--line)}
 .tbl td.n,.tbl th.n{text-align:right;font-variant-numeric:tabular-nums}
+.lg{padding:10px 0 2px;margin-top:8px;border-top:1px solid var(--line);font-size:14px;font-weight:600}.lg .m,.feed .m{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;font-weight:400}
+.lrange{display:flex;flex-wrap:wrap;gap:6px}.lrange button{padding:8px 12px;border-radius:12px;background:var(--card);font-size:13px;font-weight:600;border:1px solid var(--line)}.lrange button.on{background:var(--brand);color:#fff}
 .range.wrap{flex-wrap:wrap;overflow:visible}
 .steps{padding:4px 14px}.steps button{display:flex;align-items:center;gap:10px;width:100%;padding:11px 0;text-align:left;border-top:1px solid var(--line)}.steps button:first-child{border-top:0}
 .steps .no{width:34px;height:34px;flex:none;border-radius:11px;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-weight:700;font-size:13px}
@@ -327,7 +332,7 @@ const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDeleg
 const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','fmsDone'];
 // kind 'offline' = the phone really has no internet; 'busy' = internet is fine but Google Sheets did not answer properly
 class NetError extends Error { constructor(m, kind){ super(m); this.kind = kind || 'busy'; } }
-const READS = ['home','fmsBoard','dashboard','stock'];          // safe to ask again
+const READS = ['home','fmsBoard','dashboard','stock','stockFind','person'];          // safe to ask again
 const LOGIN_ACTIONS = ['requestCode','verifyCode'];
 const BUSY = /lock timeout|holding the lock|timed out|too many simultaneous|try again later|server error occurred|service .*(unavailable|failed)|^Bad request/i;
 const wait = ms => new Promise(r=>setTimeout(r,ms));
@@ -415,7 +420,7 @@ const hhmm = d => String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()
 /* Show a save on the screen data. Also used on every fresh answer, so work still waiting to be sent never jumps back to "not done". */
 function mark(h, it){
   const {action, payload} = it, now = new Date(it.at);
-  if (action==='tickChecklist') { const c=h.checklist.find(x=>x.id===payload.taskId); if(c && !c.done){ c.done=true; c.doneAt=hhmm(now); c.pending=true; } }
+  if (action==='tickChecklist') { const c=h.checklist.find(x=>x.id===payload.taskId); if(c && !c.done){ c.done=true; c.doneAt=hhmm(now); c.doneOn=ymd(now)+' '+hhmm(now); c.pending=true; } }
   if (action==='doneDelegation') h.delegations = h.delegations.filter(x=>x.id!==payload.taskId);
   if (action==='reviseDelegation') { const d=h.delegations.find(x=>x.id===payload.taskId); if(d && !d.pending){ d.due=payload.date; d.revisions++; d.overdue=false; d.pending=true; } }
   if (action==='fmsDone') {
@@ -531,6 +536,11 @@ function niceDate(d){ if(!d) return ''; const x=new Date(String(d).replace(' ','
 function niceTime(d){ const x=new Date(String(d).replace(' ','T')); return isNaN(x)?'':x.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}); }
 /* Deadline + live timer: "Late by 2 days 3 h" / "3 h 20 min left". A task with only a date is late after that day ends. */
 function dueAt(x){ const d=String(x.planned||x.due||x.day||''); if(!d) return 0; const t=new Date(d.replace(' ','T')+(d.length>10?'':'T23:59:59')); return isNaN(t)?0:t.getTime(); }
+/* Planned and actual time of finished work, and how far apart they are */
+function plannedDone(p, a){
+  const t=dueAt({due:p}), d=new Date(String(a||'').replace(' ','T')+(String(a||'').length>10?'':'T00:00')).getTime(), late=t && d ? d-t : 0;
+  return `<span class="chip">Planned ${esc(niceDate(p))}</span><span class="chip green">Done ${esc(niceDate(a))}</span>${late>6e4?`<span class="chip ${late>864e5?'red':'amber'}">${span(late)} late</span>`:t&&d?'<span class="chip green">On time</span>':''}`;
+}
 function isLate(x){ const t=dueAt(x); return !!t && Date.now()>t; }
 function span(ms){ const m=Math.floor(Math.abs(ms)/6e4), h=Math.floor(m/60), d=Math.floor(h/24);
   return d ? `${d} day${d>1?'s':''}${h%24?' '+(h%24)+' h':''}` : h ? `${h} h${m%60?' '+(m%60)+' min':''}` : `${Math.max(1,m)} min`; }
@@ -706,7 +716,7 @@ async function logout(force){
   if (S.auth) LS.del('robust_pin_'+S.auth.email);
   LS.del('robust_auth'); LS.set('robust_pintries',0);
   const last = S.auth && S.auth.email;
-  Object.assign(S,{auth:null,home:null,dash:null,board:null,stock:null,stkQ:'',locked:false});
+  Object.assign(S,{auth:null,home:null,dash:null,board:null,stock:null,stkQ:'',hq:'',hy:'',hres:null,who:'',per:null,empQ:'',locked:false});
   showLogin('email', last);
 }
 
@@ -741,8 +751,10 @@ function render(){
   const tabs = adm ? [['home','Overview',I.home,0],['team','Team',I.team,0],['fms','Orders',I.flow,0],['stock','Stock',I.box,stockNew()],['dash','Reports',I.chart,0]].filter(t=>t[0]!=='stock'||h.stock)
     : [['home','Home',I.home,0],['checklist','Checklist',I.check,pendingChk],['fms','FMS',I.flow,h.fms.length],['tasks','All Tasks',I.task,openCount()],['dash','Dashboard',I.chart,0]];
   const view = (adm ? VIEWS_ADMIN : {home:vHome, checklist:vChecklist, tasks:vTasks, fms:vFms, dash:vDash, stock:vStock})[S.tab]();
+  const act=document.activeElement, keep=act && act.id && act.closest('#app') && act.type==='search' ? [act.id, act.selectionStart] : null;
   $('#app').innerHTML = `<div class="netbarwrap" id="netbar">${netBar()}</div>` + view + `<nav class="tabbar">${tabs.map(t=>`<button class="${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${t[2]}${t[3]?`<span class="badge">${t[3]>99?'99+':t[3]}</span>`:''}${t[1]}</button>`).join('')}</nav>`
     + (S.tab==='fms' && !adm && h.config.orderFormUrl ? `<button class="fab" onclick="openLink(S.home.config.orderFormUrl)" aria-label="New order">${I.plus}</button>` : '');
+  if (keep) { const e=document.getElementById(keep[0]); if (e) { e.focus({preventScroll:true}); try { e.setSelectionRange(keep[1],keep[1]); } catch(x){} } }
   if (S.tab==='home') tickClock();
 }
 async function go(tab){
@@ -761,6 +773,7 @@ async function refresh(){
     S.home = await call('home', {fresh:true}, true);
     if (onStock()) await loadStock(true);
     if (onTeam()) await loadDash(true);
+    if (S.tab==='dash' && S.who && S.rep==null && isAdmin()) await loadPerson(true);
   } catch(e){} finally { S.refreshing = false; }
   render(); toast(S.offline ? "You're offline · showing saved data" : S.slow ? 'Google Sheets is slow · showing saved data' : 'Updated', S.offline||S.slow ? '' : 'ok');
 }
@@ -889,13 +902,13 @@ function profileSheet(){
 function chkItem(x,i){
   return `<div class="item ${x.done?'done':''}" style="animation-delay:${Math.min(i,12)*25}ms">
       <div class="body"><div class="t">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.auto?'<span class="chip">Auto by Check IN/OUT</span>':''}
-      ${x.done?`<span class="chip green">Done ${esc(x.doneAt)}</span>`:dueChips(x)}
+      ${x.done?plannedDone(x.planned||x.day, x.doneOn||(S.home.today+(x.doneAt?' '+x.doneAt:''))):dueChips(x)}
       ${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div></div>
       ${x.done?`<div class="chk on">${I.tick}</div>`:x.auto?'':`<button class="btn sm donebtn" onclick="tickSheet('${esc(x.id)}')" aria-label="Done: ${esc(x.task)}">${sm(I.tick,16)} Done</button>`}</div>`;
 }
 function vChecklist(){
   const c=S.home.checklist, today=c.filter(x=>x.day===S.home.today), done=today.filter(x=>x.done).length, p=pct(done,today.length);
-  const pend=c.filter(x=>x.overdue), list=[...today].sort((a,b)=>a.done-b.done);
+  const pend=c.filter(x=>x.overdue), oldDone=c.filter(x=>x.done && x.day<S.home.today), list=[...today].sort((a,b)=>a.done-b.done);
   const rp = findRep(/checklist/i);
   const seg = rp ? `<div class="seg" style="margin-top:12px"><button class="${S.chkSeg!=='report'?'on':''}" onclick="S.chkSeg='tasks';render()">My tasks${c.some(x=>!x.done)?` (${c.filter(x=>!x.done).length})`:''}</button><button class="${S.chkSeg==='report'?'on':''}" onclick="S.chkSeg='report';render()">Report</button></div>` : '';
   const hd = header('Checklist', `${done} of ${today.length} done today${pend.length?' · '+pend.length+' pending from before':''}`, `<div class="pbar"><i style="width:${p}%"></i></div>` + seg);
@@ -904,6 +917,7 @@ function vChecklist(){
   <main class="page" style="padding-top:16px">
     ${pend.length?`<div class="sec" style="margin-top:4px"><h3 style="color:var(--red)">Pending</h3><span class="muted" style="font-size:13px">${pend.length} from before today</span></div>${pend.map(chkItem).join('')}<div class="sec"><h3>Today</h3></div>`:''}
     ${list.length ? list.map(chkItem).join('') : `<div class="card empty"><div class="big">📋</div><b>No checklist today</b><div>Nothing is planned for you today.</div></div>`}
+    ${oldDone.length?`<div class="sec"><h3>Older tasks done today</h3></div>${oldDone.map(chkItem).join('')}`:''}
   </main>`;
 }
 function tickSheet(id){
@@ -1032,11 +1046,39 @@ function stockEntry(x, adm){
 }
 function stockList(list, adm){ let d=''; return list.map(x=>{ const k=ymd(new Date(x.at)), h = k!==d ? `<div class="daysep">${dayName(x.at)}</div>` : ''; d=k; return h+stockEntry(x,adm); }).join(''); }
 function stockEmpty(){ return S.stkErr && !S.stock ? `<div class="card empty"><b>Stock Out did not load</b><div>${esc(S.stkErr)}</div><button class="btn" style="margin-top:12px" onclick="loadStock(true)">Try again</button></div>` : '<div class="skel" style="height:84px;margin-bottom:10px"></div>'.repeat(4); }
+/* Search in the whole history (any year): first what is on the phone, then everything from the sheets */
+let histT, histN = 0;
+function histBox(adm){ return `<div class="field" style="margin-bottom:8px"><input id="stkh" type="search" placeholder="Search product: stock in / out, any date" value="${esc(S.hq||'')}" oninput="S.hq=this.value;histAsk(${adm})"></div><div id="hist">${histBody(adm)}</div>`; }
+const histOn = () => (S.hq||'').trim().length>1 || !!S.hy;
+function histAsk(adm){ clearTimeout(histT); S.hres=null; S.herr=''; histPaint(adm); if (histOn()) histT=setTimeout(()=>histLoad(adm), 450); }
+function histPaint(adm){ const e=$('#hist'); if (e) e.innerHTML=histBody(adm); }
+function histYear(y, adm){ S.hy=y; histAsk(adm); }
+async function histLoad(adm){
+  const n=++histN;
+  try { const d=await call('stockFind',{q:(S.hq||'').trim(),year:S.hy||''},'silent'); if (n!==histN) return; S.hres=d; if (d.years && !S.hy) S.hyears=[...new Set([...(S.hyears||[]), ...d.years])].sort().reverse(); }
+  catch(e){ if (n!==histN) return; S.herr = S.offline ? 'No internet: only the last 60 days are searched.' : 'The full history did not load: only the last 60 days are searched.'; }
+  histPaint(adm);
+}
+function histBody(adm){
+  const Y=[...new Set([String(new Date().getFullYear()), ...(S.hyears||[])])].sort().reverse();
+  const chips=`<div class="lrange" style="margin-bottom:6px"><button class="${S.hy?'':'on'}" onclick="histYear('',${adm})">All dates</button>${Y.map(y=>`<button class="${S.hy===y?'on':''}" onclick="histYear('${y}',${adm})">${y}</button>`).join('')}</div>`;
+  if (!histOn()) return chips+(stockList(stockAll(),adm)||'<div class="card empty" style="margin-top:14px"><b>No stock in or out yet</b></div>');
+  const r=S.hres, w=(S.hq||'').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const moves=r?r.moves.map(x=>({...x,mv:true})):stockMoves().filter(x=>w.every(k=>x.n.toLowerCase().includes(k))), ent=r?r.entries:[...stockWaiting(),...S.stock.entries].filter(x=>w.every(k=>x.n.toLowerCase().includes(k)));
+  const inY=x=>!S.hy||String(new Date(x.at).getFullYear())===S.hy, list=[...ent,...moves.filter(x=>!x.app)].filter(inY).sort((a,z)=>z.at-a.at), g={};
+  // totals: everything in the master + app entries that are not in the master yet
+  const add=(x,d)=>{ const k=x.n.toLowerCase()+'|'+x.r+'|'+x.u, o=g[k]||(g[k]={n:x.n,r:x.r,u:x.u,In:0,Out:0}); o[d]+=x.q; };
+  moves.filter(inY).forEach(x=>add(x,x.d)); ent.filter(x=>inY(x)&&!x.c&&!x.m).forEach(x=>add(x,'Out'));
+  const G=Object.values(g).sort((a,b)=>a.n<b.n?-1:1);
+  return chips+(S.herr?`<div class="card hint">${esc(S.herr)}</div>`:!r?'<div class="muted" style="padding:6px 4px;font-size:13px">Searching all dates…</div>':'')+
+    (G.length && w.length?`<div class="card" style="padding:6px 14px;margin-top:8px"><table class="tbl"><tr><th style="padding-top:8px">Product</th><th class="n">Total in</th><th class="n">Total out</th></tr>${G.slice(0,12).map(x=>`<tr><td><b>${esc(x.n)}</b><div class="muted" style="font-size:12px">${esc(x.r||'No room')}</div></td><td class="n">${num(x.In)} ${esc(x.u)}</td><td class="n">${num(x.Out)} ${esc(x.u)}</td></tr>`).join('')}</table></div>`:'')+
+    (stockList(list.slice(0,300),adm)||(r?'<div class="card empty" style="margin-top:14px"><b>Nothing found</b><div>Try a shorter name or another year.</div></div>':''))+(list.length>300||(r&&r.more)?'<p class="demo-note">Only the newest rows are shown. Choose a year or write more of the name.</p>':'');
+}
 function vStock(){
   const d=S.stock, seg=S.stkSeg||'items', adm=isAdmin();
   const hd = header('Stock Out', esc(((d&&!adm&&d.rooms)||(!adm&&S.home.stock&&S.home.stock.rooms)||['All rooms']).join(', ')), `<div class="seg"><button class="${seg==='items'?'on':''}" onclick="S.stkSeg='items';render()">Materials</button><button class="${seg==='log'?'on':''}" onclick="S.stkSeg='log';render()">Stock in / out</button></div>`);
   if (!d) return hd+`<main class="page" style="padding-top:16px">${stockEmpty()}</main>`;
-  if (seg==='log') return hd+`<main class="page" style="padding-top:4px">${stockList(stockAll(),false)||'<div class="card empty" style="margin-top:14px"><b>No stock in or out yet</b></div>'}</main>`;
+  if (seg==='log') return hd+`<main class="page" style="padding-top:16px">${histBox(false)}</main>`;
   const last=stockLast();
   return hd+`<main class="page" style="padding-top:16px"><div class="field"><input id="stkq" type="search" placeholder="Search material" value="${esc(S.stkQ||'')}" oninput="S.stkQ=this.value;stockFilter()"></div>
     ${d.items.length?d.items.map((x,i)=>stockRow(x,last,i,adm||d.rooms.length>1)).join('')
@@ -1051,9 +1093,9 @@ function vStockAdmin(){
   return header('Stock','Every room, in and out', bar)+`<main class="page" style="padding-top:16px">
     ${d&&d.errors.length?`<div class="card hint">${d.errors.map(esc).join('<br>')}</div>`:''}
     ${!d?stockEmpty(): f==='rooms'?stockRooms()
-      : stockList(f==='todo'?todo:all,true)||`<div class="card empty" style="margin-top:14px"><div class="big">📦</div><b>${f==='todo'?'Nothing to update in the master sheet':'No stock in or out'}</b></div>`}</main>`;
+      : f==='all'?histBox(true) : stockList(todo,true)||`<div class="card empty" style="margin-top:14px"><div class="big">📦</div><b>Nothing to update in the master sheet</b></div>`}</main>`;
 }
-setInterval(()=>{ if (S.auth && !S.locked && !document.hidden && !S.offline && onStock() && !document.querySelector('#sq') && document.activeElement!==document.querySelector('#stkq')) loadStock(); }, 60000);   // the master sheet may have changed
+setInterval(()=>{ if (S.auth && !S.locked && !document.hidden && !S.offline && onStock() && !document.querySelector('#sq') && !(document.activeElement && document.activeElement.type==='search')) loadStock(); }, 60000);   // the master sheet may have changed
 const ALT_UNIT = u => /^kgs?$/i.test(u)?['Kg','Gm']:/^(gm|gms|g|grams?)$/i.test(u)?[u,'Kg']:/^(ltr|l|litre|liter)$/i.test(u)?[u,'ml']:/^ml$/i.test(u)?[u,'Ltr']:[u];
 const TO = (q,a,b) => { const f={kg:1000,kgs:1000,gm:1,gms:1,g:1,gram:1,grams:1,ltr:1000,l:1000,litre:1000,liter:1000,ml:1}; a=a.toLowerCase(); b=b.toLowerCase(); return a===b||!f[a]||!f[b] ? q : q*f[a]/f[b]; };
 function stockOutSheet(i){
@@ -1077,11 +1119,11 @@ function stockOutSheet(i){
     } catch(e){ go1.disabled=false; }
   };
 }
-async function stockMark(id,on){ try{ const r=await call('stockMaster',{ids:[id],on}); if(r&&r.items) S.stock=r; vib(15); okToast(on?'Marked as updated in master':'Moved back'); render(); }catch(e){} }
+async function stockMark(id,on){ try{ const r=await call('stockMaster',{ids:[id],on}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } vib(15); okToast(on?'Marked as updated in master':'Moved back'); render(); }catch(e){} }
 function stockCancelSheet(id){
   const x=S.stock.entries.find(e=>e.id===id);
   sheet(`<h3>Cancel this entry?</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}<br>It stays in the sheet, marked Cancelled.</p><button class="btn" id="go">Cancel entry</button>`);
-  $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockCancel',{id}); if(r&&r.items) S.stock=r; closeSheet(); okToast('Entry cancelled'); render(); }catch(e){ $('#go').disabled=false; } };
+  $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockCancel',{id}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } closeSheet(); okToast('Entry cancelled'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
 /* ---------- FMS (O2D) ---------- */
@@ -1152,7 +1194,7 @@ function dashSave(d, range){
   old.mis[range]=d.mis; old.span[range]={from:d.from,to:d.to}; LS.set(ck('dashall'), {day, at, base:Object.assign({}, d, {mis:undefined}), mis:old.mis, span:old.span});
 }
 /* Admin screens made from the shared team data (Overview, Team, Orders) */
-function onTeam(){ return ['home','team','fms'].includes(S.tab) && !!S.home && !S.locked && isAdmin(); }
+function onTeam(){ return (['home','team','fms'].includes(S.tab) || (S.tab==='dash' && S.rep==null)) && !!S.home && !S.locked && isAdmin(); }
 async function loadDash(fresh, silent){
   if (!isAdmin()) return;
   const clean = !!S.dash;                       // null = something was saved since
@@ -1177,11 +1219,10 @@ function embedUrl(u){ return u.replace('/reporting/','/embed/reporting/').replac
 function reportView(r){
   if (!r || !r.url) return `<div class="card empty"><div class="big">📊</div><b>Report link not added yet</b><div>MIS adds the Data Studio links in Config.gs (REPORTS).</div></div>`;
   if (S.offline) return `<div class="card empty"><div class="big">📶</div><b>Report needs internet</b><div>Your tasks are still in the Checklist, FMS and All Tasks tabs.</div></div>`;
-  return `<div class="report" id="repslot" data-url="${esc(embedUrl(r.url))}" data-name="${esc(r.name)}"></div>
+  return `<button class="btn ghost" style="margin-bottom:10px;padding:11px" onclick="openLink('${esc(r.url)}')">${sm(I.ext)} Report blank? Open it in Data Studio</button><div class="report" id="repslot" data-url="${esc(embedUrl(r.url))}" data-name="${esc(r.name)}"></div>
     <p class="demo-note" style="margin:12px 0 0">A task you mark done shows here in up to 15 minutes (Data Studio's own refresh time).</p>
     <button class="btn ghost" style="margin-top:12px" onclick="S.repV=(S.repV||0)+1;placeReport();toast('Loading the report again')">${sm(I.refresh)} Reload report</button>
-    <button class="btn ghost" style="margin-top:10px" onclick="openLink('${esc(r.url)}')">${sm(I.ext)} Open full report</button>
-    <p class="demo-note">Report not loading? Tap "Open full report" and sign in with ${esc(S.home.user.email)}.</p>`;
+    <p class="demo-note">If it asks for a login, sign in with ${esc(S.home.user.email)}.</p>`;
 }
 function placeReport(){
   const slot=$('#repslot'), host=$('#rephost');
@@ -1202,13 +1243,19 @@ window.addEventListener('resize', placeReport);
 const findRep = re => (S.home.config.reports||[]).find(r => re.test(r.name));
 function vDash(){
   const cf=S.home.config, adm=isAdmin();
+  if (adm && S.who && S.rep==null) return vPerson();
+  if (adm) {                                                  // first the scores made in the app, then the Data Studio reports
+    const d=team(), L=(cf.reports||[]).filter(r=>r.url), i=S.rep==null||!L.length?null:Math.min(S.rep,L.length-1);
+    const bar=`<div class="seg"><button class="${i==null?'on':''}" onclick="S.rep=null;render();loadDash(false,true)">Team scores</button>${L.map((r,k)=>`<button class="${i===k?'on':''}" onclick="S.rep=${k};render()">${esc(r.name)}</button>`).join('')}</div>`;
+    const b=(u,t)=>`<button class="btn ghost" style="margin-top:10px" onclick="openLink('${esc(u)}')">${sm(I.ext)} ${esc(t)}</button>`;
+    const more=[...(cf.links||[]).map(l=>b(l.url,l.name)), cf.attendanceUrl?b(cf.attendanceUrl,'Open attendance page'):'', cf.orderFormUrl?b(cf.orderFormUrl,'New order form'):''].join('');
+    return header('Reports', i==null?(d?`${niceDate(d.from)} – ${niceDate(d.to)} · ${teamAt(d)}`:teamAt(d)):esc(L[i].name)+' · Data Studio', bar+(i==null?rangeBar():''))+`<main class="page" style="padding-top:16px">${i==null?(d?scoreTable(d):teamWait()):reportView(L[i])}${more}</main>`;
+  }
   const reps = cf.reports || (cf.reportUrl ? [{name:'My report', url:cf.reportUrl}] : []);
   const ri = Math.min(S.rep||0, Math.max(reps.length-1,0)), url = reps.length ? reps[ri].url : '';
   const repTabs = reps.length>1 ? `<div class="range">${reps.map((r,i)=>`<button class="${i===ri?'on':''}" onclick="S.rep=${i};render()">${esc(r.name)}</button>`).join('')}</div>` : '';
   const linkBtns = (cf.links||[]).map(l=>`<button class="btn ghost" style="margin-top:10px" onclick="openLink('${esc(l.url)}')">${sm(I.ext)} ${esc(l.name)}</button>`).join('');
-  const body = reportView(url ? reps[ri] : null), h=S.home.config;
-  const extra = adm ? `${h.attendanceUrl?`<button class="btn ghost" style="margin-top:10px" onclick="openLink('${esc(h.attendanceUrl)}')">${sm(I.ext)} Open attendance page</button>`:''}${h.orderFormUrl?`<button class="btn ghost" style="margin-top:10px" onclick="openLink(S.home.config.orderFormUrl)">${sm(I.ext)} New order form</button>`:''}` : '';
-  return header(adm?'Reports':'Dashboard', adm?'Data Studio, whole company':'Your Data Studio reports', repTabs) + `<main class="page" style="padding-top:16px">${body}${linkBtns}${extra}</main>`;
+  return header('Dashboard', 'Your Data Studio reports', repTabs) + `<main class="page" style="padding-top:16px">${reportView(url ? reps[ri] : null)}${linkBtns}</main>`;
 }
 
 /* ================= ADMIN: overview only, nothing to fill in ================= */
@@ -1224,7 +1271,66 @@ const OLD_BACK = '<div class="card hint">Deploy the newest <b>Code.gs</b> to see
 /* People with open work, most late first */
 function workRows(d){ return (d.work||[]).map((w,i)=>{ const n=k=>w.items.filter(x=>x.k===k).length; return {i, name:w.name, items:w.items, all:w.items.length, late:w.items.filter(isLate2).length, c:n('c'), d:n('d'), f:n('f')}; }).sort((a,b)=>b.late-a.late||b.all-a.all); }
 const isLate2 = x => isLate({due:x.p});
-function scoreRows(d){ return d.mis.map(m=>{ const pl=m.chk.p+m.del.p+m.fms.p, dn=m.chk.d+m.del.d+m.fms.d, ot=m.chk.ot+m.del.ot+m.fms.ot; return {...m, pl, dn, ot, score:pl?pct(dn,pl):null, otp:pl?pct(ot,pl):null}; }).filter(m=>m.score!=null || m.att.p).sort((x,y)=>(y.score??-1)-(x.score??-1)); }
+/* Score of each part = done out of planned (attendance: days in office out of working days). Overall = average of the parts a person has. */
+function scoreRows(d){
+  const days=d.days||Math.max(0,...d.mis.map(m=>m.att.p));
+  return d.mis.map(m=>{ const pl=m.chk.p+m.del.p+m.fms.p, ot=m.chk.ot+m.del.ot+m.fms.ot, q=x=>x.p?pct(x.d,x.p):null;
+    const sc={chk:q(m.chk), del:q(m.del), fms:q(m.fms), att:days&&m.att.p?Math.min(100,pct(m.att.p,days)):null}, v=Object.values(sc).filter(x=>x!=null);
+    return {...m, sc, days, score:v.length?Math.round(v.reduce((a,x)=>a+x,0)/v.length):null, otp:pl?pct(ot,pl):null}; }).filter(m=>m.score!=null).sort((x,y)=>y.score-x.score);
+}
+const teamScore = R => R.length ? Math.round(R.reduce((a,x)=>a+x.score,0)/R.length) : null;
+const rangeBar = () => `<div class="range">${[['today','Today'],['week','This week'],['lastweek','Last week'],['month','This month']].map(r=>`<button class="${S.range===r[0]?'on':''}" onclick="setRange('${r[0]}')">${r[1]}</button>`).join('')}</div>`;
+const empHit = n => n.toLowerCase().includes((S.empQ||'').trim().toLowerCase());
+const empBtn = n => `<button class="lnk" data-p="${esc(n)}" onclick="openPerson(this.dataset.p)">${esc(n)}</button>`;
+function empFilter(){ document.querySelectorAll('tr.emp').forEach(e=>e.style.display=empHit(e.dataset.n)?'':'none'); }
+/* One employee, everything: scores, checklist, tasks, FMS, attendance, stock out with planned and actual dates */
+const P_RANGES = [['today','Today'],['week','This week'],['lastweek','Last week'],['month','This month'],['lastmonth','Last month'],['year','This year']];
+function pDates(r){
+  const n=new Date(), y=n.getFullYear(), m=n.getMonth();
+  if (r==='year') return {from:y+'-01-01', to:ymd(n)};
+  if (r==='lastmonth') return {from:ymd(new Date(y,m-1,1)), to:ymd(new Date(y,m,0))};
+  return allRanges()[r];
+}
+function openPerson(name){ S.who=name; S.pRange=S.range; S.pSeg='all'; S.rep=null; S.tab='dash'; closeSheet(); window.scrollTo(0,0); render(); loadPerson(); }
+let perN = 0;
+async function loadPerson(fresh){
+  const who=S.who, r=S.pRange, key=who+'|'+r, n=++perN; S.per=S.per||{}; S.perErr='';
+  if (!fresh && S.per[key] && Date.now()-S.per[key].at<60000) return render();
+  render();
+  try { const d=await call('person', Object.assign({name:who}, pDates(r)), true); S.per[key]={at:Date.now(), d}; } catch(e){ if (n===perN) S.perErr=/Unknown action/.test(e.message)?'Deploy the newest Code.gs to see this.':'It did not load. Tap to try again.'; }
+  if (n===perN && S.who===who && S.tab==='dash') render();
+}
+function vPerson(){
+  const key=S.who+'|'+S.pRange, c=(S.per||{})[key], d=c&&c.d, seg=S.pSeg||'all', w=((team()||{}).work||[]).findIndex(x=>x.name.toLowerCase()===S.who.toLowerCase()), W=w<0?null:team().work[w];
+  const hd=header(esc(S.who), d?`${niceDate(d.from)} – ${niceDate(d.to)}`:'Reading the sheets…', `<div class="range wrap">${P_RANGES.map(r=>`<button class="${S.pRange===r[0]?'on':''}" onclick="S.pRange='${r[0]}';loadPerson()">${r[1]}</button>`).join('')}</div>`)+
+    `<main class="page" style="padding-top:16px"><button class="btn ghost" style="margin-bottom:12px;padding:11px" onclick="S.who='';render()">‹ All employees</button>`;
+  if (!d) return hd+(S.perErr?`<button class="card empty" style="width:100%" onclick="loadPerson(true)"><b>${esc(S.perErr)}</b></button>`:'<div class="skel" style="height:90px;margin-bottom:10px"></div>'.repeat(3))+'</main>';
+  const n={chk:[d.chk.filter(x=>x.a).length,d.chk.length], del:[d.del.filter(x=>x.done).length,d.del.length], fms:[d.fms.filter(x=>x.a).length,d.fms.length], att:[d.att.filter(x=>x.i).length,d.days.length]};
+  const sc=Object.fromEntries(Object.entries(n).map(([k,v])=>[k, v[1] && (k!=='att'||v[0]) ? Math.min(100,pct(v[0],v[1])) : null])), v=Object.values(sc).filter(x=>x!=null), all=v.length?Math.round(v.reduce((a,x)=>a+x,0)/v.length):null, lateD=d.att.filter(x=>x.i>d.late).length;
+  const row=(x,done)=>`<div class="lg"><div style="white-space:pre-line">${esc(x.t)}</div>${x.s?`<div class="muted" style="font-size:13px;font-weight:400">${esc(x.s)}</div>`:''}<div class="m">${done?(x.a?plannedDone(x.p,x.a):`<span class="chip">Planned ${esc(niceDate(x.p))}</span><span class="chip green">Done</span>`):`<span class="chip">Planned ${esc(niceDate(x.p))}</span>${x.moved?'<span class="chip amber">Moved to another week</span>':`<span class="chip red">Not done</span>${timer({due:x.p})}`}`}${x.rev?`<span class="chip">${x.rev} date change${x.rev>1?'s':''}</span>`:''}</div></div>`;
+  const inn=new Map(d.att.map(x=>[x.d,x]));
+  const parts={chk:['Checklist',d.chk.map(x=>row(x,!!x.a))], del:['Delegation',d.del.map(x=>row(x,x.done))], fms:['FMS',d.fms.map(x=>row(x,!!x.a))],
+    att:['Attendance',d.days.map(k=>{ const x=inn.get(k); return `<div class="lg" style="display:flex;justify-content:space-between;gap:8px"><span>${niceDate(k)}</span><span style="font-weight:400">${x&&x.i?`In ${h12(x.i)}${x.o?' · Out '+h12(x.o):''}${x.i>d.late?' <span class="chip red">Late</span>':''}`:'<span class="chip red">No entry</span>'}</span></div>`; })],
+    stk:['Stock out',d.stk.map(x=>`<div class="lg" style="display:flex;justify-content:space-between;gap:8px"><span>${esc(x.n)}<div class="muted" style="font-size:13px;font-weight:400">${when(x.at)} · ${esc(x.r)}${x.why?' · '+esc(x.why):''}</div></span><b>${num(x.q)} ${esc(x.u)}</b></div>`)]};
+  const max=S.pMax||100, ks=Object.keys(parts).filter(k=>seg==='all'?parts[k][1].length:k===seg);
+  return hd+`<div class="card mis"><div class="top"><div class="lead" style="background:${avc(S.who)[0]};color:${avc(S.who)[1]}">${initials(S.who)}</div><div style="font-weight:700">Overall score</div><div class="score"><b style="color:${scoreCol(all)};font-size:26px">${all==null?'–':all+'%'}</b></div></div>
+      <div class="grid">${[['Checklist','chk'],['Delegation','del'],['FMS','fms'],['Attendance','att']].map(x=>`<div><b style="color:${scoreCol(sc[x[1]])}">${sc[x[1]]==null?'–':sc[x[1]]+'%'}</b><span>${x[0]}<br>${n[x[1]].join('/')}${x[1]==='att'&&lateD?' · '+lateD+' late':''}</span></div>`).join('')}</div></div>
+    ${W?`<button class="item" style="width:100%;text-align:left;margin-top:12px" onclick="personSheet(${w})"><div class="body"><div class="t">All pending work now</div><div class="m"><span class="chip red">${W.items.filter(isLate2).length} late</span></div></div><div class="qty">${W.items.length}</div></button>`:''}
+    <div class="lrange" style="margin:14px 0 4px">${[['all','All'],...Object.entries(parts).map(([k,x])=>[k,x[0]+' '+x[1].length])].map(x=>`<button class="${seg===x[0]?'on':''}" onclick="S.pSeg='${x[0]}';S.pMax=100;render()">${x[1]}</button>`).join('')}</div>
+    ${ks.map(k=>{ const L=parts[k][1], m=seg==='all'?5:max; return `<div class="sec"><h3>${parts[k][0]}</h3>${seg==='all'&&L.length>m?`<a onclick="S.pSeg='${k}';S.pMax=100;render()">See all ${L.length}</a>`:''}</div>${L.length?`<div class="card" style="padding:4px 14px 12px">${L.slice(0,m).join('')}</div>${seg!=='all'&&L.length>m?`<button class="btn ghost" style="margin-top:10px" onclick="S.pMax=${m+200};render()">Show more (${L.length-m})</button>`:''}`:'<div class="card empty"><b>Nothing in this period</b></div>'}`; }).join('')||'<div class="card empty" style="margin-top:14px"><b>Nothing in this period</b></div>'}</main>`;
+}
+/* Reports: every person's scores in one table */
+function scoreTable(d){
+  const R=scoreRows(d);
+  const cell=(v,sub)=>`<td><b style="color:${scoreCol(v)}">${v==null?'–':v+'%'}</b><small>${v==null?'':sub}</small></td>`, avg=k=>{ const v=R.map(m=>m.sc[k]).filter(x=>x!=null); return v.length?Math.round(v.reduce((a,x)=>a+x,0)/v.length):null; };
+  const have=new Set(R.map(m=>m.name.toLowerCase())), rest=[...new Set([...d.attendance.map(x=>x.name), ...(d.work||[]).map(x=>x.name)])].filter(n=>!have.has(n.toLowerCase()));
+  return `<div class="field" style="margin-bottom:10px"><input id="empq" type="search" placeholder="Search employee" value="${esc(S.empQ||'')}" oninput="S.empQ=this.value;empFilter()"></div>
+    <p class="muted" style="font-size:13px;margin:0 4px 8px">Tap a name to see everything about that person.</p><div class="card" style="padding:12px 8px"><table class="tbl sct"><tr><th>Name</th><th>Overall</th><th>Check&shy;list</th><th>Dele&shy;gation</th><th>FMS</th><th>Attend&shy;ance</th></tr>
+    ${R.map(m=>`<tr class="emp" data-n="${esc(m.name.toLowerCase())}" ${empHit(m.name)?'':'style="display:none"'}><td class="nm">${empBtn(m.name)}</td><td class="ov"><b style="color:${scoreCol(m.score)}">${m.score}%</b></td>${cell(m.sc.chk,m.chk.d+'/'+m.chk.p)}${cell(m.sc.del,m.del.d+'/'+m.del.p)}${cell(m.sc.fms,m.fms.d+'/'+m.fms.p)}${cell(m.sc.att,m.att.p+'/'+m.days+(m.att.l?'<br>'+m.att.l+' late':''))}</tr>`).join('')}
+    ${rest.map(n=>`<tr class="emp" data-n="${esc(n.toLowerCase())}" ${empHit(n)?'':'style="display:none"'}><td class="nm">${empBtn(n)}</td>${'<td>–</td>'.repeat(5)}</tr>`).join('')}
+    <tr class="tot"><td class="nm">Team</td><td class="ov"><b>${R.length?teamScore(R)+'%':'–'}</b></td>${['chk','del','fms','att'].map(k=>{ const v=avg(k); return `<td><b>${v==null?'–':v+'%'}</b></td>`; }).join('')}</tr></table></div>
+    <p class="demo-note">Score = done out of planned. Attendance = days in office out of working days. Overall = average of the parts a person has.</p>`;
+}
 const goTeam = seg => { S.teamSeg=seg; go('team'); };
 /* Late / not late yet, one bar per person. The numbers stand next to the bar. */
 function workBars(rows){
@@ -1237,7 +1343,7 @@ function trendChart(T){
   const pick=S.trd && T.find(x=>x.d===S.trd), day=d=>new Date(d+'T00:00').toLocaleDateString('en-IN',{weekday:'short'});
   return `<div class="trend" role="group" aria-label="Checklist done, last 7 days">${T.map(x=>{ const v=x.p?pct(x.n,x.p):null; return `<button class="${S.trd===x.d?'on':''}" onclick="S.trd=S.trd==='${x.d}'?'':'${x.d}';render()" title="${niceDate(x.d)}: ${x.p?x.n+' of '+x.p+' done':'no tasks'}">
     <em>${v==null?'–':v+'%'}</em><span><i style="height:${v==null?0:Math.max(v,2)}%"></i></span><small>${x.d===S.home.today?'Today':day(x.d)}</small></button>`; }).join('')}</div>
-    <div class="muted" style="font-size:13px;margin-top:10px;text-align:center">${pick?`<b style="color:var(--ink)">${niceDate(pick.d)}</b>: ${pick.p?`${pick.n} of ${pick.p} done, ${pick.p-pick.n} not done`:'no checklist tasks'}`:'Tap a day to see its numbers'}</div>`;
+    <div class="muted" style="font-size:13px;margin-top:10px;text-align:center">${pick?`<b style="color:var(--ink)">${niceDate(pick.d)}</b>: ${pick.p?`${pick.n} of ${pick.p} done, ${pick.p-pick.n} not done`:'no checklist tasks'}${pick.p&&team().log?` · <a style="color:var(--accent);font-weight:600" onclick="S.logDay='${pick.d}';S.logP='';goTeam('chk')">See the list</a>`:''}`:'Tap a day to see its numbers'}</div>`;
 }
 const stockOuts = () => S.stock && S.stock.entries ? S.stock.entries.filter(x=>!x.c) : [];
 /* Who did what today: checklist, tasks and FMS from the sheets, stock out from the app */
@@ -1256,7 +1362,7 @@ function vOverview(){
   const A=d.attendance, inNow=A.filter(x=>x.status==='In office').length, none=A.filter(x=>x.status==='No entry'), lateIn=A.filter(x=>x.late);
   const W=workRows(d), all=W.reduce((a,x)=>a+x.all,0), lateW=W.reduce((a,x)=>a+x.late,0), F=d.fms.pending, fl=F.filter(isLate), cp=pct(d.checklist.done,d.checklist.due);
   const so=stockOuts(), todo=so.filter(x=>!x.m), soT=so.filter(x=>ymd(new Date(x.at))===S.home.today).length;
-  const R=scoreRows(d), pl=R.reduce((a,x)=>a+x.pl,0), sc=pl?pct(R.reduce((a,x)=>a+x.dn,0),pl):null, rn={today:'today',week:'this week',lastweek:'last week',month:'this month'}[S.range];
+  const R=scoreRows(d), sc=teamScore(R), rn={today:'today',week:'this week',lastweek:'last week',month:'this month'}[S.range];
   const kpi=(l,v,sub,go)=>`<button class="kpi" onclick="${go}"><span>${l}</span><b>${v}</b>${sub}</button>`, ok=t=>`<em class="chip green">${t}</em>`, bad=t=>`<em class="chip red">${t}</em>`, amb=t=>`<em class="chip amber">${t}</em>`;
   const need=[
     ...[...fl].sort((a,b)=>dueAt(a)-dueAt(b)).slice(0,3).map(f=>({k:'f', t:`${f.step} · ${f.customer}`, m:`${timer(f)}<span>${esc(f.doerName||'')}</span>`, go:"S.ordF='';go('fms')"})),
@@ -1266,7 +1372,7 @@ function vOverview(){
   return top+`
     <div class="kpis">
       ${kpi('IN OFFICE NOW',`${inNow}<small> / ${A.length}</small>`, lateIn.length?bad(lateIn.length+' came late'):none.length?amb(none.length+' no entry'):ok('All came'), "goTeam('att')")}
-      ${kpi('CHECKLIST TODAY',d.checklist.due?`${cp}%<small> ${d.checklist.done}/${d.checklist.due}</small>`:'–', d.checklist.due?`<div class="bar"><i style="width:${cp}%;background:#F45209"></i></div>`:'<em class="chip">No tasks today</em>', "goTeam('work')")}
+      ${kpi('CHECKLIST TODAY',d.checklist.due?`${cp}%<small> ${d.checklist.done}/${d.checklist.due}</small>`:'–', d.checklist.due?`<div class="bar"><i style="width:${cp}%;background:#F45209"></i></div>`:'<em class="chip">No tasks today</em>', "S.logDay='';S.logP='';goTeam('chk')")}
       ${d.work?kpi('PENDING WORK',all, lateW?bad(lateW+' late'):ok('Nothing late'), "goTeam('work')"):kpi('TASKS OPEN',d.delegation.pending, d.delegation.overdue?bad(d.delegation.overdue+' overdue'):ok('None overdue'), "goTeam('work')")}
       ${kpi('OPEN ORDERS',d.fms.totals.open, fl.length?bad(fl.length+(fl.length===1?' step late':' steps late')):ok('On time'), "S.ordF='';go('fms')")}
       ${S.home.stock?kpi('STOCK OUT TODAY',S.stock?soT:'…', todo.length?amb(todo.length+' not in master'):ok('Master updated'), "S.stkF='"+(todo.length?'todo':'rooms')+"';go('stock')"):''}
@@ -1279,7 +1385,7 @@ function vOverview(){
     ${d.trend?`<div class="sec"><h3>Checklist done, last 7 days</h3></div><div class="card">${trendChart(d.trend)}</div>`:''}
     ${W.length?`<div class="sec"><h3>Pending work by person</h3><a onclick="goTeam('work')">See all</a></div><div class="card">${workBars(W.slice(0,8))}</div>`:''}
     ${D?`<div class="sec"><h3>Done today</h3><span class="muted" style="font-size:13px">${D.chk} checklist · ${D.fms} FMS · ${D.del} tasks${S.home.stock?` · ${soT} stock out`:''}</span></div>
-    ${feed.length?`<div class="card feed">${feed.slice(0,n).map(x=>`<div class="fr"><small>${h12(x.h)}</small><div><b>${esc(x.n)}</b> ${kindChip(x.k)}<div>${esc(x.t)}</div></div></div>`).join('')}${feed.length>6?`<button class="btn sm plain" style="margin:6px auto 0" onclick="S.feedAll=!S.feedAll;render()">${S.feedAll?'Show less':'Show all '+feed.length}</button>`:''}</div>`:'<div class="card empty"><b>Nothing done yet today</b><div>Work shows here as the team marks it done.</div></div>'}`:''}
+    ${feed.length?`<div class="card feed">${feed.slice(0,n).map(x=>`<div class="fr"><small>${h12(x.h)}</small><div><b>${esc(x.n)}</b> ${kindChip(x.k)}<div>${esc(x.t)}</div>${x.p&&x.a?`<div class="m">${plannedDone(x.p,x.a)}</div>`:''}</div></div>`).join('')}${feed.length>6?`<button class="btn sm plain" style="margin:6px auto 0" onclick="S.feedAll=!S.feedAll;render()">${S.feedAll?'Show less':'Show all '+feed.length}</button>`:''}</div>`:'<div class="card empty"><b>Nothing done yet today</b><div>Work shows here as the team marks it done.</div></div>'}`:''}
   </main>`;
 }
 function personSheet(i){
@@ -1287,7 +1393,7 @@ function personSheet(i){
   const L=[...w.items].sort((a,b)=>dueAt({due:a.p})-dueAt({due:b.p})), m=scoreRows(d).find(x=>x.name.toLowerCase()===w.name.toLowerCase());
   sheet(`<h3>${esc(w.name)}</h3><p class="sub">${L.length} pending · ${L.filter(isLate2).length} late${m&&m.score!=null?` · score ${m.score}%`:''}</p>
     <div style="max-height:58vh;overflow:auto;-webkit-overflow-scrolling:touch">${L.map(x=>`<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="font-weight:600;white-space:pre-line">${esc(x.t)}</div>${x.s?`<div class="muted" style="font-size:13px">${esc(x.s)}</div>`:''}<div class="m" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${kindChip(x.k)}${dueChips({due:x.p})}</div></div>`).join('')}</div>
-    <button class="btn ghost" style="margin-top:12px" onclick="closeSheet()">Close</button>`);
+    <button class="btn ghost" style="margin-top:12px" data-p="${esc(w.name)}" onclick="openPerson(this.dataset.p)">Full report of ${esc(w.name)}</button><button class="btn plain" onclick="closeSheet()">Close</button>`);
 }
 function vOrders(){
   const d=team(), b=d&&d.fms;
@@ -1299,11 +1405,24 @@ function vOrders(){
     <div class="sec"><h3>${f?esc(b.steps.find(s=>s.code===f).name):'Waiting steps'}</h3><span class="muted" style="font-size:13px">${L.length} waiting · ${late} late</span></div>
     ${L.map((x,i)=>fmsItem(x,Math.min(i,12),true)).join('')||'<div class="card empty"><b>No order is waiting here</b></div>'}</main>`;
 }
+/* Checklist of every person for one day: planned time, actual time, or not done */
+function vLog(d){
+  if (!d.log) return OLD_BACK;
+  const day=(d.trend||[]).some(x=>x.d===S.logDay)?S.logDay:S.home.today, P=S.logP||'';
+  const all=d.log.filter(x=>x.p.slice(0,10)===day || (day===S.home.today && x.a.slice(0,10)===day)), names=[...new Set(all.map(x=>x.n))].sort(), L=all.filter(x=>!P||x.n===P);
+  const chip=(on,click,t)=>`<button class="${on?'on':''}" onclick="${click}">${t}</button>`, done=L.filter(x=>x.a).length;
+  const groups=names.filter(n=>!P||n===P).map(n=>({n, l:L.filter(x=>x.n===n).sort((a,b)=>a.p<b.p?-1:1)})).filter(g=>g.l.length);
+  return `<div class="lrange">${(d.trend||[]).slice().reverse().map(x=>chip(x.d===day,`S.logDay='${x.d}';render()`, x.d===S.home.today?'Today':niceDate(x.d))).join('')}</div>
+    <div class="field" style="margin:10px 0 0"><select aria-label="Person" onchange="S.logP=this.value;render()"><option value="">All people</option>${[...new Set([...names, ...(P?[P]:[])])].map(n=>`<option ${n===P?'selected':''}>${esc(n)}</option>`).join('')}</select></div>
+    <div class="sec"><h3>${day===S.home.today?'Today':niceDate(day)}</h3><span class="muted" style="font-size:13px">${done} done · ${L.length-done} not done</span></div>
+    ${groups.map(g=>`<div class="card" style="padding:12px 14px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;font-weight:700"><span>${esc(g.n)}</span><span>${g.l.filter(x=>x.a).length}/${g.l.length}</span></div>
+      ${g.l.map(x=>`<div class="lg"><div>${esc(x.t)}</div><div class="m">${x.a?plannedDone(x.p,x.a):`<span class="chip">Planned ${esc(niceDate(x.p))}</span><span class="chip red">Not done</span>${timer({due:x.p})}`}</div></div>`).join('')}</div>`).join('')
+      ||'<div class="card empty"><b>No checklist on this day</b><div>It was a holiday or nothing was planned.</div></div>'}`;
+}
 function vTeam(){
   const d=team(), g=S.teamSeg;
-  const seg=`<div class="seg">${[['work','Pending'],['score','Scores'],['att','Attendance']].map(x=>`<button class="${g===x[0]?'on':''}" onclick="S.teamSeg='${x[0]}';render()">${x[1]}</button>`).join('')}</div>`;
-  const ranges=[['today','Today'],['week','This week'],['lastweek','Last week'],['month','This month']];
-  const bar=g==='score'?`<div class="range">${ranges.map(r=>`<button class="${S.range===r[0]?'on':''}" onclick="setRange('${r[0]}')">${r[1]}</button>`).join('')}</div>`:'';
+  const seg=`<div class="seg">${[['work','Pending'],['chk','Checklist'],['score','Scores'],['att','Attendance']].map(x=>`<button class="${g===x[0]?'on':''}" onclick="S.teamSeg='${x[0]}';render()">${x[1]}</button>`).join('')}</div>`;
+  const bar=g==='score'?rangeBar():'';
   const hdr=header('Team', d&&g==='score'?`${niceDate(d.from)} – ${niceDate(d.to)} · ${teamAt(d)}`:teamAt(d), seg+bar)+'<main class="page" style="padding-top:16px">';
   if (!d) return hdr+teamWait()+'</main>';
   if (g==='work') {
@@ -1313,6 +1432,7 @@ function vTeam(){
         <div class="body"><div class="t">${esc(r.name)}</div><div class="m">${r.late?`<span class="chip red">${r.late} late</span>`:'<span class="chip green">Nothing late</span>'}<span>${[r.c&&r.c+' checklist',r.d&&r.d+' tasks',r.f&&r.f+' FMS'].filter(Boolean).join(' · ')}</span></div></div><div class="qty">${r.all}<small>pending</small></div></button>`; }).join('')
       ||(d.work?'<div class="card empty"><b>No pending work</b><div>Everyone has finished.</div></div>':''))+'</main>';
   }
+  if (g==='chk') return hdr+vLog(d)+'</main>';
   const A=d.attendance, came=A.filter(x=>x.status!=='No entry').length, late=A.filter(x=>x.late), none=A.filter(x=>x.status==='No entry'), auto=A.filter(x=>x.auto), col=scoreCol, misRows=scoreRows(d);
   if (g==='att') return hdr+`
     <div class="sec"><h3>Attendance today</h3><span class="muted" style="font-size:12.5px">Late after ${esc(d.lateAfter)}</span></div>
@@ -1330,10 +1450,7 @@ function vTeam(){
         <div style="font-weight:700">${esc(m.name)}</div>
         <div class="score"><b style="color:${col(m.score)}">${m.score==null?'—':m.score+'%'}</b><div class="muted" style="font-size:11.5px">${m.otp==null?'no work planned':m.otp+'% on time'}</div></div></div>
       <div class="grid">
-        <div><b>${m.chk.d}/${m.chk.p}</b><span>Checklist</span></div>
-        <div><b>${m.del.d}/${m.del.p}</b><span>Tasks</span></div>
-        <div><b>${m.fms.ot}/${m.fms.p}</b><span>O2D on time</span></div>
-        <div><b>${m.att.p}</b><span>Days in${m.att.l?' · '+m.att.l+' late':''}</span></div>
+        ${[['Checklist',m.sc.chk,m.chk.d+'/'+m.chk.p],['Delegation',m.sc.del,m.del.d+'/'+m.del.p],['FMS',m.sc.fms,m.fms.d+'/'+m.fms.p],['Attendance',m.sc.att,m.att.p+'/'+m.days+(m.att.l?' · '+m.att.l+' late':'')]].map(x=>`<div><b style="color:${scoreCol(x[1])}">${x[1]==null?'–':x[1]+'%'}</b><span>${x[0]}${x[1]==null?'':'<br>'+x[2]}</span></div>`).join('')}
       </div></div>`; }).join('') || '<div class="card empty">No data for this period</div>'}
   </main>`;
 }
@@ -1346,7 +1463,7 @@ const Demo = (()=>{
   const att={}; const chk=[
     ['4401','Stock count of finished goods','yash@robust.demo','Daily',at(0,11)],['4402','Update dispatch register','yash@robust.demo','Daily',at(0,17)],['4380','Check courier pickups','yash@robust.demo','Daily',at(-1,16)],
     ['4410','Review FMS delays with team','admin@robust.demo','Daily',at(0,12)],['4411','Approve purchase requests','admin@robust.demo','Weekly',at(0,15)]
-  ].map(x=>({id:x[0],task:x[1],email:x[2],freq:x[3],planned:x[4],day:x[4].slice(0,10),done:false,doneAt:''}));
+  ].map(x=>({id:x[0],task:x[1],email:x[2],freq:x[3],planned:x[4],day:x[4].slice(0,10),done:false,doneAt:'',doneOn:''}));
   let dels=[{id:'k6v9c1c',name:'Yash',task:'Arrange light for packing area',due:ymd(new Date(now-864e5)),revisions:0,status:'Pending'},{id:'a1b2c3d',name:'Yash',task:'Call transporter for Pune rates',due:t,revisions:1,status:'Pending'},{id:'z9y8x7w',name:'Owner',task:'Approve dealer scheme',due:ymd(new Date(+now+2*864e5)),revisions:0,status:'Pending'}];
   const steps=[['S1','PI Prepared','admin@robust.demo','Prepare Proforma Invoice'],['S2','Payment Received/ Credit OK ?','admin@robust.demo','Verify Payment / Credit Approval'],['S3','Stock Check?','yash@robust.demo','Get Confirmation with Preeti Mam'],['S4','Pack & Dispatch','yash@robust.demo','Pack Order and arrange dispatch'],['S5','Confirm Delivery With Client','admin@robust.demo','Call/WhatsApp to Client']];
   let open=[{o:'ORD-0061',c:'Pet Point',z:'Delhi NCR',m:'Courier',s:'S4',pl:at(0,17,30)},{o:'ORD-0062',c:'Happy Paws',z:'Pune',m:'Transporter',s:'S3',pl:at(-1,15)},{o:'ORD-0063',c:'VetCare Clinic',z:'Delhi NCR',m:'Courier',s:'S1',pl:at(0,13)}];
@@ -1361,7 +1478,7 @@ const Demo = (()=>{
     entries:outs.filter(o=>adm||rs.includes(o.r)).sort((a,z)=>z.at-a.at).map(o=>({...o,own:o.e===u.email}))})); };
   const home=u=>({user:u,today:t,stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'Payment received / credit OK?',options:['Yes'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead time to prepare stock (days)',type:'number'}]}},
     attendance:Object.assign({linked:true,state:'out',entries:[],firstIn:'',lastOut:'',hours:0},att[u.email]||{}),
-    checklist:chk.filter(c=>c.email===u.email&&(c.day===t||!c.done)).map(c=>({...c,overdue:!c.done&&c.day<t})),
+    checklist:chk.filter(c=>c.email===u.email&&(c.day===t||!c.done||(c.doneOn||'').slice(0,10)===t)).map(c=>({...c,overdue:!c.done&&c.day<t})),
     delegations:dels.filter(d=>d.name===u.delName&&d.status!=='Completed').map(d=>({...d,overdue:d.due<t})),
     fms:open.map(fo).filter(f=>f.doerEmail===u.email), people:['Owner','Yash','Preeti ','Sonu','Abul ']});
   return { api(action,p,a){
@@ -1378,11 +1495,14 @@ const Demo = (()=>{
       case 'home': return ok(home(u));
       case 'logout': return ok(true);
       case 'stock': return ok(stock(u));
+      case 'stockFind': { const s=stock(u), old={at:new Date(now.getFullYear()-1,4,12,15,10).getTime(),h:true,t:'RM',n:'Fish Oil',d:'In',q:20,u:'Ltr',r:'RM-2',why:'Old inward'}, f=x=>x.n.toLowerCase().includes((p.q||'').toLowerCase())&&(!p.year||String(new Date(x.at).getFullYear())===p.year);
+        return ok({more:false,moves:[...s.moves,...(u.role==='admin'?[old]:[])].filter(f),entries:s.entries.filter(f),years:[String(now.getFullYear()),String(now.getFullYear()-1)]}); }
+      case 'person': return ok({name:p.name,from:p.from,to:p.to,late:'10:30',days:[t,at(-1,1).slice(0,10)],chk:[{t:'Update dispatch register',p:t+' 11:00',a:''},{t:'Attendance - LOG OUT',p:at(-1,18),a:at(-1,18,25)}],del:[{t:'Repair sealing machine',p:at(-1,1).slice(0,10),a:t+' 10:55',done:true,rev:1}],fms:[{t:'S4 Pack & Dispatch',s:'Pet Point · ORD-0061',p:at(-1,17,30),a:at(-1,16)}],att:[{d:at(-1,1).slice(0,10),i:'09:50',o:'18:30'},{d:t,i:'10:48',o:''}],stk:outs.filter(o=>o.by===p.name).map(o=>({at:o.at,n:o.n,q:o.q,u:o.u,r:o.r,why:o.why}))});
       case 'stockOut': { const x=mats.find(m=>sid(m)===p.k); outs.push({id:Math.random().toString(36).slice(2,9),at:Date.now(),t:x[0],r:x[5],n:x[1],q:TO(p.qty,p.unit,x[3]),u:x[3],as:p.unit===x[3]?'':p.qty+' '+p.unit,why:p.why||'',by:u.name,e:u.email,m:false,c:false}); return ok(stock(u)); }
       case 'stockCancel': outs.find(o=>o.id===p.id).c=true; return ok(stock(u));
       case 'stockMaster': outs.filter(o=>p.ids.includes(o.id)).forEach(o=>o.m=p.on!==false); return ok(stock(u));
       case 'punch': { const x=att[u.email]||(att[u.email]={state:'out',entries:[],firstIn:'',lastOut:'',hours:0}); if(p.type==='IN'){x.state='in'; if(!x.firstIn)x.firstIn=hm();} else {x.state='out'; x.lastOut=hm(); x.hours=7.9;} x.entries.push({type:p.type,time:hm()}); return ok(home(u)); }
-      case 'tickChecklist': { const c=chk.find(x=>x.id===p.taskId); c.done=true; c.doneAt=hm(); return ok(home(u)); }
+      case 'tickChecklist': { const c=chk.find(x=>x.id===p.taskId); c.done=true; c.doneAt=hm(); c.doneOn=t+' '+hm(); return ok(home(u)); }
       case 'doneDelegation': dels.find(d=>d.id===p.taskId).status='Completed'; return ok(home(u));
       case 'reviseDelegation': { const d=dels.find(x=>x.id===p.taskId); d.due=p.date; d.revisions++; return ok(home(u)); }
       case 'addDelegation': if(!p.task) return {ok:false,error:'Write the task'}; dels.push({id:Math.random().toString(36).slice(2,9),name:p.name.trim(),task:p.task,due:p.date,revisions:0,status:'Pending'}); return ok(home(u));
@@ -1391,7 +1511,8 @@ const Demo = (()=>{
       case 'dashboard': return ok({from:p.from,to:p.to,today:t,lateAfter:'10:30',
         attendance:[{name:'Yash',status:att['yash@robust.demo']?.state==='in'?'In office':'Checked out',inTime:'09:41',outTime:'',hours:3.2,late:false,auto:false,selfie:'',map:''},{name:'Preeti Saini',status:'In office',inTime:'10:48',outTime:'',hours:1.1,late:true,auto:false},{name:'Abul Hasan',status:'Auto out',inTime:'09:58',outTime:'20:00',hours:10,late:false,auto:true},{name:'Sonu',status:'No entry',inTime:'',outTime:'',hours:0}],
         work:[{name:'Yash',items:[{k:'c',t:'Check courier pickups',p:at(-1,16)},{k:'d',t:'Arrange light for packing area',p:ymd(new Date(now-864e5))},{k:'d',t:'Call transporter for Pune rates',p:t},{k:'f',t:'Stock Check?',s:'Happy Paws · ORD-0062',p:at(-1,15)}]},{name:'Preeti Saini',items:[{k:'c',t:'Send daily sales report',p:at(1,18)}]},{name:'Abul Hasan',items:[{k:'c',t:'Clean machine',p:at(-2,17)},{k:'c',t:'Batch record',p:at(1,17)}]}],
-        trend:[-6,-5,-4,-3,-2,-1,0].map((n,i)=>({d:at(n,1).slice(0,10),p:i===3?0:24,n:i===3?0:[20,22,18,0,23,21,15][i]})),did:{chk:3,del:1,fms:1,feed:[{h:'12:10',n:'Yash',k:'f',t:'Pack & Dispatch · Pet Point'},{h:'11:40',n:'Preeti Saini',k:'c',t:'Update stock register'},{h:'10:55',n:'Abul Hasan',k:'d',t:'Repair sealing machine'},{h:'10:20',n:'Preeti Saini',k:'c',t:'Check emails'},{h:'09:50',n:'Yash',k:'c',t:'Open packing room'}]},
+        log:[{n:'Lakshman',t:'Attendance - LOG OUT',p:at(-1,18),a:at(-1,18,25)},{n:'Lakshman',t:'Attendance - LOG IN',p:t+' 10:00',a:t+' 09:52'},{n:'Lakshman',t:'RM-2 stock check',p:t+' 11:00',a:''},{n:'Preeti Saini',t:'Update stock register',p:at(-1,17),a:t+' 11:40'}],
+        trend:[-6,-5,-4,-3,-2,-1,0].map((n,i)=>({d:at(n,1).slice(0,10),p:i===3?0:24,n:i===3?0:[20,22,18,0,23,21,15][i]})),did:{chk:3,del:1,fms:1,feed:[{h:'12:10',n:'Yash',k:'f',p:t+' 11:00',a:t+' 12:10',t:'Pack & Dispatch · Pet Point'},{h:'11:40',n:'Preeti Saini',k:'c',p:at(-1,17),a:t+' 11:40',t:'Update stock register'},{h:'10:55',n:'Abul Hasan',k:'d',t:'Repair sealing machine'},{h:'10:20',n:'Preeti Saini',k:'c',t:'Check emails'},{h:'09:50',n:'Yash',k:'c',t:'Open packing room'}]},
         checklist:{due:24,done:15},delegation:{pending:dels.filter(d=>d.status!=='Completed').length,overdue:1,list:[]},fms:board(),
         mis:[{name:'Yash',chk:{p:12,d:11,ot:10},del:{p:3,d:2,ot:2},fms:{p:8,d:7,ot:6},att:{p:5,l:0}},{name:'Preeti Saini',chk:{p:14,d:14,ot:13},del:{p:5,d:4,ot:3},fms:{p:12,d:12,ot:11},att:{p:5,l:2}},{name:'Abul Hasan',chk:{p:10,d:6,ot:5},del:{p:2,d:1,ot:0},fms:{p:0,d:0,ot:0},att:{p:4,l:1}}]});
     }

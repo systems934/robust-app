@@ -122,6 +122,7 @@ Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?spee
    - **Room Admins**: Room, Name, Email, Active, Note
    - **Stock Out**: Entry ID, Date & Time, Type, Room, Item Name, SKU Code, Quantity, Unit, Typed As, Reason, Taken By, Email, Updated in Master, Updated On, Cancelled, Cancelled By
    - **Material Sheets**: Type, Sheet Link, Tab, Room if the Rooms cell is empty, Active, Note
+   - **Same Person** (only if someone uses two emails): Name, Main Email, Other Email. Both logins then show all of that person's work
 2. Put its ID in `Config.gs` under `SHEETS` as `stock`.
 3. The master sheets are only read. A person sees the materials whose **Rooms** cell is their room.
    In / Out rows in the "Stock" tab of a master sheet show in the app too. An Out row with the same item and quantity
