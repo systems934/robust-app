@@ -358,7 +358,8 @@ function cached(action){
 async function call(action, payload, quiet){
   if (!READS.includes(action) && !LOGIN_ACTIONS.includes(action)) payload = Object.assign({rid:newId()}, payload);  // same id on a retry = saved only once
   if (INSTANT.includes(action) && S.home) { const h = queueAction(action, payload, !S.offline); syncSoon(); return h; }
-  setLoad(true);
+  const bar = quiet !== 'silent';                        // background checks do not show the loading line
+  if (bar) setLoad(true);
   const asked = Date.now();
   try{
     const res = await rawCall(action, payload);
@@ -381,7 +382,7 @@ async function call(action, payload, quiet){
     } else if (/^LOGIN:/.test(e.message)) { toast(e.message.replace(/^LOGIN:\s*/,''), 'err'); setTimeout(()=>logout(true), 600); }
     else if (!quiet) { toast(e.message, 'err'); vib([40,60,40]); }
     throw e;
-  } finally { setLoad(false); }
+  } finally { if (bar) setLoad(false); }
 }
 
 /* ----- offline queue ----- */
@@ -414,7 +415,7 @@ async function syncQueue(){
   if (syncing || !S.auth || !queue().length) return;             // also runs on the PIN screen: saved work must not wait
   syncing = true;
   if (S.offline) { if (!(await hasInternet())) { syncing = false; return; } S.offline = false; }
-  S.syncing = true; paintNet();
+  S.syncing = Date.now(); paintNet(); setTimeout(paintNet, 4100);
   let sent = 0, offlineSent = 0, last = null; const problems = [];
   const took = (it, r) => {                                       // one save was answered: take it off the list
     if (!r.ok && !/^Already|already done/i.test(r.error)) problems.push(r.error);
@@ -446,7 +447,7 @@ async function syncQueue(){
     if (problems.length) toast(problems.length+' action(s) could not be saved: '+problems[0], 'err');
     else if (offlineSent) toast('Synced '+offlineSent+' offline action'+(offlineSent>1?'s':'')+' ✓', 'ok');
     if (!S.locked) render();
-    if (!last || problems.length) refreshQuiet();
+    if (!last || last.quick || problems.length) setTimeout(refreshQuiet, 1200);      // then look for the next step in the sheet
     if (queue().length && !S.slow && !S.offline) syncSoon();       // tapped while sending
   } else paintNet();
 }
@@ -478,6 +479,7 @@ function netBar(){
   const n = S.auth ? queue().length : 0;
   const off = S.offline;
   if (!off && !n && !S.slow) return '';
+  if (S.syncing && !off && !S.slow && Date.now()-S.syncing < 4000) return '';     // a normal save: no message needed
   const d = S.dataAt ? new Date(S.dataAt) : null;
   const age = d ? (ymd(d)===ymd(new Date()) ? d.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}) : d.toLocaleDateString('en-IN',{day:'numeric',month:'short'})) : '';
   const txt = S.syncing ? (off ? `Syncing ${n} action${n>1?'s':''}…` : 'Saving to sheet…') 
@@ -636,7 +638,7 @@ function showLogin(step, email){
 }
 async function loggedIn(email, token){
   S.auth = { email, token }; LS.set('robust_auth', S.auth);
-  try { S.home = await call('home'); } catch(e){ return; }
+  try { S.home = await call('home', {quick:true}); } catch(e){ return; }
   vib(20);
   if (S.home.user.isNew) return showName(setPin);
   setPin();
@@ -676,14 +678,22 @@ async function logout(force){
 /* ================= RENDER ================= */
 function isAdmin(){ return S.home && S.home.user.role==='admin'; }
 function enterApp(){ S.tab = S.tab || 'home'; render(); refreshQuiet().then(()=>{ if (isAdmin() && !(S.tab==='dash' && S.dashSeg==='team')) setTimeout(()=>{ if (S.auth && !S.locked) loadDash(); }, 800); }); }
-const looks = h => JSON.stringify(h, (k,v)=>k==='hours'||k==='delayHrs' ? undefined : v);
+const looks = h => JSON.stringify(h, (k,v)=>k==='hours'||k==='delayHrs'||k==='quick' ? undefined : v);
 let quietP = null;
 function refreshQuiet(){
   if (quietP) return quietP;
-  quietP = (async()=>{ const old = S.home && looks(S.home), was = S.offline;
-    try { const h = await call('home', {}, true); if (!S.auth) return; S.home = h; if (S.locked) return;
-      if (looks(S.home)!==old || was!==S.offline) render(); else paintNet(); }      // nothing new: leave the screen alone
-    catch(e){ paintNet(); } })().finally(()=>{ quietP = null; });
+  const show = async quick => {
+    const old = S.home && looks(S.home), was = S.offline;
+    const h = await call('home', quick ? {quick:true} : {}, 'silent'); if (!S.auth) return false;
+    S.home = h; if (S.locked) return h.quick;
+    if (looks(h)!==old || was!==S.offline) render(); else paintNet();       // nothing new: leave the screen alone
+    return h.quick;
+  };
+  quietP = (async()=>{ try {
+      const old = !S.home || S.home.today !== ymd(new Date()) || Date.now()-(S.dataAt||0) > 60000;
+      if (old && await show(true)===false) return;                          // first what is ready (about a second)…
+      if (S.auth) await show(false);                                        // …then changes made in the sheets
+    } catch(e){ paintNet(); } })().finally(()=>{ quietP = null; });
   return quietP;
 }
 function render(){
@@ -705,12 +715,14 @@ async function go(tab){
   render();
 }
 async function refresh(){
+  if (S.refreshing) return; S.refreshing = true; toast('Reading Google Sheets…');
   await syncQueue();
   try {
+    await refreshQuiet();                                                   // new ticks and steps first, then everything again
     S.home = await call('home', {fresh:true}, true);
     if (S.tab==='dash' && S.dashSeg==='team' && isAdmin()) await loadDash(true);
     if (S.tab==='fms' && isAdmin() && S.fmsSeg==='all') S.board = await call('fmsBoard', {fresh:true}, true);
-  } catch(e){}
+  } catch(e){} finally { S.refreshing = false; }
   render(); toast(S.offline ? "You're offline · showing saved data" : S.slow ? 'Google Sheets is slow · showing saved data' : 'Updated', S.offline||S.slow ? '' : 'ok');
 }
 function header(title, sub, extra){

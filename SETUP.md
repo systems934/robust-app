@@ -111,3 +111,7 @@ The app keeps a small copy of the sheet data for 6 minutes. A timer can keep tha
 
 It works from 8 am to 10 pm only. Ticks from anywhere (the app or the Data Studio links) show in an open app within about a minute. Other changes typed directly in a sheet (a new task, a new date) take up to 6 minutes, or show at once after **Refresh**.
 To see how long each sheet takes, run **`testSpeed`** and look at the log.
+
+### Is it slow?
+
+Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?speed=1` at the end of the link to see how many seconds each sheet takes (only times, no data; at most once a minute).
