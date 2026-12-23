@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23j';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23k';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -52,7 +52,7 @@ function api(action, payload, auth) {
     const fn = ACTIONS[action];
     if (!fn) throw new Error('Unknown action: ' + action);
     if (ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'admin') throw new Error('Only admin can see this');
-    if (/^ea[A-Z]/.test(action) && !user.ea && user.role !== 'admin') throw new Error('Only the EA can do this');
+    eaMay_(user, action); EA_ = /^ea[A-Z]/.test(action);
     if (user.isNew && action !== 'home' && action !== 'register') throw new Error('Enter your name first');
     let lock = null;
     if (WRITE_ACTIONS.indexOf(action) >= 0) { lock = LockService.getScriptLock(); lock.waitLock(25000); }
@@ -73,7 +73,9 @@ function api(action, payload, auth) {
 }
 
 /** Several saves from one phone in one go (quick taps, or work done offline). Each answers on its own. */
-const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut'];
+const EA_WRITES = ['eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
+const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut'].concat(EA_WRITES);
+function eaMay_(user, action) { if (/^ea[A-Z]/.test(action) && !user.ea && user.role !== 'admin') throw new Error('Only the EA can do this'); }
 function batch_(user, p) {
   if (user.isNew) throw new Error('Enter your name first');
   NO_HOME_ = true;
@@ -84,6 +86,7 @@ function batch_(user, p) {
       const q = it.payload || {}, rid = q.rid ? 'rid_' + String(q.rid).slice(0, 60) : '';
       try {
         if (BATCH_ACTIONS.indexOf(it.action) < 0) throw new Error('Unknown action: ' + it.action);
+        eaMay_(user, it.action);
         if (!(rid && cache_().get(rid))) { ACTIONS[it.action](user, q); if (rid) cache_().put(rid, '1', 21600); }
         results.push({ ok: true });
       } catch (e) { results.push({ ok: false, error: e.message }); }
@@ -188,7 +191,7 @@ function forget_(key, name) { delete TABLES_[key + '|' + name]; }
 // The big tabs are read once, cut down to what the app needs, and kept for a few minutes for EVERYONE.
 // An action in the app changes the snapshot too, so it shows at once. "Refresh" in the app reads the sheets again.
 const SNAP_SECONDS = 360;
-let FRESH_ = false, NO_HOME_ = false, QUICK_ = false;
+let FRESH_ = false, NO_HOME_ = false, QUICK_ = false, EA_ = false;
 const KEEP_SECONDS = 21600;            // an older picture is still kept this long, so nobody has to wait for a sheet
 const SNAP_AGE = { att: 60, del: 60, als: 600, sth: 120, dash: 120, attset: 3600, stk: 60, stl: 20 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
 function snapAge_(name) { return (SNAP_AGE[name] || SNAP_SECONDS) * 1000; }
@@ -492,7 +495,7 @@ function clearAppCache() { clearCaches_(); ['chk', 'att', 'attset', 'del', 'fms'
 
 // ---------------- Home ----------------
 function home_(u) {
-  if (NO_HOME_) return null;                                  // inside a batch: the screen data is made once at the end
+  if (NO_HOME_ || EA_) return null;                                  // inside a batch: the screen data is made once at the end
   snapPreload_(['att', 'attset', 'chk', 'del', 'fms', 'stk', 'stl']);
   const now = new Date();
   // {email} / {name} in a report link = this person's email / checklist name (pre-sets the report's filter)
@@ -780,7 +783,7 @@ function addDelegation_(u, p) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Pick a date');
   const t = table_('delegation', 'Master'), d = parseDay_(date);
   const by = delCol_(t, 'Given By'), row = new Array(Math.max(9, t.head.length)).fill('');
-  row[t.c('Task ID')] = 'a' + (Math.random().toString(36) + '000000').slice(2, 8);      // starts with a letter, so the sheet never reads it as a number
+  row[t.c('Task ID')] = /^a[a-z0-9]{6}$/.test(str_(p.id)) && !t.rows.some(r => str_(r[t.c('Task ID')]) === p.id) ? p.id : 'a' + (Math.random().toString(36) + '000000').slice(2, 8);      // starts with a letter, so the sheet never reads it as a number
   row[t.c('Name')] = name; row[t.c('Task')] = plain_(task); row[by] = plain_(giver_(u));
   row[t.c('First Date')] = d; row[t.c('Latest Revision')] = d;
   row[t.c('Total Revisions')] = 0; row[t.c('Status')] = 'Pending';
@@ -827,7 +830,7 @@ function eaTasks_(u) {
 }
 /** Open work of every employee: checklist, tasks and FMS steps */
 function eaWork_() { const w = workPeople_(); return { work: Object.keys(w).map(k => w[k]) }; }
-function eaEnd_(u) { forget_('delegation', 'Master'); snapSaved_('del'); return eaTasks_(u); }
+function eaEnd_(u) { forget_('delegation', 'Master'); snapSaved_('del'); return NO_HOME_ ? null : eaTasks_(u); }
 /** The task's row, read again now, so a row that moved is never changed by mistake */
 function eaRow_(u, p) {
   forget_('delegation', 'Master');

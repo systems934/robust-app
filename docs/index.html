@@ -328,9 +328,10 @@ const LS = {
 };
 const ck = k => 'robust_'+k+'_'+(S.auth?S.auth.email:'');
 const RETURNS_HOME = ['home','punch','tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone'];
-const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone','stockOut'];  // attendance needs internet
+const EA_WRITES = ['eaAdd','eaRevise','eaDoer','eaRemark','eaDone','eaDelete','eaRestore'];
+const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone','stockOut',...EA_WRITES];  // attendance needs internet
 // Speed: these update the screen at once and save to the sheet in the background
-const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','fmsDone'];
+const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone',...EA_WRITES];
 // kind 'offline' = the phone really has no internet; 'busy' = internet is fine but Google Sheets did not answer properly
 class NetError extends Error { constructor(m, kind){ super(m); this.kind = kind || 'busy'; } }
 const READS = ['home','fmsBoard','dashboard','stock','stockFind','person','eaTasks','eaWork'];          // safe to ask again
@@ -430,6 +431,20 @@ function mark(h, it){
     if (S.board) S.board.pending = S.board.pending.filter(x=>!(x.orderId===payload.orderId && x.stepCode===payload.stepCode));
   }
 }
+/* The same for the task desk of the EA and admin */
+function markEA(d, it){
+  const {action, payload:p} = it, now=new Date(it.at), at=ymd(now)+' '+hhmm(now), x=d.tasks.find(t=>t.id===p.taskId), log=(t,act,old,nw)=>(t.hist=t.hist||[]).push({at,act,old:old||'',now:nw||'',note:p.remark||'',by:d.me||''});
+  const touch=()=>{ if (p.remark) x.remark=p.remark; x.pending=true; };
+  if (action==='eaAdd') { if (d.tasks.some(t=>t.id===p.id)) return; const n={id:p.id,name:p.name,task:p.task.trim(),due:p.date,first:p.date,r1:'',r2:'',revisions:0,status:'Pending',by:d.me||'',remark:p.remark||'',done:false,doneOn:'',pending:true}; log(n,'Given'); d.tasks.unshift(n); }
+  else if (action==='eaRestore') { const i=(d.gone||[]).findIndex(t=>t.id===p.taskId); if (i>=0) { const g=d.gone.splice(i,1)[0]; if (!x) d.tasks.unshift({first:'',r1:'',r2:'',due:'',revisions:0,status:'Pending',done:false,doneOn:'',remark:'',...(g.was||{id:g.id,name:g.name,task:g.task}),pending:true}); } }
+  else if (!x) return;
+  else if (action==='eaRevise') { if (x.due===p.date) return; log(x,'Date changed',x.due,p.date); if (!x.r1) x.r1=p.date; else x.r2=p.date; x.due=p.date; x.revisions++; touch(); }
+  else if (action==='eaDoer') { if (x.name.trim()===p.name) return; log(x,'Doer changed',x.name,p.name); x.name=p.name; touch(); }
+  else if (action==='eaRemark') { x.remark=p.remark||''; x.pending=true; }
+  else if (action==='eaDone') { if (!x.done) { x.done=true; x.status='Completed'; x.doneOn=at; x.pending=true; } }
+  else if (action==='eaDelete') { d.tasks=d.tasks.filter(t=>t!==x); (d.gone=d.gone||[]).unshift({id:x.id,name:x.name,task:x.task,at,by:d.me||'you',note:p.remark||'',was:x}); }
+}
+function overlayEA(d){ if (d && d.tasks) queue().forEach(it=>{ if (EA_WRITES.includes(it.action)) markEA(d, it); }); return d; }
 function overlay(h){ if (h && h.delegations) h.delegations = h.delegations.filter(d=>!/shifted/i.test(d.status||''));   // moved to a new row for the next week: only the new one is open
   if (h && h.checklist) queue().forEach(it=>mark(h, it)); return h; }
 function queueAction(action, payload, online){
@@ -448,10 +463,10 @@ async function syncQueue(){
   syncing = true;
   if (S.offline) { if (!(await hasInternet())) { syncing = false; return; } S.offline = false; }
   S.syncing = Date.now(); paintNet(); setTimeout(paintNet, 4100);
-  let sent = 0, offlineSent = 0, last = null; const problems = [];
+  let sent = 0, offlineSent = 0, last = null, eaSent = false; const problems = [];
   const took = (it, r) => {                                       // one save was answered: take it off the list
     if (!r.ok && !/^Already|already done/i.test(r.error)) problems.push(r.error);
-    const q = queue(); q.shift(); LS.set(ck('queue'), q); sent++; if (!it.online) offlineSent++; S.wroteAt = Date.now();
+    const q = queue(); q.shift(); LS.set(ck('queue'), q); sent++; if (EA_WRITES.includes(it.action)) eaSent = true; if (!it.online) offlineSent++; S.wroteAt = Date.now();
   };
   const who = S.auth.email;
   try {
@@ -466,13 +481,16 @@ async function syncQueue(){
       if (S.noBatch) { took(q[0], res); if (res.ok && res.data && res.data.user) last = res.data; }
       else {
         let busy = false;
-        for (let i=0; i<items.length; i++) { const r = (res.data.results||[])[i]; if (!r || (!r.ok && BUSY.test(r.error||''))) { busy = true; break; } took(q[i], r); }
+        for (let i=0; i<items.length; i++) { let r = (res.data.results||[])[i];
+          // backend before 23k: one by one
+          if (r && !r.ok && /^Unknown action: ea/.test(r.error)) { try { r = await rawCall(items[i].action, items[i].payload); } catch(e){ netFail(e); r = null; } } if (!r || (!r.ok && BUSY.test(r.error||''))) { busy = true; break; } took(q[i], r); }
         last = res.data.home;
         if (busy) { S.slow = true; break; }
       }
       q = queue();
     }
   } finally { syncing = false; S.syncing = false; }
+  if (eaSent) { eaAt = 0; S.eaWork = null; setTimeout(()=>{ if (S.auth && !S.locked && canEA()) loadEA(true); }, 50); }
   if (sent) {
     S.repV = (S.repV||0)+1; S.dash = null; if (S.stock) loadStock();
     if (last && last.user) { S.home = overlay(last); S.dataAt = Date.now(); saveCache('home', S.home); }
@@ -952,14 +970,14 @@ const canEA = () => !!S.home && (isAdmin() || !!S.home.user.ea);
 const onEA = () => !S.locked && ((isEA() && (S.tab==='tasks'||S.tab==='home')) || (isAdmin() && S.tab==='team' && S.teamSeg==='tasks'));
 const byChip = (by,me) => by ? `<span class="chip">Given by ${by===me?'you':esc(by)}</span>` : '';
 const isEA = () => !!(S.home && S.home.user.ea) && !isAdmin();
-const eaData = () => { if (!S.ea) { const c=LS.get(ck('ea')); if (c) S.ea=c.data; } return S.ea; };
+const eaData = () => { if (!S.ea) { const c=LS.get(ck('ea')); if (c) S.ea=overlayEA(c.data); } return S.ea; };
 const eaLate = x => !x.done && isLate({due:x.due});
 let eaP=null, eaAt=0;
 function loadEA(fresh){
   if (eaP) return eaP;
   if (!fresh && S.ea && Date.now()-eaAt<30000) return;
   S.eaErr='';
-  eaP=(async()=>{ try { const n=S.eaN||0, d=await call('eaTasks',{},'silent'); if (n===(S.eaN||0)) { S.ea=d; eaAt=Date.now(); } } catch(e){ S.eaErr=/Unknown action/.test(e.message)?'Deploy the newest Code.gs to see this.':S.offline?'No internet. Showing what was saved on this phone.':'It did not load. Tap refresh.'; }
+  eaP=(async()=>{ try { const asked=Date.now(), d=await call('eaTasks',{},'silent'); if ((S.wroteAt||0)>=asked) setTimeout(()=>{ if (S.auth && canEA()) loadEA(true); }, 1500); else { S.ea=overlayEA(d); eaAt=Date.now(); } } catch(e){ S.eaErr=/Unknown action/.test(e.message)?'Deploy the newest Code.gs to see this.':S.offline?'No internet. Showing what was saved on this phone.':'It did not load. Tap refresh.'; }
     if (S.taskTab==='work') await loadEAWork(); })().finally(()=>{ eaP=null; if (onEA()) render(); });
   return eaP;
 }
@@ -978,7 +996,7 @@ function eaDates(x){ const L=[x.first,x.r1,x.r2].filter(Boolean); if (x.due && L
 function eaItem(x){
   const [bg,fg]=avc(x.name);
   return `<div class="item ea" style="align-items:flex-start"><div class="lead" style="background:${bg};color:${fg}">${initials(x.name)}</div><div class="body"><div class="muted" style="font-size:13px;font-weight:600">${esc(x.name)}</div><div class="t" style="white-space:pre-line">${esc(x.task)}</div>
-    <div class="m">${x.done?(x.doneOn?plannedDone(x.due,x.doneOn):`<span class="chip">Due ${esc(niceDate(x.due))}</span><span class="chip green">Completed</span>`):dueChips({due:x.due})}${x.revisions?`<span class="chip amber">Revised ${x.revisions} time${x.revisions>1?'s':''}</span>`:''}</div>
+    <div class="m">${x.done?(x.doneOn?plannedDone(x.due,x.doneOn):`<span class="chip">Due ${esc(niceDate(x.due))}</span><span class="chip green">Completed</span>`):dueChips({due:x.due})}${x.revisions?`<span class="chip amber">Revised ${x.revisions} time${x.revisions>1?'s':''}</span>`:''}${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div>
     ${eaDates(x)}${x.by?`<div class="m">${byChip(x.by,eaData().me)}</div>`:''}${x.remark?`<div style="font-size:13.5px;margin-top:6px"><b>Remark:</b> ${esc(x.remark)}</div>`:''}
     <div class="acts">${x.done?'':`<button class="btn sm" onclick="eaRevise('${esc(x.id)}')">Revise date</button>`}<button class="btn sm plain" onclick="eaMore('${esc(x.id)}')">More options</button></div></div></div>`;
 }
@@ -1008,11 +1026,14 @@ function eaMain(){
     <div class="field" style="flex:1;margin:0;min-width:0"><select aria-label="Person" onchange="S.eaP=this.value;render()"><option value="">Everyone</option>${names.map(n=>`<option ${n===S.eaP?'selected':''}>${esc(n)}</option>`).join('')}</select></div></div>
     <div id="ealist">${eaList()}</div>`;
 }
+/* Shows at once and saves in the background (also without internet) */
 async function eaDo(b, action, payload, msg){
   if (b.disabled) return; b.disabled=true;
-  if (S.offline && !(await hasInternet())) { b.disabled=false; return toast('This needs internet. Connect and try again.','err'); }
-  try { S.eaN=(S.eaN||0)+1; const d=await call(action,payload); S.eaN++; S.ea=d; eaAt=Date.now(); S.eaWork=null; S.dash=null; closeSheet(); vib(25); toast(msg,'ok'); render(); if (S.taskTab==='work') loadEAWork().then(render); refreshQuiet(); }
-  catch(e){ b.disabled=false; if (e instanceof NetError) toast('Not saved. Check the internet and try again.','err'); }
+  if (action==='eaAdd') payload.id='a'+(Math.random().toString(36)+'000000').slice(2,8);
+  const at=new Date().toISOString(), d=eaData(), was=S.offline;
+  if (d) markEA(d,{action,payload,at});
+  await call(action,payload); if (d) LS.set(ck('ea'),{data:d,at:Date.now()});
+  closeSheet(); vib(25); if (!was) toast(msg,'ok'); render();
 }
 const eaGet = id => eaData().tasks.find(x=>x.id===id);
 const eaTop = x => `<p class="sub" style="white-space:pre-line"><b>${esc(x.name)}</b> · ${esc(x.task)}</p>`;
@@ -1089,7 +1110,7 @@ function assignSheet(){
   <div class="field"><label>Who</label><select id="au">${S.home.people.map(n=>`<option>${esc(n)}</option>`).join('')}</select></div>
   <div class="field"><label>By date</label><input id="ad" type="date" min="${ymd(new Date())}" value="${ymd(t)}"></div>
   <button class="btn" id="go">Give task</button>`);
-  $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('addDelegation',{task:$('#at').value,name:$('#au').value,date:$('#ad').value}); S.dash=null; closeSheet(); vib(25); okToast('Task given'); render(); }catch(e){ $('#go').disabled=false; } };
+  $('#go').onclick = async ()=>{ if (!$('#at').value.trim()) return toast('Write the task','err'); $('#go').disabled=true; try{ S.home=await call('addDelegation',{task:$('#at').value,name:$('#au').value,date:$('#ad').value}); S.dash=null; closeSheet(); vib(25); okToast('Task given'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
 /* ---------- STOCK OUT (room admins take material out; MIS updates the master sheet by hand) ---------- */
@@ -1625,7 +1646,7 @@ const Demo = (()=>{
       case 'eaTasks': case 'eaAdd': case 'eaRevise': case 'eaDoer': case 'eaRemark': case 'eaDone': case 'eaDelete': case 'eaRestore': {
         const me=u.role==='admin'?u.name+' (Admin)':u.name; if (!u.ea && u.role!=='admin') return {ok:false,error:'Only the EA can do this'};
         const G=Demo.gone||(Demo.gone=[]), d=dels.find(x=>x.id===p.taskId), log=(x,act,old,nw)=>(x.hist=x.hist||[]).push({at:t+' '+hm(),act,old:old||'',now:nw||'',note:p.remark||'',by:me}), rm=x=>{ if(p.remark) x.remark=p.remark; };
-        if (action==='eaAdd') { const x={id:Math.random().toString(36).slice(2,9),name:p.name,task:p.task,due:p.date,first:p.date,by:me,revisions:0,status:'Pending'}; rm(x); log(x,'Given'); dels.push(x); }
+        if (action==='eaAdd') { const x={id:p.id||Math.random().toString(36).slice(2,9),name:p.name,task:p.task,due:p.date,first:p.date,by:me,revisions:0,status:'Pending'}; rm(x); log(x,'Given'); dels.push(x); }
         if (action==='eaRevise') { log(d,'Date changed',d.due,p.date); d.first=d.first||d.due; if(!d.r1) d.r1=p.date; else d.r2=p.date; d.due=p.date; d.revisions++; rm(d); }
         if (action==='eaDoer') { log(d,'Doer changed',d.name,p.name); d.name=p.name; rm(d); }
         if (action==='eaRemark') { d.remark=p.remark; log(d,'Remark'); }
@@ -1654,7 +1675,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v29';                                          // same number as CACHE in sw.js
+const APP_V = 'v30';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
