@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23c';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23d';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
@@ -39,7 +39,7 @@ function api(action, payload, auth) {
   try {
     payload = payload || {};
     // Quick: answer from the shared snapshots, no waiting for a sheet. The app then asks once more in the background (live).
-    QUICK_ = action === 'home' ? !!payload.quick : ['batch', 'punch'].concat(BATCH_ACTIONS).indexOf(action) >= 0;
+    QUICK_ = action === 'home' ? !!payload.quick : ['batch', 'punch', 'requestCode'].concat(BATCH_ACTIONS).indexOf(action) >= 0;
     if (action === 'requestCode') return { ok: true, data: requestCode_(payload) };
     if (action === 'verifyCode') return { ok: true, data: verifyCode_(payload) };
     const user = session_(auth);
@@ -262,7 +262,8 @@ function speedText_() {
   step('Look for new checklist ticks', () => tab_('checklist', 'Consolidated').getLastRow());
   step('Look for new FMS steps', () => tab_('o2d', 'Data').getLastRow());
   FRESH_ = true; Object.keys(MEM_).forEach(k => delete MEM_[k]); CHK_LIVE_ = null; FMS_LIVE_ = null; DIR_ = null;
-  step('Read people', directory_); step('Read checklist', chkSnap_); step('Read FMS', fmsSnap_); step('Read delegation', delOpen_); step('Read attendance', attToday_);
+  step('Read people', directory_); cache_().remove('mp_v2'); step('Read names in the checklist (once an hour)', masterPeople_); step('Read checklist', chkSnap_); step('Read FMS', fmsSnap_); step('Read delegation', delOpen_); step('Read attendance', attToday_);
+  step('Read admin scores', () => snap_('dash', () => dashAll_(null, dashRanges_())));
   const t = out.join('\n'); cache_().put('speed_v1', t, 60); return t;
 }
 /** Run from the editor to see how long each sheet takes (View > Logs) */
@@ -340,7 +341,8 @@ function directory_() {
 }
 /** [email, name, department] of everyone in the checklist Master. The tab is long, so this is kept for 6 hours. */
 function masterPeople_() {
-  if (!FRESH_) try { const c = cache_().get('mp_v1'); if (c) return JSON.parse(c); } catch (e) {}
+  // This is the slowest read of all (over 20 s), so even the timer does it only once an hour
+  try { const c = JSON.parse(cache_().get('mp_v2') || 'null'); if (c && (!FRESH_ || Date.now() - c.at < 36e5)) return c.d; } catch (e) {}
   const m = chkHead_(), n = m.last - 1, seen = {}, out = [];
   if (n < 1) return out;
   const col = c => c < 0 ? null : m.sheet.getRange(2, c + 1, n, 1).getValues();
@@ -349,7 +351,7 @@ function masterPeople_() {
     const e = low_((e1 && e1[i][0]) || (e2 && e2[i][0])); if (!e || seen[e]) continue;
     seen[e] = 1; out.push([e, nm ? str_(nm[i][0]) : '', dp ? str_(dp[i][0]) : '']);
   }
-  try { cache_().put('mp_v1', JSON.stringify(out), 21600); } catch (e) {}
+  try { cache_().put('mp_v2', JSON.stringify({ at: Date.now(), d: out }), 21600); } catch (e) {}
   return out;
 }
 function profile_(email) {
@@ -388,7 +390,7 @@ function register_(u, p) {
   const i = v.findIndex((r, k) => k > 0 && low_(r[0]) === u.email);
   if (i > 0) s.getRange(i + 1, 2, 1, 2).setValues([[name, dept]]);
   else s.appendRow([u.email, name, dept, new Date(), 'Active']);
-  DIR_ = null; clearCaches_();
+  DIR_ = null; cache_().remove(DIR_CACHE_);
   return home_(profile_(u.email) || newUser_(u.email));
 }
 
@@ -398,7 +400,7 @@ function requestCode_(p) {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter a valid email');
   if (isBlocked_(email)) throw new Error('This email is blocked from the app. Ask MIS.');
   let prof = profile_(email);
-  if (!prof) { DIR_ = null; clearCaches_(); prof = profile_(email); }     // maybe just added to the sheets: look again
+  if (!prof) { DIR_ = null; cache_().remove(DIR_CACHE_); prof = profile_(email); }     // maybe just added to the sheets: look again
   if (!prof && !newUsersOk_(email)) throw new Error(CONFIG.NEW_USERS === false
     ? 'This email is not in the ROBUST sheets. Ask MIS to add it.'
     : 'Use your company email (' + (CONFIG.NEW_USER_DOMAINS || []).join(', ') + ')');
@@ -450,7 +452,7 @@ function session_(auth) {
 }
 
 /** Run after changing the sheets by hand if the app must show it at once (else it shows within 6 to 10 minutes) */
-function clearCaches_() { try { cache_().removeAll([DIR_CACHE_, 'mp_v1']); } catch (e) {} }
+function clearCaches_() { try { cache_().removeAll([DIR_CACHE_, 'mp_v2']); } catch (e) {} }
 function clearAppCache() { clearCaches_(); ['chk', 'att', 'attset', 'del', 'fms', 'dash'].forEach(n => snapSaved_(n)); Logger.log('App cache cleared'); }
 
 // ---------------- Home ----------------
