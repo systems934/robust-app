@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23i';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23j';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -35,7 +35,8 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
-const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockCancel', 'stockMaster'];
+const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockCancel', 'stockMaster',
+  'eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
 const ADMIN_ACTIONS = ['dashboard', 'person', 'fmsBoard', 'stockMaster'];  // the Data Studio report itself is for everyone
 
 function api(action, payload, auth) {
@@ -51,13 +52,14 @@ function api(action, payload, auth) {
     const fn = ACTIONS[action];
     if (!fn) throw new Error('Unknown action: ' + action);
     if (ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'admin') throw new Error('Only admin can see this');
+    if (/^ea[A-Z]/.test(action) && !user.ea && user.role !== 'admin') throw new Error('Only the EA can do this');
     if (user.isNew && action !== 'home' && action !== 'register') throw new Error('Enter your name first');
     let lock = null;
     if (WRITE_ACTIONS.indexOf(action) >= 0) { lock = LockService.getScriptLock(); lock.waitLock(25000); }
     try {
       // The phone sends the same id when it tries again after a lost reply: do not save twice
       const rid = lock && payload.rid ? 'rid_' + String(payload.rid).slice(0, 60) : '';
-      if (rid && CacheService.getScriptCache().get(rid)) return { ok: true, data: /^stock/.test(action) ? stock_(user) : home_(user) };
+      if (rid && CacheService.getScriptCache().get(rid)) return { ok: true, data: /^stock/.test(action) ? stock_(user) : /^ea[A-Z]/.test(action) ? eaTasks_(user) : home_(user) };
       const data = fn(user, payload);
       if (rid) CacheService.getScriptCache().put(rid, '1', 21600);
       if (lock && !/^stock/.test(action)) snapSaved_('dash');
@@ -101,6 +103,7 @@ const ACTIONS = {
   doneDelegation: doneDelegation_,
   reviseDelegation: reviseDelegation_,
   addDelegation: addDelegation_,
+  eaTasks: eaTasks_, eaWork: eaWork_, eaAdd: eaAdd_, eaRevise: eaRevise_, eaDoer: eaDoer_, eaRemark: eaRemark_, eaDone: eaDone_, eaDelete: eaDelete_, eaRestore: eaRestore_,
   fmsDone: fmsDone_,
   stock: (u, p) => { FRESH_ = !!p.fresh; return stock_(u); },
   stockFind: stockFind2_,
@@ -389,7 +392,7 @@ function masterPeople_() {
 function profile_(email) {
   const p = directory_().byEmail[main_(email)];
   if (!p) return null;
-  return { email: p.email, name: p.attName || p.chkName || p.name || p.email.split('@')[0], dept: p.dept, role: p.role, attId: p.attId || '', delName: p.delName || '',
+  return { email: p.email, name: p.attName || p.chkName || p.name || p.email.split('@')[0], dept: p.dept, role: p.role, ea: (CONFIG.EA_EMAILS || []).some(x => main_(x) === p.email), attId: p.attId || '', delName: p.delName || '',
     inSheets: !!p.sheet, appUser: !!p.appUser, chkName: str_(p.chkName) };
 }
 /** A new email that is not in any ROBUST sheet yet: can log in, then gives a name */
@@ -494,10 +497,10 @@ function home_(u) {
   const now = new Date();
   // {email} / {name} in a report link = this person's email / checklist name (pre-sets the report's filter)
   const fill = x => String(x || '').replace(/\{email\}/g, encodeURIComponent(u.email)).replace(/\{name\}/g, encodeURIComponent(u.chkName || u.name));
-  const mine = x => x && x.url && (!x.admin || u.role === 'admin');
+  const mine = x => x && x.url && (u.role === 'admin' || (!x.admin && (!x.only || x.only.some(e => main_(e) === u.email))));     // only: [emails] = just these people (and admin)
   // Admins see the whole report: the person filter (?params=...) is taken off their link, or adminUrl is used
   const full = x => x.adminUrl || String(x.url).replace(/[?&]params=[^&#]*/, '').replace(/[?&]$/, '');
-  const reports = (CONFIG.REPORTS || []).filter(mine).map(x => ({ name: x.name, url: u.role === 'admin' ? full(x) : fill(x.url) }));
+  const reports = (CONFIG.REPORTS || []).filter(mine).sort((a, b) => u.role === 'admin' ? 0 : (b.only ? 1 : 0) - (a.only ? 1 : 0)).map(x => ({ name: x.name, url: u.role === 'admin' ? full(x) : fill(x.url) }));
   if (!reports.length && CONFIG.REPORT_URL) reports.push({ name: 'My report', url: fill(CONFIG.REPORT_URL) });
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
   // The company's own attendance page: a different one for admin and staff (empty = no button)
@@ -717,7 +720,7 @@ function delOut_(t, r) {
   const due = day_(r[t.c('Latest Revision')] || r[t.c('First Date')]);
   const st = str_(r[t.c('Status')]) || 'Pending';
   return { id: str_(r[t.c('Task ID')]), name: str_(r[t.c('Name')]), task: str_(r[t.c('Task')]), due: due, status: st,
-    revisions: Number(r[t.c('Total Revisions')]) || 0, overdue: low_(st) !== 'completed' && !!due && due < today_() };
+    revisions: Number(r[t.c('Total Revisions')]) || 0, overdue: low_(st) !== 'completed' && !!due && due < today_(), remark: t.c('Remarks') < 0 ? '' : str_(r[t.c('Remarks')]), by: t.c('Given By') < 0 ? '' : str_(r[t.c('Given By')]) };
 }
 /** "Week Shifted" = the same task stands in a newer row, so the old row is not open any more */
 function delIsOpen_(st) { return low_(st) !== 'completed' && low_(st).indexOf('shifted') < 0; }
@@ -733,7 +736,7 @@ function delRow_(u, taskId) {
   const t = table_('delegation', 'Master');
   const row = t.rows.find(r => str_(r[t.c('Task ID')]) === str_(taskId));
   if (!row) throw new Error('Task not found');
-  if (!same_(row[t.c('Name')], u.delName) && u.role !== 'admin') throw new Error('This task is not yours');
+  if (!same_(row[t.c('Name')], u.delName) && u.role !== 'admin' && !u.ea) throw new Error('This task is not yours');
   return { t: t, row: row };
 }
 function doneDelegation_(u, p) {
@@ -760,6 +763,14 @@ function reviseDelegation_(u, p) {
   forget_('delegation', 'Master'); snapSaved_('del');
   return home_(u);
 }
+/** Who gave a task, as every phone shows it */
+function giver_(u) { return u.role !== 'admin' ? u.name || u.email : !u.name || u.name === 'Admin' ? 'Admin (' + u.email.split('@')[0] + ')' : u.name + ' (Admin)'; }
+/** Column of the tab Master; made after the last heading when it is not there yet */
+function delCol_(t, name) {
+  let c = t.c(name);
+  if (c < 0) { c = t.head.reduce((m, h, i) => h ? i + 1 : m, 0); t.sheet.getRange(1, c + 1).setValue(name); t.head[c] = name; }
+  return c;
+}
 function addDelegation_(u, p) {
   if (!u.inSheets) throw new Error('Only people in the ROBUST sheets can assign tasks. Ask MIS to add you to the Doer List.');
   const task = str_(p.task), date = str_(p.date);
@@ -768,14 +779,126 @@ function addDelegation_(u, p) {
   if (!name) throw new Error('Pick a person');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Pick a date');
   const t = table_('delegation', 'Master'), d = parseDay_(date);
-  const row = new Array(Math.max(9, t.head.filter(String).length)).fill('');
-  row[t.c('Task ID')] = Math.random().toString(36).slice(2, 9);
-  row[t.c('Name')] = name; row[t.c('Task')] = task + (u.name ? '' : '');
+  const by = delCol_(t, 'Given By'), row = new Array(Math.max(9, t.head.length)).fill('');
+  row[t.c('Task ID')] = 'a' + (Math.random().toString(36) + '000000').slice(2, 8);      // starts with a letter, so the sheet never reads it as a number
+  row[t.c('Name')] = name; row[t.c('Task')] = plain_(task); row[by] = plain_(giver_(u));
   row[t.c('First Date')] = d; row[t.c('Latest Revision')] = d;
   row[t.c('Total Revisions')] = 0; row[t.c('Status')] = 'Pending';
   t.sheet.appendRow(row);
   forget_('delegation', 'Master'); snapSaved_('del');
   return home_(u);
+}
+
+// ---------------- EA desk: all delegation tasks (CONFIG.EA_EMAILS) ----------------
+/** Every change of the EA is written in the tab "Task History" of the app's own sheet. A deleted task is kept there and can come back. */
+const HIST_ = { at: 0, act: 1, id: 2, doer: 3, task: 4, old: 5, now: 6, note: 7, by: 8, row: 9 };
+function histTab_(create) {
+  const b = book_(stockOn_() ? 'stock' : 'delegation');
+  let s = b.getSheetByName('Task History');
+  if (!s && create) {
+    s = b.insertSheet('Task History');
+    s.getRange(1, 1, 1, 10).setValues([['When', 'Action', 'Task ID', 'Doer', 'Task', 'Old', 'New', 'Remark', 'By', 'Copy of the row (do not change)']]).setFontWeight('bold');
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+function eaLog_(u, act, id, doer, task, old, now, note, row) {
+  histTab_(true).appendRow([new Date(), act, "'" + id, plain_(doer), plain_(task), plain_(old), plain_(now), plain_(note), plain_(giver_(u)), row || '']);
+}
+function eaTasks_(u) {
+  const t = table_('delegation', 'Master'), cOn = t.c('Completed On'), c1 = t.c('Revision 1'), c2 = t.c('Revision 2'), hist = {}, gone = {};
+  const h = histTab_(false), last = h ? h.getLastRow() : 0, from = Math.max(2, last - 1499);
+  if (last > 1) h.getRange(from, 1, last - from + 1, 10).getValues().forEach(r => {
+    const id = str_(r[HIST_.id]), act = str_(r[HIST_.act]); if (!id) return;
+    (hist[id] || (hist[id] = [])).push({ at: dt_(asDate_(r[HIST_.at])), act: act, old: str_(r[HIST_.old] instanceof Date ? day_(r[HIST_.old]) : r[HIST_.old]), now: str_(r[HIST_.now] instanceof Date ? day_(r[HIST_.now]) : r[HIST_.now]), note: str_(r[HIST_.note]), by: str_(r[HIST_.by]) });
+    if (act === 'Deleted') gone[id] = { id: id, name: str_(r[HIST_.doer]), task: str_(r[HIST_.task]), at: dt_(asDate_(r[HIST_.at])), by: str_(r[HIST_.by]), note: str_(r[HIST_.note]) };
+  });
+  const open = [], done = [];
+  t.rows.forEach(r => {
+    const id = str_(r[t.c('Task ID')]); if (!id) return;
+    delete gone[id];
+    if (low_(r[t.c('Status')]).indexOf('shifted') >= 0) return;
+    const x = delOut_(t, r), on = cOn >= 0 ? asDate_(r[cOn]) : null;
+    x.first = day_(r[t.c('First Date')]); x.r1 = str_(r[c1]) ? day_(r[c1]) : ''; x.r2 = str_(r[c2]) ? day_(r[c2]) : '';
+    x.done = low_(x.status) === 'completed'; x.doneOn = x.done && on ? dt_(on) : ''; x.hist = hist[id] || [];
+    (x.done ? done : open).push(x);
+  });
+  return { today: today_(), me: giver_(u), tasks: open.sort((a, b) => a.due < b.due ? -1 : 1).concat(done.reverse().slice(0, 300)), gone: Object.keys(gone).map(k => gone[k]).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 50), people: directory_().delNames.map(n => str_(n)).filter(String) };
+}
+/** Open work of every employee: checklist, tasks and FMS steps */
+function eaWork_() { const w = workPeople_(); return { work: Object.keys(w).map(k => w[k]) }; }
+function eaEnd_(u) { forget_('delegation', 'Master'); snapSaved_('del'); return eaTasks_(u); }
+/** The task's row, read again now, so a row that moved is never changed by mistake */
+function eaRow_(u, p) {
+  forget_('delegation', 'Master');
+  const x = delRow_(u, p.taskId); x.d = delOut_(x.t, x.row);
+  if (low_(x.d.status).indexOf('shifted') >= 0) throw new Error('This task was moved to another week. Change the newer one.');
+  return x;
+}
+function eaSetRemark_(x, text) {
+  const c = delCol_(x.t, 'Remarks');
+  x.t.sheet.getRange(x.row._row, c + 1).setValue(plain_(text));
+}
+function eaNote_(p) { return str_(p.remark).slice(0, 500); }
+function eaAdd_(u, p) {
+  const ids = {}; table_('delegation', 'Master').rows.forEach(r => { ids[str_(r[0])] = 1; });
+  addDelegation_(u, p); forget_('delegation', 'Master');
+  const t = table_('delegation', 'Master'), row = t.rows.slice().reverse().find(r => str_(r[t.c('Task ID')]) && !ids[str_(r[t.c('Task ID')])]);
+  if (row) {
+    if (eaNote_(p)) eaSetRemark_({ t: t, row: row }, eaNote_(p));
+    eaLog_(u, 'Given', str_(row[t.c('Task ID')]), str_(p.name), str_(p.task), '', str_(p.date), eaNote_(p));
+  }
+  return eaEnd_(u);
+}
+function eaRevise_(u, p) {
+  const x = eaRow_(u, p), n = eaNote_(p);
+  if (low_(x.d.status) === 'completed') throw new Error('This task is already completed');
+  if (x.d.due === str_(p.date)) throw new Error('This is already the date. Pick a new one');
+  reviseDelegation_(u, p);
+  if (n) eaSetRemark_(x, n);
+  eaLog_(u, 'Date changed', x.d.id, x.d.name, x.d.task, x.d.due, str_(p.date), n);
+  return eaEnd_(u);
+}
+function eaDoer_(u, p) {
+  const x = eaRow_(u, p), name = directory_().delNames.find(n => same_(n, p.name)), n = eaNote_(p);
+  if (!name) throw new Error('Pick a person');
+  if (low_(x.d.status) === 'completed') throw new Error('This task is already completed');
+  if (same_(name, x.d.name)) throw new Error('This task is already with ' + x.d.name);
+  x.t.sheet.getRange(x.row._row, x.t.c('Name') + 1).setValue(name);
+  if (n) eaSetRemark_(x, n);
+  eaLog_(u, 'Doer changed', x.d.id, str_(name), x.d.task, x.d.name, str_(name), n);
+  return eaEnd_(u);
+}
+function eaRemark_(u, p) {
+  const x = eaRow_(u, p), n = eaNote_(p);
+  eaSetRemark_(x, n);
+  eaLog_(u, 'Remark', x.d.id, x.d.name, x.d.task, x.d.remark, n, n);
+  return eaEnd_(u);
+}
+function eaDone_(u, p) {
+  const x = eaRow_(u, p);
+  doneDelegation_(u, p);
+  eaLog_(u, 'Completed', x.d.id, x.d.name, x.d.task, x.d.status, 'Completed', '');
+  return eaEnd_(u);
+}
+function eaDelete_(u, p) {
+  const x = eaRow_(u, p), sh = x.t.sheet;
+  // first the copy, then the row
+  eaLog_(u, 'Deleted', x.d.id, x.d.name, x.d.task, x.d.due, '', eaNote_(p), JSON.stringify(x.t.head.map((h, i) => [h, x.row[i] instanceof Date ? { d: x.row[i].getTime() } : x.row[i]]).filter(z => z[0])));
+  if (str_(sh.getRange(x.row._row, x.t.c('Task ID') + 1).getValue()) !== x.d.id) throw new Error('The sheet changed just now. Try again');
+  sh.deleteRow(x.row._row);
+  return eaEnd_(u);
+}
+function eaRestore_(u, p) {
+  const id = str_(p.taskId), h = histTab_(false), t = table_('delegation', 'Master');
+  if (t.rows.some(r => str_(r[t.c('Task ID')]) === id)) throw new Error('This task is already in the sheet');
+  const r = h && h.getDataRange().getValues().reverse().find(z => str_(z[HIST_.id]) === id && str_(z[HIST_.act]) === 'Deleted');
+  if (!r) throw new Error('No copy of this task was found');
+  const row = new Array(t.head.reduce((m, z, i) => z ? i + 1 : m, 0)).fill('');
+  JSON.parse(r[HIST_.row]).forEach(z => { const c = t.c(z[0]); if (c >= 0) row[c] = z[1] && z[1].d ? new Date(z[1].d) : typeof z[1] === 'string' && z[1] ? "'" + z[1] : z[1]; });      // text stays text
+  t.sheet.appendRow(row);
+  eaLog_(u, 'Restored', id, str_(r[HIST_.doer]), str_(r[HIST_.task]), '', '', '');
+  return eaEnd_(u);
 }
 
 // ---------------- FMS (Final_O2D) ----------------
@@ -902,8 +1025,8 @@ function dashAll_(u, ranges) {
   return out;
 }
 /** Admin overview: what every person still has to do, the checklist of the last 7 days, and what was done today */
-function overview_() {
-  const t = today_(), D = directory_(), byDel = {}, people = {}, feed = [];
+function workPeople_() {
+  const D = directory_(), byDel = {}, people = {};
   const nameOf = e => { const x = D.byEmail[e]; return x ? (x.attName || x.chkName || x.name) : e; };
   Object.keys(D.byEmail).forEach(k => { const n = low_(D.byEmail[k].delName); if (n && !byDel[n]) byDel[n] = k; });
   const delName = n => { const e = byDel[low_(n)]; return e ? nameOf(e) : str_(n); };
@@ -911,6 +1034,13 @@ function overview_() {
   chkSnap_().forEach(x => { if (!x.a) add(nameOf(x.e), { k: 'c', t: x.t, p: x.p || x.d }); });
   delOpen_().forEach(x => add(delName(x.name), { k: 'd', t: x.task.slice(0, 200), p: x.due }));
   fmsPending_().forEach(x => add(x.doerEmail && D.byEmail[x.doerEmail] ? nameOf(x.doerEmail) : x.doerName, { k: 'f', t: x.step, s: x.customer + ' · ' + x.orderId, p: x.planned }));
+  return people;
+}
+function overview_() {
+  const t = today_(), D = directory_(), byDel = {}, people = workPeople_(), feed = [];
+  const nameOf = e => { const x = D.byEmail[e]; return x ? (x.attName || x.chkName || x.name) : e; };
+  Object.keys(D.byEmail).forEach(k => { const n = low_(D.byEmail[k].delName); if (n && !byDel[n]) byDel[n] = k; });
+  const delName = n => { const e = byDel[low_(n)]; return e ? nameOf(e) : str_(n); };
 
   const days = {}, from = new Date(); from.setDate(from.getDate() - 6);
   for (let i = 0; i < 7; i++) { const d = new Date(from); d.setDate(d.getDate() + i); days[day_(d)] = { d: day_(d), p: 0, n: 0 }; }

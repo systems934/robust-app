@@ -24,11 +24,14 @@ const CONFIG = {
   // {email} (or {name}) where that person's email (or name) is in the link. Admins always get the whole
   // report (the filter is taken off their link; or give adminUrl). Or paste the plain link
   // if the report filters by the viewer's own Google login. admin: true = only admins see it.
+  // only: ['email'] = just these people (and admins) see that report.
   // Each report needs File > Embed report > "Enable embedding" in Data Studio to show inside the app.
   REPORTS: [
     // { name: 'Checklist', url: 'https://lookerstudio.google.com/reporting/XXXX/page/YYYY' },
     // { name: 'FMS',       url: 'https://lookerstudio.google.com/reporting/XXXX/page/YYYY' }
   ],
+  // The EA: gives, revises, moves to another doer, remarks and deletes delegation tasks of everyone
+  EA_EMAILS: [],              // e.g. ['ea@yourcompany.com']
   // Extra buttons under the report, e.g. another web app. admin: true = only admins see it.
   LINKS: [
     // { name: 'Daily attendance', url: 'https://script.google.com/macros/s/XXXX/exec', admin: true }
