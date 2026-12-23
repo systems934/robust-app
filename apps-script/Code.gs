@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23a';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23b';   // shown at the backend link, so you can check which code is deployed
 function doGet() {
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
   return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n);
@@ -573,8 +573,8 @@ function chkRows_(from, to) {
   return out;
 }
 /** Everyone's tasks for today + unfinished ones of the last days.
- *  Ticks from anywhere (this app, the Data Studio links) are rows at the bottom of "Consolidated":
- *  the new rows are looked at every time, so they show at once without reading the big Master tab. */
+ *  Ticks from anywhere (this app, the Data Studio links) are rows in "Consolidated". When it has more rows than
+ *  before, its two columns are read again (new rows are not always at the bottom), not the big Master tab. */
 let CHK_LIVE_ = null;
 function chkSnap_() {
   if (CHK_LIVE_) return CHK_LIVE_;
@@ -588,7 +588,7 @@ function chkSnap_() {
   if (n < s.last) { snapSaved_('chk'); s = snap_('chk', build); }      // rows were deleted: read again
   if (n > s.last) {
     const done = {};
-    con.getRange(s.last + 1, 1, n - s.last, 2).getValues().forEach(r => { const id = str_(r[0]); if (id && !done[id]) done[id] = hm_(r[1]) || '-'; });
+    con.getRange(1, 1, n, 2).getValues().forEach(r => { const id = str_(r[0]); if (id && !done[id]) done[id] = hm_(r[1]) || '-'; });
     s.rows.forEach(x => { if (!x.a && done[x.id]) x.a = done[x.id]; });
     s.last = n; snapSaved_('chk', true);
   }
@@ -620,7 +620,7 @@ function markChecklist_(taskId, when) {
   const list = chkSnap_(), id = /^\d+$/.test(str_(taskId)) ? Number(taskId) : str_(taskId);
   tab_('checklist', 'Consolidated').appendRow([id, when]);   // "Actual", "Task Status" and Data Studio follow from this row
   list.forEach(r => { if (r.id === str_(taskId) && !r.a) r.a = p2_(when.getHours()) + ':' + p2_(when.getMinutes()); });
-  snapSaved_('chk', true);                                    // (this row is looked at once more next time; that changes nothing)
+  snapSaved_('chk', true);                                 
 }
 function tickChecklist_(u, p) {
   const id = str_(p.taskId);
