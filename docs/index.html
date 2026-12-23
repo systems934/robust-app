@@ -450,7 +450,8 @@ function markEA(d, it){
   else if (action==='eaDelete') { d.tasks=d.tasks.filter(t=>t!==x); (d.gone=d.gone||[]).unshift({id:x.id,name:x.name,task:x.task,at,by:d.me||'you',note:p.remark||'',was:x}); }
 }
 function overlayEA(d){ if (d && d.tasks) queue().forEach(it=>{ if (EA_WRITES.includes(it.action)) markEA(d, it); }); return d; }
-function overlay(h){ if (h && h.delegations) h.delegations = h.delegations.filter(d=>!/shifted/i.test(d.status||''));   // moved to a new row for the next week: only the new one is open
+function overlay(h){ if (h && h.user && !h.user.ea) h.delegations = [];      // delegation tasks: only the EA sees and does them
+  if (h && h.delegations) h.delegations = h.delegations.filter(d=>!/shifted/i.test(d.status||''));   // moved to a new row for the next week: only the new one is open
   if (h && h.checklist) queue().forEach(it=>mark(h, it)); return h; }
 function queueAction(action, payload, online){
   const now = new Date();
@@ -921,11 +922,11 @@ async function punchSheet(photo){
       $('#go').disabled=false; $('#go').textContent='Try again'; } };
 }
 /* ---------- NOTIFICATIONS ----------
-   h.notes comes with the home data (your turn in the FMS, a task was given). Unread ones stay on Home and on the bell until opened.
+   h.notes comes with the home data (your turn in the FMS). Unread ones stay on Home and on the bell until opened.
    A phone that allowed it also gets a real notification when the app is closed (sw.js). */
 const notes = () => (S.home && S.home.notes) || [];
 const unread = () => { const t=LS.get(ck('seen'))||0; return notes().filter(n=>n.at>t); };
-const noteTab = n => isAdmin() ? 'home' : n.k==='d' ? 'tasks' : 'fms';
+const noteTab = () => isAdmin() ? 'home' : 'fms';
 const noteWhen = at => { const d=new Date(at); return (ymd(d)===ymd(new Date())?'Today':niceDate(ymd(d)))+', '+d.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}); };
 function seenAll(){ const n=notes(); if (n.length) LS.set(ck('seen'), Math.max(...n.map(x=>x.at))); popOff(); }
 function popOff(){ const p=$('#notepop'); if (p) p.remove(); }
@@ -936,7 +937,7 @@ function noteCard(){ const l=unread(); if (!l.length) return ''; const n=l[0];
   return `<button class="card ncard" onclick="${l.length>1?'notesSheet()':`openNote('${noteTab(n)}')`}"><b>🔔 ${esc(n.t)}</b><p>${esc(n.b)}</p><small>${noteWhen(n.at)}${l.length>1?` · <b style="display:inline;font-size:13px;color:var(--brand)">+${l.length-1} more, tap to see all</b>`:' · Tap to open'}</small></button>`; }
 function notesSheet(){
   const u=unread(), l=notes();
-  sheet(`<h3>Notifications</h3>${l.length?l.map(n=>`<button class="nrow${u.includes(n)?' new':''}" onclick="openNote('${noteTab(n)}')"><b>${esc(n.t)}</b><p>${esc(n.b)}</p><small class="muted">${noteWhen(n.at)}</small></button>`).join(''):'<p class="sub">Nothing yet. You are told here when it is your turn in the FMS or when someone gives you a task.</p>'}`);
+  sheet(`<h3>Notifications</h3>${l.length?l.map(n=>`<button class="nrow${u.includes(n)?' new':''}" onclick="openNote('${noteTab(n)}')"><b>${esc(n.t)}</b><p>${esc(n.b)}</p><small class="muted">${noteWhen(n.at)}</small></button>`).join(''):'<p class="sub">Nothing yet. You are told here when it is your turn in the FMS.</p>'}`);
   seenAll(); render();
 }
 /* Work came in while another screen is open: a message at the top that stays until it is opened or closed */
@@ -1041,6 +1042,7 @@ function openCount(){ const o=openTasks(); return o.del.length+o.chk.length+o.fm
 const canEA = () => !!S.home && (isAdmin() || !!S.home.user.ea);
 const onEA = () => !S.locked && ((isEA() && (S.tab==='tasks'||S.tab==='home')) || (isAdmin() && S.tab==='team' && S.teamSeg==='tasks'));
 const byChip = (by,me) => by ? `<span class="chip">Given by ${by===me?'you':esc(by)}</span>` : '';
+const eaEdit = () => !!(S.home && S.home.user.ea);          // admin can look, only the EA changes
 const isEA = () => !!(S.home && S.home.user.ea) && !isAdmin();
 const eaData = () => { if (!S.ea) { const c=LS.get(ck('ea')); if (c) S.ea=overlayEA(c.data); } return S.ea; };
 const eaLate = x => !x.done && isLate({due:x.due});
@@ -1070,12 +1072,12 @@ function eaItem(x){
   return `<div class="item ea" style="align-items:flex-start"><div class="lead" style="background:${bg};color:${fg}">${initials(x.name)}</div><div class="body"><div class="muted" style="font-size:13px;font-weight:600">${esc(x.name)}</div><div class="t" style="white-space:pre-line">${esc(x.task)}</div>
     <div class="m">${x.done?(x.doneOn?plannedDone(x.due,x.doneOn):`<span class="chip">Due ${esc(niceDate(x.due))}</span><span class="chip green">Completed</span>`):dueChips({due:x.due})}${x.revisions?`<span class="chip amber">Revised ${x.revisions} time${x.revisions>1?'s':''}</span>`:''}${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div>
     ${eaDates(x)}${x.by?`<div class="m">${byChip(x.by,eaData().me)}</div>`:''}${x.remark?`<div style="font-size:13.5px;margin-top:6px"><b>Remark:</b> ${esc(x.remark)}</div>`:''}
-    <div class="acts">${x.done?'':`<button class="btn sm" onclick="eaRevise('${esc(x.id)}')">Revise date</button>`}<button class="btn sm plain" onclick="eaMore('${esc(x.id)}')">More options</button></div></div></div>`;
+    <div class="acts">${x.done||!eaEdit()?'':`<button class="btn sm" onclick="eaRevise('${esc(x.id)}')">Revise date</button>`}${eaEdit()||(x.hist||[]).length?`<button class="btn sm plain" onclick="eaMore('${esc(x.id)}')">${eaEdit()?'More options':'History'}</button>`:''}</div></div></div>`;
 }
 function eaList(){
   const d=eaData(); if (!d) return S.eaErr?`<div class="card empty"><b>${esc(S.eaErr)}</b></div>`:'<div class="skel" style="height:110px;margin-bottom:10px"></div>'.repeat(3);
   const f=S.eaF||'open', q=(S.eaQ||'').trim().toLowerCase(), P=S.eaP||'', hit=x=>(!P||x.name.trim()===P)&&(!q||(x.task+' '+x.name+' '+(x.remark||'')).toLowerCase().includes(q));
-  if (f==='gone') { const L=(d.gone||[]).filter(hit); return L.map(x=>`<div class="item" style="align-items:flex-start"><div class="body"><div class="muted" style="font-size:13px;font-weight:600">${esc(x.name)}</div><div class="t" style="white-space:pre-line">${esc(x.task)}</div><div class="m"><span class="chip red">Deleted ${esc(niceDate(x.at))}</span><span>by ${esc(x.by)}</span></div>${x.note?`<div style="font-size:13.5px;margin-top:6px"><b>Reason:</b> ${esc(x.note)}</div>`:''}<div class="acts"><button class="btn sm plain" onclick="eaDo(this,'eaRestore',{taskId:'${esc(x.id)}'},'Task is back')">Bring back</button></div></div></div>`).join('')||'<div class="card empty"><b>No deleted tasks</b></div>'; }
+  if (f==='gone') { const L=(d.gone||[]).filter(hit); return L.map(x=>`<div class="item" style="align-items:flex-start"><div class="body"><div class="muted" style="font-size:13px;font-weight:600">${esc(x.name)}</div><div class="t" style="white-space:pre-line">${esc(x.task)}</div><div class="m"><span class="chip red">Deleted ${esc(niceDate(x.at))}</span><span>by ${esc(x.by)}</span></div>${x.note?`<div style="font-size:13.5px;margin-top:6px"><b>Reason:</b> ${esc(x.note)}</div>`:''}${eaEdit()?`<div class="acts"><button class="btn sm plain" onclick="eaDo(this,'eaRestore',{taskId:'${esc(x.id)}'},'Task is back')">Bring back</button></div>`:''}</div></div>`).join('')||'<div class="card empty"><b>No deleted tasks</b></div>'; }
   const L=d.tasks.filter(x=>(f==='done'?x.done:!x.done&&(f!=='late'||eaLate(x))&&(f!=='me'||x.by===d.me))&&hit(x)), n=S.eaMax||60;
   return (S.eaErr?`<div class="card hint">${esc(S.eaErr)}</div>`:'')+(L.slice(0,n).map(eaItem).join('')||`<div class="card empty"><b>No tasks here</b></div>`)+(L.length>n?`<button class="btn ghost" onclick="S.eaMax=${n+100};render()">Show more (${L.length-n})</button>`:'');
 }
@@ -1089,11 +1091,11 @@ function vEA(){
 }
 function eaBar(){
   const d=eaData(), o=d?d.tasks.filter(x=>!x.done):[], f=S.eaF||'open';
-  return `<div class="range wrap">${[['open','Pending '+o.length],['late','Late '+o.filter(eaLate).length],['me','Given by me '+o.filter(x=>x.by&&x.by===d.me).length],['done','Completed'],['gone','Deleted']].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.eaF='${x[0]}';S.eaMax=0;render()">${x[1]}</button>`).join('')}</div>`;
+  return `<div class="range wrap">${[['open','Pending '+o.length],['late','Late '+o.filter(eaLate).length],['me','Given by me '+o.filter(x=>x.by&&x.by===d.me).length],['done','Completed'],['gone','Deleted']].filter(x=>x[0]!=='me'||eaEdit()).map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.eaF='${x[0]}';S.eaMax=0;render()">${x[1]}</button>`).join('')}</div>`;
 }
 function eaMain(){
   const d=eaData(), names=[...new Set([...(d?d.people.map(n=>n.trim()):[]),...(d?d.tasks.map(x=>x.name.trim()):[])])].sort();
-  return `<button class="btn" onclick="eaGive()">${sm(I.plus)} Give a task</button>
+  return `${eaEdit()?`<button class="btn" onclick="eaGive()">${sm(I.plus)} Give a task</button>`:'<div class="muted" style="font-size:13px">Only the EA gives and changes these tasks.</div>'}
     <div style="display:flex;gap:8px;margin:12px 0"><div class="field" style="flex:1.4;margin:0;min-width:0"><input id="eaq" type="search" aria-label="Search task" placeholder="Search task" value="${esc(S.eaQ||'')}" oninput="S.eaQ=this.value;document.querySelector('#ealist').innerHTML=eaList()"></div>
     <div class="field" style="flex:1;margin:0;min-width:0"><select aria-label="Person" onchange="S.eaP=this.value;render()"><option value="">Everyone</option>${names.map(n=>`<option ${n===S.eaP?'selected':''}>${esc(n)}</option>`).join('')}</select></div></div>
     <div id="ealist">${eaList()}</div>`;
@@ -1113,7 +1115,7 @@ const eaRem = (ph,v) => `<div class="field"><label>${ph}</label><textarea id="er
 const tomorrow = () => ymd(new Date(Date.now()+864e5));
 function eaGive(){
   const d=eaData();
-  sheet(`<h3>Give a task</h3><p class="sub">It goes into the Delegation Sheet and shows in that person's app.</p><div class="field"><label>Task</label><textarea id="at" rows="3" placeholder="What needs to be done?"></textarea></div>
+  sheet(`<h3>Give a task</h3><p class="sub">It goes into the Delegation Sheet. The employee does not see it in the app, so tell them yourself.</p><div class="field"><label>Task</label><textarea id="at" rows="3" placeholder="What needs to be done?"></textarea></div>
   <div class="field"><label>Doer</label><select id="au"><option value="">Choose a person</option>${(d?d.people:S.home.people).map(n=>`<option>${esc(n.trim())}</option>`).join('')}</select></div><div class="field"><label>By date</label><input id="ad" type="date" min="${ymd(new Date())}" value="${tomorrow()}"></div>${eaRem('Remark (if any)')}<button class="btn" id="go">Give task</button>`);
   $('#go').onclick=e=>{ if(!$('#at').value.trim()) return toast('Write the task','err'); if(!$('#au').value) return toast('Choose a person','err'); eaDo(e.currentTarget,'eaAdd',{task:$('#at').value,name:$('#au').value,date:$('#ad').value,remark:$('#er').value},'Task given'); };
 }
@@ -1125,7 +1127,7 @@ function eaRevise(id){
 function eaMore(id){
   const x=eaGet(id), i=esc(id), b=(ic,t,f,red)=>`<button class="menuitem" ${red?'style="color:var(--red)"':''} onclick="${f}('${i}')">${sm(ic,22)} ${t}</button>`;
   const H=[...(x.hist||[])].reverse();
-  sheet(`<h3>Task options</h3>${eaTop(x)}${x.done?'':b(I.tick,'Mark completed','eaDoneSheet')+b(I.refresh||I.flow,'Revise date','eaRevise')+b(I.team,'Change doer','eaDoer')}${b(I.task,x.remark?'Change remark':'Add remark','eaRemark')}${x.done?'':b(I.ext,'Send reminder on WhatsApp','eaRemind')}${b(I.out,'Delete task','eaDelete',true)}
+  sheet(`<h3>${eaEdit()?'Task options':'Task history'}</h3>${eaTop(x)}${!eaEdit()?'':(x.done?'':b(I.tick,'Mark completed','eaDoneSheet')+b(I.refresh||I.flow,'Revise date','eaRevise')+b(I.team,'Change doer','eaDoer'))+b(I.task,x.remark?'Change remark':'Add remark','eaRemark')+(x.done?'':b(I.ext,'Send reminder on WhatsApp','eaRemind'))+b(I.out,'Delete task','eaDelete',true)}
     ${H.length?`<div class="sec"><h3>History</h3></div><div style="max-height:26vh;overflow:auto">${H.map(h=>`<div class="lg"><div>${esc(h.act)}${h.act==='Date changed'?': '+esc(niceDate(h.old))+' → '+esc(niceDate(h.now)):h.act==='Doer changed'?': '+esc(h.old)+' → '+esc(h.now):''}</div>${h.note?`<div style="font-weight:400">${esc(h.note)}</div>`:''}<div class="muted" style="font-size:13px;font-weight:400">${esc(niceDate(h.at))} · ${esc(h.by)}</div></div>`).join('')}</div>`:''}`);
 }
 function eaDoer(id){
@@ -1135,13 +1137,13 @@ function eaDoer(id){
 }
 function eaRemark(id){
   const x=eaGet(id);
-  sheet(`<h3>Remark</h3>${eaTop(x)}${eaRem('Remark, the doer sees it too',x.remark)}<button class="btn" id="go">Save remark</button>`);
+  sheet(`<h3>Remark</h3>${eaTop(x)}${eaRem('Remark',x.remark)}<button class="btn" id="go">Save remark</button>`);
   $('#go').onclick=e=>eaDo(e.currentTarget,'eaRemark',{taskId:id,remark:$('#er').value},'Remark saved');
 }
 function eaDoneSheet(id){ const x=eaGet(id); sheet(`<h3>Mark completed?</h3>${eaTop(x)}<button class="btn" id="go">${sm(I.tick)} Mark completed</button>`); $('#go').onclick=e=>eaDo(e.currentTarget,'eaDone',{taskId:id},'Task completed'); }
 function eaDelete(id){
   const x=eaGet(id);
-  sheet(`<h3>Delete this task?</h3>${eaTop(x)}<p class="sub">It is removed from the Delegation Sheet and from the doer's app. You can bring it back from <b>Deleted</b>.</p>${eaRem('Reason (if any)')}<button class="btn" id="go" style="background:var(--red)">Delete task</button><button class="btn plain" onclick="closeSheet()">Keep task</button>`);
+  sheet(`<h3>Delete this task?</h3>${eaTop(x)}<p class="sub">It is removed from the Delegation Sheet. You can bring it back from <b>Deleted</b>.</p>${eaRem('Reason (if any)')}<button class="btn" id="go" style="background:var(--red)">Delete task</button><button class="btn plain" onclick="closeSheet()">Keep task</button>`);
   $('#go').onclick=e=>eaDo(e.currentTarget,'eaDelete',{taskId:id,remark:$('#er').value},'Task deleted');
 }
 function eaRemind(id){ const x=eaGet(id); closeSheet(); openLink('https://wa.me/?text='+encodeURIComponent(`Reminder for ${x.name.trim()}\n${x.task}\nDue: ${niceDate(x.due)}${x.remark?'\nRemark: '+x.remark:''}`)); }
@@ -1152,13 +1154,13 @@ function eaPerson(i){
 function vTasks(){
   if (isEA() && (S.taskTab||'team')!=='mine') return vEA();
   const o=openTasks(), all=openCount(), late=[...o.del,...o.chk,...o.fms].filter(isLate).length;
-  const parts=[['del','Given to me',o.del,delItem],['chk','Checklist',o.chk,chkItem],['fms','FMS',o.fms,(f,i)=>fmsItem(f,i,false)]];
+  const parts=[['del','Given to me',o.del,delItem],['chk','Checklist',o.chk,chkItem],['fms','FMS',o.fms,(f,i)=>fmsItem(f,i,false)]].filter(x=>x[0]!=='del'||isEA());
   const f=S.taskSeg||'all';
   const bar=`<div class="range">${[['all','All',all],...parts.map(x=>[x[0],x[1],x[2].length])].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.taskSeg='${x[0]}';render()">${x[1]} ${x[2]}</button>`).join('')}</div>`;
   const show=parts.filter(x=>(f==='all'||f===x[0]) && x[2].length);
   return header(isEA()?'My tasks':'All Tasks', `${all} pending · ${late} late`, eaTabs()+bar) + `
   <main class="page" style="padding-top:16px">
-    ${S.home.user.inSheets?`<button class="btn ghost" onclick="assignSheet()">${sm(I.plus)} Give a task to someone</button>`:''}
+    ${isEA()?`<button class="btn ghost" onclick="eaGive()">${sm(I.plus)} Give a task to someone</button>`:''}
     ${show.length ? show.map(x=>`<div class="sec"><h3>${x[1]}</h3><span class="muted" style="font-size:13px">${x[2].length} pending</span></div>${x[2].map(x[3]).join('')}`).join('')
     : `<div class="card empty" style="margin-top:14px"><div class="big">✅</div><b>No pending tasks</b><div>New tasks show here.</div></div>`}
   </main>`;
@@ -1173,16 +1175,6 @@ function reviseSheet(id){
   sheet(`<h3>Change date</h3><p class="sub">${esc(x.task.split('\n')[0])}<br>Current date: <b>${niceDate(x.due)}</b>. Date changes count in your score.</p>
   <div class="field"><label>New date</label><input id="nd" type="date" min="${ymd(new Date())}" value="${ymd(t)}"></div><button class="btn" id="go">Save new date</button>`);
   $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('reviseDelegation',{taskId:id,date:$('#nd').value}); closeSheet(); vib(25); okToast('Date changed'); render(); }catch(e){ $('#go').disabled=false; } };
-}
-function assignSheet(){
-  if (canEA()) return eaGive();
-  const t=new Date(Date.now()+864e5);
-  sheet(`<h3>Give a task</h3><p class="sub">It goes into the Delegation Sheet and shows in that person's app.</p>
-  <div class="field"><label>Task</label><textarea id="at" rows="3" placeholder="What needs to be done?"></textarea></div>
-  <div class="field"><label>Who</label><select id="au">${S.home.people.map(n=>`<option>${esc(n)}</option>`).join('')}</select></div>
-  <div class="field"><label>By date</label><input id="ad" type="date" min="${ymd(new Date())}" value="${ymd(t)}"></div>
-  <button class="btn" id="go">Give task</button>`);
-  $('#go').onclick = async ()=>{ if (!$('#at').value.trim()) return toast('Write the task','err'); $('#go').disabled=true; try{ S.home=await call('addDelegation',{task:$('#at').value,name:$('#au').value,date:$('#ad').value}); S.dash=null; closeSheet(); vib(25); okToast('Task given'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
 /* ---------- STOCK OUT (room admins take material out; MIS updates the master sheet by hand) ---------- */
@@ -1638,7 +1630,7 @@ function vTeam(){
   if (!d) return hdr+teamWait()+'</main>';
   if (g==='work') {
     const W=workRows(d);
-    return hdr+(d.work?'':OLD_BACK)+(S.home.user.inSheets?`<button class="btn ghost" style="margin-bottom:14px" onclick="assignSheet()">${sm(I.plus)} Give a task to someone</button>`:'')+
+    return hdr+(d.work?'':OLD_BACK)+
       (W.map(r=>{ const [bg,fg]=avc(r.name); return `<button class="item" style="width:100%;text-align:left" onclick="personSheet(${r.i})"><div class="lead" style="background:${bg};color:${fg}">${initials(r.name)}</div>
         <div class="body"><div class="t">${esc(r.name)}</div><div class="m">${r.late?`<span class="chip red">${r.late} late</span>`:'<span class="chip green">Nothing late</span>'}<span>${[r.c&&r.c+' checklist',r.d&&r.d+' tasks',r.f&&r.f+' FMS'].filter(Boolean).join(' · ')}</span></div></div><div class="qty">${r.all}<small>pending</small></div></button>`; }).join('')
       ||(d.work?'<div class="card empty"><b>No pending work</b><div>Everyone has finished.</div></div>':''))+'</main>';
@@ -1717,9 +1709,9 @@ const Demo = (()=>{
       case 'punch': { const x=att[u.email]||(att[u.email]={state:'out',entries:[],firstIn:'',lastOut:'',hours:0}); if(p.type==='IN'){x.state='in'; if(!x.firstIn)x.firstIn=hm();} else {x.state='out'; x.lastOut=hm(); x.hours=7.9;} x.entries.push({type:p.type,time:hm()}); return ok(home(u)); }
       case 'tickChecklist': { const c=chk.find(x=>x.id===p.taskId); c.done=true; c.doneAt=hm(); c.doneOn=t+' '+hm(); return ok(home(u)); }
       case 'eaTasks': case 'eaAdd': case 'eaRevise': case 'eaDoer': case 'eaRemark': case 'eaDone': case 'eaDelete': case 'eaRestore': {
-        const me=u.role==='admin'?u.name+' (Admin)':u.name; if (!u.ea && u.role!=='admin') return {ok:false,error:'Only the EA can do this'};
+        const me=u.role==='admin'?u.name+' (Admin)':u.name; if (!u.ea && (u.role!=='admin'||action!=='eaTasks')) return {ok:false,error:'Only the EA can do this'};
         const G=Demo.gone||(Demo.gone=[]), d=dels.find(x=>x.id===p.taskId), log=(x,act,old,nw)=>(x.hist=x.hist||[]).push({at:t+' '+hm(),act,old:old||'',now:nw||'',note:p.remark||'',by:me}), rm=x=>{ if(p.remark) x.remark=p.remark; };
-        if (action==='eaAdd') { const x={id:p.id||Math.random().toString(36).slice(2,9),name:p.name,task:p.task,due:p.date,first:p.date,by:me,revisions:0,status:'Pending'}; rm(x); log(x,'Given'); dels.push(x); const to=Object.values(people).find(z=>z.delName===p.name); if (to&&to!==u) tell(to.email,'d','New task from '+me,p.task+' · Due '+p.date); }
+        if (action==='eaAdd') { const x={id:p.id||Math.random().toString(36).slice(2,9),name:p.name,task:p.task,due:p.date,first:p.date,by:me,revisions:0,status:'Pending'}; rm(x); log(x,'Given'); dels.push(x); }
         if (action==='eaRevise') { log(d,'Date changed',d.due,p.date); d.first=d.first||d.due; if(!d.r1) d.r1=p.date; else d.r2=p.date; d.due=p.date; d.revisions++; rm(d); }
         if (action==='eaDoer') { log(d,'Doer changed',d.name,p.name); d.name=p.name; rm(d); }
         if (action==='eaRemark') { d.remark=p.remark; log(d,'Remark'); }
@@ -1748,7 +1740,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v32';                                          // same number as CACHE in sw.js
+const APP_V = 'v33';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;

@@ -6,7 +6,7 @@ An installable phone app on top of the sheets ROBUST already uses. **No new shee
 |---|---|---|
 | **Check IN / OUT** | Robust_Attendance_Sheet → `Attendance` | a new IN/OUT row (same columns, selfie in the same photo folder, **server time**) |
 | **Checklist** | Checklist Running → `Master` (Today + pending, by email) | `Consolidated` (Task ID + time), the same place your script writes. `Actual` fills itself. |
-| **Tasks** | Delegation Sheet → `Master` (by name) | Status → `Completed`; *Change date* fills Revision 1/2 + Latest Revision |
+| **Tasks** (EA only) | Delegation Sheet → `Master` | Status → `Completed`; *Change date* fills Revision 1/2 + Latest Revision |
 | **FMS (O2D)** | Final_O2D → `FMS`, doer from `Doer Emails` | `Data` (Order ID + Step code + time + Yes/No / lead time), like your form |
 | **Dashboard** | your **Data Studio report**, filtered to the person's email | — |
 
@@ -131,7 +131,7 @@ Open the backend link. It shows if the 5-minute `warmUp` timer is on. Add `?spee
 ## Notifications
 
 - **FMS:** when a step is done, the doer of the next step is told ("Preeti has done PI Prepared for ORD-… Now you have to do …"). Doers come from the **Doer Emails** tab. If the answer of a step is "No", the next person is told only after it becomes "Yes".
-- **Tasks:** a person is told when a task is given to them, in the app or by typing it in the delegation sheet.
+- **Delegation tasks:** no notification. Only the EA (`EA_EMAILS`) sees, gives, changes and completes them; admin can look. Employees do not see them in the app.
 - Work done in the app tells the next person at once. Work done in a sheet, form or Data Studio is noticed in about a minute while someone has the app open, else within 5 minutes (8 am to 10 pm, needs the `warmUp` timer).
 - **First time:** paste the new `Code.gs`, run **`warmUp`** once in the editor and allow the new permission ("connect to an external service"). Only then make the new deployment. That run remembers today's open work, so nobody gets old messages.
 - Each person taps **Turn on** on Home. iPhone: iOS 16.4 or newer, and only after **Add to Home Screen**.

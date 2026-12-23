@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23m';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-23n';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -78,7 +78,9 @@ function api(action, payload, auth) {
 /** Several saves from one phone in one go (quick taps, or work done offline). Each answers on its own. */
 const EA_WRITES = ['eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
 const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut'].concat(EA_WRITES);
-function eaMay_(user, action) { if (/^ea[A-Z]/.test(action) && !user.ea && user.role !== 'admin') throw new Error('Only the EA can do this'); }
+/** Delegation tasks: only the EA gives, changes and completes them. Admin can look. Nobody else sees them in the app. */
+const EA_ACTIONS = EA_WRITES.concat(['doneDelegation', 'reviseDelegation', 'addDelegation']);
+function eaMay_(user, action) { if (!user.ea && (EA_ACTIONS.indexOf(action) >= 0 || (/^ea[A-Z]/.test(action) && user.role !== 'admin'))) throw new Error('Only the EA can do this'); }
 function batch_(user, p) {
   if (user.isNew) throw new Error('Enter your name first');
   NO_HOME_ = true;
@@ -735,10 +737,10 @@ function delOut_(t, r) {
 function delIsOpen_(st) { return low_(st) !== 'completed' && low_(st).indexOf('shifted') < 0; }
 function delOpen_() {
   return snap_('del', () => { const t = table_('delegation', 'Master');
-    const l = t.rows.filter(r => delIsOpen_(r[t.c('Status')]) && str_(r[t.c('Task ID')])).map(r => delOut_(t, r)); DEL_NEW_ = l; return l; });
+    return t.rows.filter(r => delIsOpen_(r[t.c('Status')]) && str_(r[t.c('Task ID')])).map(r => delOut_(t, r)); });
 }
 function delegationsFor_(u) {
-  if (!u.delName) return [];
+  if (!u.ea || !u.delName) return [];                    // only the EA sees delegation tasks
   return delOpen_().filter(x => same_(x.name, u.delName)).sort((a, b) => a.due < b.due ? -1 : 1);
 }
 function delRow_(u, taskId) {
@@ -794,7 +796,6 @@ function addDelegation_(u, p) {
   row[t.c('First Date')] = d; row[t.c('Latest Revision')] = d;
   row[t.c('Total Revisions')] = 0; row[t.c('Status')] = 'Pending';
   t.sheet.appendRow(row);
-  noteTask_(u, row[t.c('Task ID')], name, task, date);
   forget_('delegation', 'Master'); snapSaved_('del');
   return home_(u);
 }
@@ -877,7 +878,6 @@ function eaDoer_(u, p) {
   x.t.sheet.getRange(x.row._row, x.t.c('Name') + 1).setValue(name);
   if (n) eaSetRemark_(x, n);
   eaLog_(u, 'Doer changed', x.d.id, str_(name), x.d.task, x.d.name, str_(name), n);
-  noteTask_(u, x.d.id, name, x.d.task, x.d.due);
   return eaEnd_(u);
 }
 function eaRemark_(u, p) {
@@ -1020,9 +1020,9 @@ function fmsBoard_() {
 
 // ---------------- Notifications ----------------
 // "Your turn" messages. Kept per person in Script Properties (last 25) and shown in the app; phones that allowed it also get a real notification.
-// FMS: when a step is done, the doer of the next step is told. Tasks: the person is told when a task is given to them.
+// FMS: when a step is done, the doer of the next step is told.
 // Work done outside the app (sheet, forms, Data Studio) is noticed when the sheet is read again: about a minute while someone has the app open, else 5 minutes.
-let NOTE_OUT_ = [], FMS_NEW_ = null, DEL_NEW_ = null;
+let NOTE_OUT_ = [], FMS_NEW_ = null;
 function props_() { return PropertiesService.getScriptProperties(); }
 /** A map too long for one property (9 KB) is kept in parts */
 function bigGet_(k) { const p = props_(), n = Number(p.getProperty(k + '_n') || 0); if (!n) return null; let s = ''; for (let i = 0; i < n; i++) s += p.getProperty(k + '_' + i) || ''; try { return JSON.parse(s); } catch (e) { return null; } }
@@ -1060,55 +1060,22 @@ function noteStep_(u, item, steps) {
     noteTurn_(steps, t, item.orderId, item.customer, { email: u.email, name: u.role === 'admin' ? giver_(u) : u.name });
   } catch (e) { Logger.log('note: ' + e.message); }
 }
-function delMail_(name) { const b = directory_().byEmail, e = Object.keys(b).find(k => same_(b[k].delName, name)); return e || ''; }
-function delMark_(name) { return low_(name).replace(/[^a-z]/g, '').slice(0, 5); }
-/** A task was given (or moved to this person) in the app */
-function noteTask_(u, id, name, task, due) {
-  try {
-    const m = bigGet_('dt'), e = delMail_(name); if (m) { m[id] = delMark_(name); bigPut_('dt', m); }
-    if (e && e !== u.email) note_(e, 'd', 'New task from ' + giver_(u), str_(task).slice(0, 180) + ' · Due ' + dmy_(due));
-  } catch (x) { Logger.log('note: ' + x.message); }
-}
-function dmy_(s) { return str_(s).slice(0, 10).split('-').reverse().join('/'); }
 /** After the sheets were read again: what is new since the last look? The first look only remembers, it tells nobody. */
 function noteScan_() {
-  const f = FMS_NEW_, d = DEL_NEW_; FMS_NEW_ = DEL_NEW_ = null;
-  if (!f && !d) return;
+  const f = FMS_NEW_; FMS_NEW_ = null;
+  if (!f) return;
   const lock = LockService.getScriptLock(); if (!lock.tryLock(4000)) return;
   try {
-    if (f) {
-      const old = bigGet_('ft'), m = {}, tell = [];
-      f.orders.forEach(o => {
-        if (o.t.end) return;
-        const was = old && old[o.id] !== undefined ? old[o.id] : -1;
-        m[o.id] = Math.max(was, o.t.wait ? o.t.last : o.t.i);                // never back: an older picture must not tell twice
-        if (old && !o.t.wait && o.t.i > was) tell.push(o);
-      });
-      if (JSON.stringify(m) !== JSON.stringify(old)) bigPut_('ft', m);
-      tell.forEach(o => noteTurn_(f.steps, o.t, o.id, o.cust, null));
-    }
-    if (d) {
-      const old = bigGet_('dt'), m = {}, tell = [];
-      d.forEach(x => { if (!x.id) return; m[x.id] = delMark_(x.name); if (old && old[x.id] !== m[x.id]) tell.push(x); });
-      if (JSON.stringify(m) !== JSON.stringify(old)) {
-        // given in the app a moment ago, after this picture was read: keep it known
-        const now = tell.length || (old && Object.keys(old).some(k => !m[k])) ? delNow_() : null;
-        if (now) Object.keys(now.open).forEach(k => { if (m[k] !== undefined || old[k] !== undefined) m[k] = now.open[k].replace('-', ''); });
-        bigPut_('dt', m);
-        tell.forEach(x => {
-          if (now.open[x.id] !== (delMark_(x.name) || '-') || now.moved[low_(x.name) + '|' + low_(x.task)]) return;      // the same task moved on to the next week is not new
-          note_(delMail_(x.name), 'd', x.by ? 'New task from ' + x.by : 'You have a new task', str_(x.task).slice(0, 180) + ' · Due ' + dmy_(x.due));
-        });
-      }
-    }
+    const old = bigGet_('ft'), m = {}, tell = [];
+    f.orders.forEach(o => {
+      if (o.t.end) return;
+      const was = old && old[o.id] !== undefined ? old[o.id] : -1;
+      m[o.id] = Math.max(was, o.t.wait ? o.t.last : o.t.i);                // never back: an older picture must not tell twice
+      if (old && !o.t.wait && o.t.i > was) tell.push(o);
+    });
+    if (JSON.stringify(m) !== JSON.stringify(old)) bigPut_('ft', m);
+    tell.forEach(o => noteTurn_(f.steps, o.t, o.id, o.cust, null));
   } finally { lock.releaseLock(); }
-}
-function delNow_() {
-  forget_('delegation', 'Master');
-  const t = table_('delegation', 'Master'), o = { open: {}, moved: {} }, c = n => t.c(n);
-  t.rows.forEach(r => { const s = low_(r[c('Status')]), id = str_(r[c('Task ID')]);
-    if (s.indexOf('shifted') >= 0) o.moved[low_(r[c('Name')]) + '|' + low_(r[c('Task')])] = 1; else if (id && s !== 'completed') o.open[id] = delMark_(r[c('Name')]) || '-'; });
-  return o;
 }
 
 // ---------------- Phone notifications (Web Push: RFC 8291 + 8292) ----------------

@@ -1,5 +1,5 @@
 // Caches the app shell so it opens instantly; data always comes live from Google Sheets.
-const CACHE = 'robust-v32';
+const CACHE = 'robust-v33';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png',
   './brand/robust-logo-light.png', './brand/r-mark-light.png', './brand/blobs.svg',
   './fonts/poppins-latin-400-normal.woff2', './fonts/poppins-latin-500-normal.woff2', './fonts/poppins-latin-600-normal.woff2', './fonts/poppins-latin-700-normal.woff2'];
@@ -31,11 +31,11 @@ self.addEventListener('fetch', e => {
   }));
 });
 
-// ---- Notifications: "your turn" and new tasks, also when the app is closed ----
+// ---- Notifications: "your turn", also when the app is closed ----
 self.addEventListener('push', e => {
   let n = {}; try { n = e.data.json(); } catch (x) {}
   e.waitUntil(Promise.all([
-    self.registration.showNotification(n.t || 'ROBUST', { body: n.b || 'There is something new for you.', icon: './icon-192.png', badge: './badge-96.png', tag: n.i || 'robust', data: { go: n.k === 'd' ? 'tasks' : 'fms' }, vibrate: [120, 60, 120] }),
+    self.registration.showNotification(n.t || 'ROBUST', { body: n.b || 'There is something new for you.', icon: './icon-192.png', badge: './badge-96.png', tag: n.i || 'robust', data: { go: 'fms' }, vibrate: [120, 60, 120] }),
     self.clients.matchAll({ type: 'window' }).then(l => l.forEach(c => c.postMessage({ type: 'note' })))
   ]));
 });
