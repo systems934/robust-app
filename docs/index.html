@@ -163,7 +163,10 @@ details.room[open]>summary{background:#F6E6D6}
 .tbl th{text-align:left;font-size:11.5px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.4px;padding:0 6px 8px}
 .tbl td{padding:10px 6px;border-top:1px solid var(--line)}
 .tbl td.n,.tbl th.n{text-align:right;font-variant-numeric:tabular-nums}
-.pipe{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 8px;scrollbar-width:none}
+.range.wrap{flex-wrap:wrap;overflow:visible}
+.steps{padding:4px 14px}.steps button{display:flex;align-items:center;gap:10px;width:100%;padding:11px 0;text-align:left;border-top:1px solid var(--line)}.steps button:first-child{border-top:0}
+.steps .no{width:34px;height:34px;flex:none;border-radius:11px;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-weight:700;font-size:13px}
+.steps .nm{flex:1;min-width:0;font-weight:600;font-size:14px;line-height:1.3}.steps .nm small{display:block;font-weight:400;font-size:12.5px;color:var(--muted)}.steps em{font-style:normal;white-space:nowrap}.steps b{min-width:24px;text-align:right;font-size:17px}
 .pipe::-webkit-scrollbar{display:none}
 .stage{min-width:118px;background:var(--card);border-radius:16px;padding:12px;box-shadow:0 1px 2px rgba(80,50,20,.04),0 4px 14px rgba(80,50,20,.05)}
 .stage .no{font-size:11px;color:var(--muted);font-weight:700}
@@ -1104,7 +1107,9 @@ function vFms(){
   }
   return header('O2D · FMS', `${mine.length} step${mine.length===1?'':'s'} waiting for you`, seg) + `<main class="page" style="padding-top:16px">${body}</main>`;
 }
-function pipe(steps){ return `<div class="pipe">${steps.map(s=>`<div class="stage"><div class="no">${esc(s.code)}</div><div class="nm">${esc(s.name)}</div><b>${s.pending}</b> <span class="muted" style="font-size:12px">pending</span><div style="margin-top:6px">${s.delayed?`<span class="chip red">${s.delayed} delayed</span>`:'<span class="chip green">On track</span>'}</div></div>`).join('')}</div>`; }
+/* Every step on its own line, so none is hidden off the side. Tap = the orders waiting there. */
+function pipe(steps, pending){ return `<div class="card steps">${steps.map(s=>{ const L=pending.filter(x=>x.stepCode===s.code), late=L.filter(isLate).length, who=s.doer||(L[0]&&L[0].doerName)||'';
+  return `<button onclick="S.ordF='${esc(s.code)}';go('fms')"><span class="no">${esc(s.code)}</span><span class="nm">${esc(s.name)}<small>${esc(who)}</small></span>${late?`<em class="chip red">${late} late</em>`:L.length?'<em class="chip green">On time</em>':''}<b>${L.length}</b></button>`; }).join('')}</div>`; }
 function fmsDoneSheet(orderId, code){
   const f=[...S.home.fms, ...((S.board&&S.board.pending)||[])].find(x=>x.orderId===orderId && x.stepCode===code);
   const fields=(S.home.config.stepFields||{})[code]||[];
@@ -1270,6 +1275,7 @@ function vOverview(){
     ${d.work?'':OLD_BACK}
     <div class="sec"><h3>Needs attention</h3></div>
     ${need.length?need.map(x=>`<button class="item" style="width:100%;text-align:left" onclick="${x.go}"><div class="body"><div class="t">${esc(x.t)}</div><div class="m">${kindChip(x.k)}${x.m}</div></div></button>`).join(''):'<div class="card empty"><b>Nothing is late</b><div>All work is on time.</div></div>'}
+    <div class="sec"><h3>Orders at each step</h3><a onclick="S.ordF='';go('fms')">See all</a></div>${pipe(d.fms.steps, F)}
     ${d.trend?`<div class="sec"><h3>Checklist done, last 7 days</h3></div><div class="card">${trendChart(d.trend)}</div>`:''}
     ${W.length?`<div class="sec"><h3>Pending work by person</h3><a onclick="goTeam('work')">See all</a></div><div class="card">${workBars(W.slice(0,8))}</div>`:''}
     ${D?`<div class="sec"><h3>Done today</h3><span class="muted" style="font-size:13px">${D.chk} checklist · ${D.fms} FMS · ${D.del} tasks${S.home.stock?` · ${soT} stock out`:''}</span></div>
@@ -1287,9 +1293,9 @@ function vOrders(){
   const d=team(), b=d&&d.fms;
   if (!b) return header('Orders','Order to delivery')+`<main class="page" style="padding-top:16px">${teamWait()}</main>`;
   const f=b.steps.some(s=>s.code===S.ordF)?S.ordF:'', L=b.pending.filter(x=>!f||x.stepCode===f).sort((a,z)=>dueAt(a)-dueAt(z)), late=L.filter(isLate).length;
-  const bar=`<div class="range"><button class="${f?'':'on'}" onclick="S.ordF='';render()">All ${b.pending.length}</button>${b.steps.map(s=>`<button class="${f===s.code?'on':''}" onclick="S.ordF='${esc(s.code)}';render()">${esc(s.code)} · ${s.pending}</button>`).join('')}</div>`;
+  const bar=`<div class="range wrap"><button class="${f?'':'on'}" onclick="S.ordF='';render()">All ${b.pending.length}</button>${b.steps.map(s=>`<button class="${f===s.code?'on':''}" onclick="S.ordF='${esc(s.code)}';render()">${esc(s.code)} · ${b.pending.filter(x=>x.stepCode===s.code).length}</button>`).join('')}</div>`;
   return header('Orders', `${b.totals.open} open orders · ${b.pending.filter(isLate).length} steps late · ${teamAt(d)}`, bar)+`<main class="page" style="padding-top:16px">
-    ${f?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps)}`}
+    ${f?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending)}`}
     <div class="sec"><h3>${f?esc(b.steps.find(s=>s.code===f).name):'Waiting steps'}</h3><span class="muted" style="font-size:13px">${L.length} waiting · ${late} late</span></div>
     ${L.map((x,i)=>fmsItem(x,Math.min(i,12),true)).join('')||'<div class="card empty"><b>No order is waiting here</b></div>'}</main>`;
 }
