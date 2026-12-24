@@ -285,6 +285,7 @@ details.room[open]>summary{background:#F6E6D6}
 .demo-note a{color:var(--brand2);font-weight:600}
 /* ================= LAPTOP: same link and login, side menu and wide pages. The phone layout above is untouched. ================= */
 /* Kanban board of pending orders */
+.fsc{padding:14px;margin-bottom:14px}.fsc .lrange{margin:10px 0 12px}.fsc .ft{display:flex;align-items:center;justify-content:space-between;gap:10px}.fsc .ft b,.fsc .ft small{display:block}.fsc .ft small{color:var(--muted);font-size:13px}.fsc strong{font-size:28px}.fsc .m{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-top:8px}.fsc summary{padding:12px 0 6px;font-weight:600;font-size:14px;cursor:pointer}
 .kno{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.kno .chip{font-size:13px;padding:6px 14px;min-height:40px;border:0}.kno .chip.on{background:var(--red);color:#fff}
 .kan{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;margin:0 -16px;padding:2px 16px 14px;scroll-padding:16px;align-items:flex-start}
 .kcol{flex:0 0 78%;max-width:300px;scroll-snap-align:start;background:#F6ECDF;border-radius:18px;padding:12px}
@@ -1473,7 +1474,10 @@ function stockCancelSheet(id, reject){
   $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockCancel',{id,...(reject?{reject:true}:{})}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } closeSheet(); okToast(reject?'Rejected':'Entry cancelled'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
-/* ---------- FMS (O2D) ---------- */
+/* ---------- FMS ---------- */
+/* Every FMS of the company. O2D is the first one; a new FMS gets its line here and its own tab in the FMS page */
+const FMS_LIST = [{id:'o2d', name:'O2D FMS'}];
+const fmsTabs = sc => `<div class="range">${FMS_LIST.map((f,i)=>`<button class="${i?'':'on'}">${esc(f.name)}${sc==null?'':' · '+sc+'%'}</button>`).join('')}</div>`;
 function ansChip(f){ return f.ans==='No' ? '<span class="chip red">Payment: No</span>' : f.need && !f.need.past ? '<span class="chip red">Stock: No</span>' : ''; }
 function needLine(f){ const n=f.need; return n && (n.product||n.lead) ? `<div class="m">${n.product?`<b style="color:var(--ink)">${esc(n.product)}</b>`:''}${n.lead?`<span>Lead time ${esc(n.lead)} ${n.lead==='1'?'day':'days'}</span>`:''}</div>` : ''; }
 function ynQ(code){ return ((S.home.config.stepFields||{})[code]||[]).find(x=>['Yes','No'].every(v=>(x.options||[]).includes(v))); }
@@ -1495,9 +1499,9 @@ function vFms(){
   if (rp && S.fmsSeg==='report') {
     body = reportView(rp);
   } else {
-    body = mine.length ? mine.map((f,i)=>fmsItem(f,i,false)).join('') : `<div class="card empty"><div class="big">🧩</div><b>No O2D steps for you</b><div>When an order reaches your step, it shows here.</div></div>`;
+    body = mine.length ? mine.map((f,i)=>fmsItem(f,i,false)).join('') : `<div class="card empty"><div class="big">🧩</div><b>No O2D FMS steps for you</b><div>When an order reaches your step, it shows here.</div></div>`;
   }
-  return header('O2D · FMS', `${mine.length} step${mine.length===1?'':'s'} waiting for you`, seg) + `<main class="page" style="padding-top:16px">${body}</main>`;
+  return header('FMS', `${mine.length} step${mine.length===1?'':'s'} waiting for you`, fmsTabs()+seg) + `<main class="page" style="padding-top:16px">${body}</main>`;
 }
 /* Every step on its own line, so none is hidden off the side. Tap = the orders waiting there. */
 function pipe(steps, pending){ return `<div class="card steps">${steps.map(s=>{ const L=pending.filter(x=>x.stepCode===s.code), late=L.filter(isLate).length, who=s.doer||(L[0]&&L[0].doerName)||'';
@@ -1745,7 +1749,7 @@ function vOverview(){
     ${d.work?'':OLD_BACK}
     <div class="sec"><h3>Needs attention</h3></div>
     ${need.length?need.map(x=>`<button class="item" style="width:100%;text-align:left" onclick="${x.go}"><div class="body"><div class="t">${esc(x.t)}</div><div class="m">${kindChip(x.k)}${x.m}</div></div></button>`).join(''):'<div class="card empty"><b>Nothing is late</b><div>All work is on time.</div></div>'}
-    <div class="sec"><h3>FMS: orders at each step</h3><a onclick="S.ordF='';S.fmsList=false;go('fms')">See all</a></div>${pipe(d.fms.steps, F)}
+    <div class="sec"><h3>O2D FMS: orders at each step</h3><a onclick="S.ordF='';S.fmsList=false;go('fms')">See all</a></div>${pipe(d.fms.steps, F)}
     ${d.trend?`<div class="sec"><h3>Checklist done, last 7 days</h3></div><div class="card">${trendChart(d.trend)}</div>`:''}
     ${W.length?`<div class="sec"><h3>Pending work by person</h3><a onclick="goTeam('work')">See all</a></div><div class="card">${workBars(W.slice(0,8))}</div>`:''}
     ${D?`<div class="sec"><h3>Done today</h3><span class="muted" style="font-size:13px">${D.chk} checklist · ${D.fms} FMS · ${D.del} tasks${S.home.stock?` · ${soT} stock out`:''}</span></div>
@@ -1785,15 +1789,24 @@ function kanban(b){
       ${L.map(f=>`<article class="kc${isLate(f)?' late':''}"><b>${esc(f.customer)}</b><small>${esc(f.orderId)}${f.zone?' · '+esc(f.zone):''}</small>${needLine(f)}<div class="m">${ansChip(f)}${timer(f)}</div><small>Planned ${esc(niceDate(f.planned))}</small></article>`).join('')||'<div class="ke">Nothing pending</div>'}</section>`; };
   return (b.pending.some(fmsHit)||!(S.fq||S.fno)?'':'<div class="card empty" style="margin-bottom:12px"><b>No order found</b></div>')+`<div class="kan" id="kan">${b.steps.map(col).join('')}</div>`;
 }
+/* Score of the FMS: steps done out of steps planned in the chosen period, all people together. Same numbers as the FMS column in Reports */
+function fmsSum(d){ return d.mis.reduce((o,m)=>({p:o.p+m.fms.p, d:o.d+m.fms.d, ot:o.ot+m.fms.ot}),{p:0,d:0,ot:0}); }
+function fmsScore(d){
+  const t=fmsSum(d), sc=t.p?pct(t.d,t.p):null, W=d.mis.filter(m=>m.fms.p).map(m=>({n:m.name,...m.fms,sc:pct(m.fms.d,m.fms.p)})).sort((a,b)=>b.sc-a.sc);
+  return `<div class="card fsc" id="fsc"><div class="ft"><div><b>O2D FMS score</b><small>${niceDate(d.from)} – ${niceDate(d.to)}</small></div><strong style="color:${scoreCol(sc)}">${sc==null?'–':sc+'%'}</strong></div>
+    <div class="lrange">${[['today','Today'],['week','This week'],['lastweek','Last week'],['month','This month']].map(x=>`<button class="${S.range===x[0]?'on':''}" onclick="setRange('${x[0]}')">${x[1]}</button>`).join('')}</div>
+    ${t.p?`<div class="bar"><i style="width:${sc}%;background:${scoreCol(sc)}"></i></div><div class="m"><span>${t.d} of ${t.p} done</span><span>${pct(t.ot,t.p)}% on time</span></div>
+    <details ${S.fscOpen?'open':''} ontoggle="S.fscOpen=this.open"><summary>Score of each person</summary><table class="tbl">${W.map(x=>`<tr><td>${empBtn(x.n)}</td><td class="n">${x.d}/${x.p}</td><td class="n"><b style="color:${scoreCol(x.sc)}">${x.sc}%</b></td></tr>`).join('')}</table></details>`:'<div class="muted" style="font-size:13px">No steps were planned in this period</div>'}</div>`;
+}
 function vOrders(){
   const d=team(), b=d&&d.fms;
-  if (!b) return header('FMS','Order to delivery')+`<main class="page" style="padding-top:16px">${teamWait()}</main>`;
-  const f=b.steps.some(s=>s.code===S.ordF)?S.ordF:'';
+  if (!b) return header('FMS','Order to delivery',fmsTabs())+`<main class="page" style="padding-top:16px">${teamWait()}</main>`;
+  const T=fmsSum(d), tabs=fmsTabs(T.p?pct(T.d,T.p):null), f=b.steps.some(s=>s.code===S.ordF)?S.ordF:'';
   const bar=`<div class="range wrap"><button class="${f?'':'on'}" onclick="S.ordF='';render()">All ${b.pending.length}</button>${b.steps.map(s=>`<button class="${f===s.code?'on':''}" onclick="S.ordF='${esc(s.code)}';render()">${esc(s.code)} · ${b.pending.filter(x=>x.stepCode===s.code).length}</button>`).join('')}</div>`;
   const view=`<div class="seg"><button class="${S.fmsList?'':'on'}" onclick="S.fmsList=false;S.ordF='';render()">Board</button><button class="${S.fmsList?'on':''}" onclick="S.fmsList=true;render()">List</button></div>`, sub=`${b.totals.open} open orders · ${b.pending.filter(isLate).length} steps late · ${teamAt(d)}`;
-  if (!S.fmsList && !f) return header('FMS', sub, view)+`<main class="page" style="padding-top:16px">${fmsTools(b)}<p class="muted" style="font-size:13px;margin:0 0 10px">Each order is shown once: at the step where it is pending now.</p><div id="fmsb">${kanban(b)}</div></main>`;
-  return header('FMS', sub, view+bar)+`<main class="page" style="padding-top:16px">
-    ${fmsTools(b)}${f||S.fq||S.fno?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending)}`}
+  if (!S.fmsList && !f) return header('FMS', sub, tabs+view)+`<main class="page" style="padding-top:16px">${fmsScore(d)}${fmsTools(b)}<p class="muted" style="font-size:13px;margin:0 0 10px">Each order is shown once: at the step where it is pending now.</p><div id="fmsb">${kanban(b)}</div></main>`;
+  return header('FMS', sub, tabs+view+bar)+`<main class="page" style="padding-top:16px">
+    ${f?'':fmsScore(d)}${fmsTools(b)}${f||S.fq||S.fno?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending)}`}
     <div id="fmsb">${orderList(b)}</div></main>`;
 }
 /* Checklist of every person for one day: planned time, actual time, or not done */
@@ -1932,7 +1945,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v41';                                          // same number as CACHE in sw.js
+const APP_V = 'v42';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
