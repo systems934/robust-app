@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-23s';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-24b';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -519,7 +519,7 @@ function home_(u) {
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
   // The company's own attendance page: a different one for admin and staff (empty = no button)
   const pages = CONFIG.ATTENDANCE_PAGES || {}, attUrl = str_(u.role === 'admin' ? pages.admin : pages.staff);
-  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: CONFIG.FMS_STEP_FIELDS || {}, pushKey: props_().getProperty('push_pub') || '' };
+  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: stepFields_(), pushKey: props_().getProperty('push_pub') || '' };
   // New email: ask the name first
   if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
@@ -934,7 +934,8 @@ function fmsModel_() {
     if (!/^S\d+$/i.test(code) || c < 1) return;
     const name = str_(r2[c - 1]) || code;
     const d = doers.rows.find(r => same_(r[doers.c('Step Name')], name)) || [];
-    steps.push({ code: code.toUpperCase(), name: name, how: str_(r4[c - 1]), planned: c - 1, actual: c,
+    const ans = /yes/i.test(head[c + 1] || '') ? c + 1 : 0;                  // the "Yes / No" column of Payment and Stock Check
+    steps.push({ code: code.toUpperCase(), name: name, how: str_(r4[c - 1]), planned: c - 1, actual: c, ans: ans, stk: !!ans && /stock/i.test(name),
       doerEmail: main_(d[doers.c('Doer Email')]), doerName: str_(d[doers.c('Doer Name')]) });
   });
   const C = { id: col('Unique'), cust: col('Customer'), terms: col('Payment'), zone: col('Delivery Zone'), cdd: col('Committed'), mode: col('Dispatch Mode'), ts: 0 };
@@ -953,7 +954,7 @@ function fmsSnap_() {
   if (FMS_LIVE_) return FMS_LIVE_;
   // A new row in "Data" (a step done anywhere) or a new order form: read the FMS tab again, else use the snapshot
   let sig = '';
-  const count = () => { const f = book_('o2d').getSheetByName('Form Responses 1'); sig = tab_('o2d', 'Data').getLastRow() + '/' + (f ? f.getLastRow() : 0); };
+  const count = () => { const f = book_('o2d').getSheetByName('Form Responses 1'); sig = tab_('o2d', 'Data').getLastRow() + '/' + (f ? f.getLastRow() : 0) + '/2'; };
   const build = () => { if (!sig) count(); return fmsRead_(sig); };
   let s = snap_('fms', build);
   if (!sig && !QUICK_ && (FRESH_ || !looked_('fms'))) {
@@ -964,18 +965,45 @@ function fmsSnap_() {
   FMS_LIVE_ = s;
   return s;
 }
+/** The same questions as the Google Form that fills the tab "Data". Lead time and product are asked only when stock is "No". */
+const FORM_FIELDS_ = {
+  S2: [{ col: 'D', label: 'If Credit then Yes', options: ['Yes', 'No'], required: true }],
+  S3: [{ col: 'E', label: 'Stock available?', options: ['Yes', 'No'], required: true },
+       { col: 'F', label: 'Lead Time To Prepare Stock (days)', type: 'number', on: 'No' },
+       { col: 'G', label: 'Product Name', on: 'No' }]
+};
+function stepFields_() {
+  const o = Object.assign({}, CONFIG.FMS_STEP_FIELDS || {});
+  Object.keys(FORM_FIELDS_).forEach(k => { if (o[k]) o[k] = FORM_FIELDS_[k]; });
+  return o;
+}
+/** Products written with "stock No", by order */
+function stockNeed_() {
+  const sh = tab_('o2d', 'Data'), n = sh.getLastRow() - 1, o = {}; if (n < 1) return o;
+  sh.getRange(2, 1, n, 7).getValues().forEach(r => { if (str_(r[6])) o[str_(r[0])] = { product: str_(r[6]), lead: str_(r[5]) }; });
+  return o;
+}
+function needText_(x) { return x ? 'Stock is No' + (x.product ? ': ' + x.product : '') + (x.lead ? ', lead time ' + x.lead + (x.lead === '1' ? ' day' : ' days') : '') + '.' : ''; }
 function fmsRead_(sig) {
-    const m = fmsModel_(), out = [];
-    m.orders.forEach(r => m.steps.forEach(s => {
-      const pl = asDate_(r[s.planned]);
-      if (!pl || str_(r[s.actual])) return;
-      out.push({ orderId: str_(r[m.C.id]), customer: str_(r[m.C.cust]), terms: str_(r[m.C.terms]), zone: str_(r[m.C.zone]),
-        cdd: day_(r[m.C.cdd]), mode: str_(r[m.C.mode]), stepCode: s.code, step: s.name, how: s.how,
-        doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: m.C.id, _ac: s.actual });
-    }));
+    const m = fmsModel_(), out = [], isNo = (r, s) => !!s && !!s.ans && low_(r[s.ans]) === 'no';
+    const si = m.steps.findIndex(s => s.stk), need = si >= 0 && m.orders.some(r => isNo(r, m.steps[si])) ? stockNeed_() : {};
+    m.orders.forEach(r => {
+      const id = str_(r[m.C.id]); if (isNo(r, m.steps[si])) r._need = Object.assign({ product: '', lead: '' }, need[id]);
+      m.steps.forEach((s, i) => {
+        // Payment "No": the step stays open until it is "Yes" (also when the Google Form wrote a time)
+        const pl = asDate_(r[s.planned]), nx = m.steps[i + 1], pay = isNo(r, s) && !s.stk && !(nx && str_(r[nx.actual]));
+        if (!pl || (str_(r[s.actual]) && !pay)) return;
+        const x = { orderId: id, customer: str_(r[m.C.cust]), terms: str_(r[m.C.terms]), zone: str_(r[m.C.zone]),
+          cdd: day_(r[m.C.cdd]), mode: str_(r[m.C.mode]), stepCode: s.code, step: s.name, how: s.how,
+          doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: m.C.id, _ac: s.actual, _yn: s.ans, _stk: s.stk };
+        if (pay) x.ans = 'No';
+        if (r._need && i === si + 1) x.need = r._need;                        // Pack: stock is No, the planned date in the sheet already has the lead time
+        out.push(x);
+      });
+    });
     out.sort((a, b) => a.planned < b.planned ? -1 : 1);
-    FMS_NEW_ = { steps: m.steps, orders: m.orders.map(r => ({ id: str_(r[m.C.id]), cust: str_(r[m.C.cust]), t: turn_(r, m.steps) })) };
-    return { sig: sig, steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: s.doerName, doerEmail: s.doerEmail, planned: s.planned, actual: s.actual })), orders: m.orders.length, open: out };
+    FMS_NEW_ = { steps: m.steps, orders: m.orders.map(r => { const t = turn_(r, m.steps); return { id: str_(r[m.C.id]), cust: str_(r[m.C.cust]), t: t, need: t.last === si ? r._need : null }; }) };
+    return { sig: sig, steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: s.doerName, doerEmail: s.doerEmail, planned: s.planned, actual: s.actual, stk: s.stk })), orders: m.orders.length, open: out };
 }
 function fmsPending_() {
   const now = Date.now();
@@ -986,29 +1014,44 @@ function fmsPending_() {
     return o;
   });
 }
+function fmsAgain_() { snapSaved_('fms'); delete TABLES_._fms; FMS_LIVE_ = null; }      // the sheet changed: read it again
+function text_(v, n) { return str_(v).replace(/\s+/g, ' ').slice(0, n).replace(/^[=+\-@]+/, ''); }      // never a formula
+/** An answer cell where somebody typed over the formula gets the answer too */
+function answer_(item, val) { if (!item._yn || !item._row) return; const c = tab_('o2d', 'FMS').getRange(item._row, item._yn + 1); if (!c.getFormula()) c.setValue(val); }
 function fmsDone_(u, p) {
   const find = () => fmsSnap_().open.find(x => x.orderId === str_(p.orderId) && x.stepCode === str_(p.stepCode));
   let item = find(), line = null;
-  const stillOpen = x => { if (!x) return false; line = tab_('o2d', 'FMS').getRange(x._row, 1, 1, Math.max(x._id, x._ac) + 1).getValues()[0]; return str_(line[x._id]) === x.orderId && !str_(line[x._ac]); };
-  if (!stillOpen(item)) { snapSaved_('fms'); delete TABLES_._fms; FMS_LIVE_ = null; item = find(); }     // the sheet changed: read it again
+  const stillOpen = x => { if (!x) return false; line = tab_('o2d', 'FMS').getRange(x._row, 1, 1, Math.max(x._id, x._ac) + 2).getValues()[0];
+    return str_(line[x._id]) === x.orderId && (!str_(line[x._ac]) || (x.ans === 'No' && low_(line[x._yn]) === 'no')); };
+  if (!stillOpen(item)) { fmsAgain_(); item = find(); }
   if (!item) throw new Error('This step is already done or not open yet');
   if (item.doerEmail !== u.email && u.role !== 'admin') throw new Error('This step is not assigned to you');
-  const fields = (CONFIG.FMS_STEP_FIELDS || {})[item.stepCode] || [];
-  const data = tab_('o2d', 'Data');
-  const width = Math.max(3, data.getLastColumn());
-  const row = new Array(width).fill('');
-  row[0] = item.orderId; row[1] = item.stepCode; row[2] = when_(p);
+  const at = when_(p), data = tab_('o2d', 'Data'), row = new Array(Math.max(3, data.getLastColumn())).fill(''), fields = stepFields_()[item.stepCode] || [];
+  const got = f => str_((p.fields || {})[f.col]), q = fields.find(f => f.options), yn = q ? got(q) : '';
+  row[0] = item.orderId; row[1] = item.stepCode; row[2] = at;
   fields.forEach(f => {
-    const val = str_((p.fields || {})[f.col]);
-    if (f.required && !val) throw new Error('Fill: ' + f.label);
-    const ci = f.col.toUpperCase().charCodeAt(0) - 65;
-    row[ci] = f.type === 'number' && val !== '' ? Number(val) : val;
+    if (f.on && f.on !== yn) return;
+    const val = got(f);
+    if ((f.required || f.on) && !val) throw new Error('Fill: ' + f.label);
+    if (f.options && f.options.indexOf(val) < 0) throw new Error('Choose: ' + f.label);
+    if (f.on && f.type === 'number' && !(Number(val) >= 1 && Number(val) <= 365 && Number(val) % 1 === 0)) throw new Error('Lead time must be in days, like 2 or 3');
+    row[f.col.toUpperCase().charCodeAt(0) - 65] = f.type === 'number' && val !== '' ? Number(val) : text_(val, 200);
   });
+  if (yn === 'No' && item._yn && !item._stk) {
+    // Payment not received: the sheet says "No", but Actual stays empty, so the step stays open until it is "Yes"
+    if (item.ans !== 'No') {
+      row[2] = ''; if (row.length > 7) row[7] = 'Not received: ' + day_(at).split('-').reverse().join('/') + dt_(at).slice(10) + ' · ' + u.name;
+      data.appendRow(row); answer_(item, 'No');
+      item.ans = 'No'; snapSaved_('fms', true);
+    }
+    return home_(u);
+  }
   // Some old order rows have no formula in "Actual": then the time is written there too, so the FMS sheet and report show it
-  const cell = tab_('o2d', 'FMS').getRange(item._row, item._ac + 1), typed = !cell.getFormula();   // asked before the save: after it the sheet recalculates first
+  const cell = tab_('o2d', 'FMS').getRange(item._row, item._ac + 1), typed = !str_(line[item._ac]) && !cell.getFormula();   // asked before the save: after it the sheet recalculates first
   data.appendRow(row);
-  if (typed) cell.setValue(row[2]);
-  const s = fmsSnap_(); noteStep_(u, item, s.steps);
+  if (typed) cell.setValue(at);
+  if (yn) answer_(item, yn);
+  const s = fmsSnap_(); noteStep_(u, item, s.steps, yn === 'No' && item._stk ? { product: str_(row[6]), lead: str_(row[5]) } : null);
   s.open = s.open.filter(x => x !== item);
   snapSaved_('fms', true);
   // the Data tab now has one more row, so the next person's request reads the FMS tab again and sees the next step
@@ -1049,24 +1092,24 @@ function note_(email, kind, title, body) {
 function turn_(r, steps) {
   let last = -1; steps.forEach((s, i) => { if (str_(r[s.actual])) last = i; });
   const s = steps[last + 1]; if (!s) return { end: true };
-  const no = last >= 0 && low_(r[steps[last].actual + 1]) === 'no';
+  const no = last >= 0 && !steps[last].stk && low_(r[steps[last].actual + 1]) === 'no';        // stock No goes on with its lead time
   return { i: last + 1, last: last, wait: no || !asDate_(r[s.planned]) };
 }
-function noteTurn_(steps, t, order, cust, by) {
+function noteTurn_(steps, t, order, cust, by, need) {
   const nice = x => str_(x).replace(/\s*\?+$/, ''), s = steps[t.i], what = order + (cust ? ' · ' + cust : '');
   if (t.last < 0) return note_(s.doerEmail, 'f', 'New order: ' + nice(s.name), what + '. This is the first step. Now it is your turn.');
   const p = steps[t.last], own = by ? by.email === s.doerEmail : p.doerEmail === s.doerEmail;
-  note_(s.doerEmail, 'f', 'Your turn: ' + nice(s.name), (own ? 'You have done ' : (by ? by.name : p.doerName || 'The team') + ' has done ') + nice(p.name) + ' for ' + what + '. Now you have to do: ' + nice(s.name) + '.');
+  note_(s.doerEmail, 'f', 'Your turn: ' + nice(s.name), (own ? 'You have done ' : (by ? by.name : p.doerName || 'The team') + ' has done ') + nice(p.name) + ' for ' + what + '. ' + (need ? needText_(need) + ' ' : '') + 'Now you have to do: ' + nice(s.name) + '.');
 }
 /** Just after a step was saved in the app: tell the next person at once (the save already holds the lock) */
-function noteStep_(u, item, steps) {
+function noteStep_(u, item, steps, need) {
   try {
     if (!steps[0] || steps[0].actual === undefined) return;                 // an older picture: the next reading of the sheet tells it
     SpreadsheetApp.flush();
     const r = tab_('o2d', 'FMS').getRange(item._row, 1, 1, Math.max.apply(null, steps.map(s => s.actual)) + 2).getValues()[0], t = turn_(r, steps), m = bigGet_('ft');
     if (str_(r[item._id]) !== item.orderId || t.end || t.wait || !m || m[item.orderId] >= t.i) return;
     m[item.orderId] = t.i; bigPut_('ft', m);
-    noteTurn_(steps, t, item.orderId, item.customer, { email: u.email, name: u.role === 'admin' ? giver_(u) : u.name });
+    noteTurn_(steps, t, item.orderId, item.customer, { email: u.email, name: u.role === 'admin' ? giver_(u) : u.name }, need);
   } catch (e) { Logger.log('note: ' + e.message); }
 }
 /** Admin gave a task: the employee is told. Tasks of the EA are not told (the EA follows them up). */
@@ -1107,7 +1150,7 @@ function noteScan_() {
       if (old && !o.t.wait && o.t.i > was) tell.push(o);
     });
     if (JSON.stringify(m) !== JSON.stringify(old)) bigPut_('ft', m);
-    tell.forEach(o => noteTurn_(f.steps, o.t, o.id, o.cust, null));
+    tell.forEach(o => noteTurn_(f.steps, o.t, o.id, o.cust, null, o.need));
   } finally { lock.releaseLock(); }
 }
 

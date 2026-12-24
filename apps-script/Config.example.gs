@@ -64,7 +64,7 @@ const CONFIG = {
 
   // Extra answers some FMS steps need (written to these columns of the O2D "Data" tab)
   FMS_STEP_FIELDS: {
-    S2: [{ col: 'D', label: 'Payment received / credit OK?', options: ['Yes'], required: true }],
+    S2: [{ col: 'D', label: 'Payment received / credit OK?', options: ['Yes', 'No'], required: true }],
     S3: [{ col: 'E', label: 'Stock available?', options: ['Yes', 'No'], required: true },
          { col: 'F', label: 'Lead time to prepare stock (days)', type: 'number' }]
   }
