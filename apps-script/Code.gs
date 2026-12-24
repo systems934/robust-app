@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-24b';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-24c';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -954,7 +954,7 @@ function fmsSnap_() {
   if (FMS_LIVE_) return FMS_LIVE_;
   // A new row in "Data" (a step done anywhere) or a new order form: read the FMS tab again, else use the snapshot
   let sig = '';
-  const count = () => { const f = book_('o2d').getSheetByName('Form Responses 1'); sig = tab_('o2d', 'Data').getLastRow() + '/' + (f ? f.getLastRow() : 0) + '/2'; };
+  const count = () => { const f = book_('o2d').getSheetByName('Form Responses 1'); sig = tab_('o2d', 'Data').getLastRow() + '/' + (f ? f.getLastRow() : 0) + '/3'; };
   const build = () => { if (!sig) count(); return fmsRead_(sig); };
   let s = snap_('fms', build);
   if (!sig && !QUICK_ && (FRESH_ || !looked_('fms'))) {
@@ -989,17 +989,15 @@ function fmsRead_(sig) {
     const si = m.steps.findIndex(s => s.stk), need = si >= 0 && m.orders.some(r => isNo(r, m.steps[si])) ? stockNeed_() : {};
     m.orders.forEach(r => {
       const id = str_(r[m.C.id]); if (isNo(r, m.steps[si])) r._need = Object.assign({ product: '', lead: '' }, need[id]);
-      m.steps.forEach((s, i) => {
-        // Payment "No": the step stays open until it is "Yes" (also when the Google Form wrote a time)
-        const pl = asDate_(r[s.planned]), nx = m.steps[i + 1], pay = isNo(r, s) && !s.stk && !(nx && str_(r[nx.actual]));
-        if (!pl || (str_(r[s.actual]) && !pay)) return;
-        const x = { orderId: id, customer: str_(r[m.C.cust]), terms: str_(r[m.C.terms]), zone: str_(r[m.C.zone]),
-          cdd: day_(r[m.C.cdd]), mode: str_(r[m.C.mode]), stepCode: s.code, step: s.name, how: s.how,
-          doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: m.C.id, _ac: s.actual, _yn: s.ans, _stk: s.stk };
-        if (pay) x.ans = 'No';
-        if (r._need && i === si + 1) x.need = r._need;                        // Pack: stock is No, the planned date in the sheet already has the lead time
-        out.push(x);
-      });
+      // One order waits at one step only: the next step opens after this one is done
+      const t = turn_(r, m.steps); if (t.end || (t.wait && !t.no)) return;
+      const i = t.i, s = m.steps[i], pl = asDate_(r[s.planned]);
+      const x = { orderId: id, customer: str_(r[m.C.cust]), terms: str_(r[m.C.terms]), zone: str_(r[m.C.zone]),
+        cdd: day_(r[m.C.cdd]), mode: str_(r[m.C.mode]), stepCode: s.code, step: s.name, how: s.how,
+        doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: m.C.id, _ac: s.actual, _yn: s.ans, _stk: s.stk };
+      if (t.no) x.ans = 'No';
+      if (r._need && i > si) x.need = i === si + 1 ? r._need : Object.assign({ past: true }, r._need);        // the planned dates in the sheet already have the lead time
+      out.push(x);
     });
     out.sort((a, b) => a.planned < b.planned ? -1 : 1);
     FMS_NEW_ = { steps: m.steps, orders: m.orders.map(r => { const t = turn_(r, m.steps); return { id: str_(r[m.C.id]), cust: str_(r[m.C.cust]), t: t, need: t.last === si ? r._need : null }; }) };
@@ -1023,7 +1021,7 @@ function fmsDone_(u, p) {
   let item = find(), line = null;
   const stillOpen = x => { if (!x) return false; line = tab_('o2d', 'FMS').getRange(x._row, 1, 1, Math.max(x._id, x._ac) + 2).getValues()[0];
     return str_(line[x._id]) === x.orderId && (!str_(line[x._ac]) || (x.ans === 'No' && low_(line[x._yn]) === 'no')); };
-  if (!stillOpen(item)) { fmsAgain_(); item = find(); }
+  if (!stillOpen(item)) { fmsAgain_(); item = find(); if (item && !stillOpen(item)) item = null; }
   if (!item) throw new Error('This step is already done or not open yet');
   if (item.doerEmail !== u.email && u.role !== 'admin') throw new Error('This step is not assigned to you');
   const at = when_(p), data = tab_('o2d', 'Data'), row = new Array(Math.max(3, data.getLastColumn())).fill(''), fields = stepFields_()[item.stepCode] || [];
@@ -1088,18 +1086,29 @@ function note_(email, kind, title, body) {
   props_().setProperty('nt_' + e, JSON.stringify(l));
   NOTE_OUT_.push({ e: e, n: n });
 }
-/** The step whose turn it is = the first one after the last step that is done. wait: it is not open yet (payment or stock answer is "No"). */
+/** The one step where the order is waiting = the first step that is not done. no: payment is "No", so it stays there until "Yes".
+ *  wait: nothing to do or tell yet. A step without a planned date is passed over only when a later step is already done. */
 function turn_(r, steps) {
-  let last = -1; steps.forEach((s, i) => { if (str_(r[s.actual])) last = i; });
-  const s = steps[last + 1]; if (!s) return { end: true };
-  const no = last >= 0 && !steps[last].stk && low_(r[steps[last].actual + 1]) === 'no';        // stock No goes on with its lead time
-  return { i: last + 1, last: last, wait: no || !asDate_(r[s.planned]) };
+  const done = s => !!str_(r[s.actual]); let last = -1, prev = -1; steps.forEach((s, i) => { if (done(s)) last = i; });
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i], nx = steps[i + 1], no = !s.stk && low_(r[s.actual + 1]) === 'no' && !(nx && done(nx)), pl = asDate_(r[s.planned]);
+    if (done(s) && !no) { prev = i; continue; }
+    if (!pl && last > i) continue;
+    return { i: i, last: prev, no: no && !!pl, wait: no || !pl, pl: pl ? dt_(pl) : '' };
+  }
+  return { end: true };
+}
+/** "2026-12-28 17:30" -> " Planned time: 28 Dec, 5:30 pm." */
+function planText_(pl) {
+  const m = /^\d+-(\d+)-(\d+) (\d+):(\d+)/.exec(pl || ''); if (!m) return '';
+  const h = Number(m[3]);
+  return ' Planned time: ' + Number(m[2]) + ' ' + 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[m[1] - 1] + ', ' + (h % 12 || 12) + ':' + m[4] + (h < 12 ? ' am' : ' pm') + (asDate_(pl).getTime() < Date.now() ? ' (already late).' : '.');
 }
 function noteTurn_(steps, t, order, cust, by, need) {
-  const nice = x => str_(x).replace(/\s*\?+$/, ''), s = steps[t.i], what = order + (cust ? ' · ' + cust : '');
-  if (t.last < 0) return note_(s.doerEmail, 'f', 'New order: ' + nice(s.name), what + '. This is the first step. Now it is your turn.');
+  const nice = x => str_(x).replace(/\s*\?+$/, ''), by_ = planText_(t.pl), s = steps[t.i], what = order + (cust ? ' · ' + cust : '');
+  if (t.last < 0) return note_(s.doerEmail, 'f', 'New order: ' + nice(s.name), what + '. This is the first step. Now it is your turn.' + by_);
   const p = steps[t.last], own = by ? by.email === s.doerEmail : p.doerEmail === s.doerEmail;
-  note_(s.doerEmail, 'f', 'Your turn: ' + nice(s.name), (own ? 'You have done ' : (by ? by.name : p.doerName || 'The team') + ' has done ') + nice(p.name) + ' for ' + what + '. ' + (need ? needText_(need) + ' ' : '') + 'Now you have to do: ' + nice(s.name) + '.');
+  note_(s.doerEmail, 'f', 'Your turn: ' + nice(s.name), (own ? 'You have done ' : (by ? by.name : p.doerName || 'The team') + ' has done ') + nice(p.name) + ' for ' + what + '. ' + (need ? needText_(need) + ' ' : '') + 'Now you have to do: ' + nice(s.name) + '.' + by_);
 }
 /** Just after a step was saved in the app: tell the next person at once (the save already holds the lock) */
 function noteStep_(u, item, steps, need) {
@@ -1109,7 +1118,7 @@ function noteStep_(u, item, steps, need) {
     const r = tab_('o2d', 'FMS').getRange(item._row, 1, 1, Math.max.apply(null, steps.map(s => s.actual)) + 2).getValues()[0], t = turn_(r, steps), m = bigGet_('ft');
     if (str_(r[item._id]) !== item.orderId || t.end || t.wait || !m || m[item.orderId] >= t.i) return;
     m[item.orderId] = t.i; bigPut_('ft', m);
-    noteTurn_(steps, t, item.orderId, item.customer, { email: u.email, name: u.role === 'admin' ? giver_(u) : u.name }, need);
+    noteTurn_(steps, t, item.orderId, item.customer, (steps[t.last] || {}).code !== item.stepCode ? null : { email: u.email, name: u.role === 'admin' ? giver_(u) : u.name }, need);
   } catch (e) { Logger.log('note: ' + e.message); }
 }
 /** Admin gave a task: the employee is told. Tasks of the EA are not told (the EA follows them up). */

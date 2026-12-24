@@ -272,6 +272,7 @@ details.room[open]>summary{background:#F6E6D6}
 .opt.on{border-color:var(--brand2);background:var(--brand-soft);color:var(--brand)}
 .report{background:#fff;border-radius:var(--r);overflow:hidden;box-shadow:0 6px 20px rgba(80,50,20,.06);height:calc(100vh - 290px);min-height:420px}
 .range{gap:6px}.range button{padding-left:11px;padding-right:11px}
+.donebtn.yn{min-width:84px;justify-content:center}.donebtn.yn.no{background:#fff;color:var(--red);box-shadow:inset 0 0 0 1.5px var(--red)}
 .donebtn{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;min-height:42px}
 .atthead{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;margin-bottom:10px}.atthead span{font-size:12.5px;color:var(--muted)}
 .bell{position:relative;margin-right:8px;flex:none}.bell i{position:absolute;top:-4px;right:-4px;background:var(--red);color:#fff;font:600 11px/18px Poppins,sans-serif;min-width:18px;height:18px;border-radius:9px;padding:0 4px;text-align:center}
@@ -284,7 +285,7 @@ details.room[open]>summary{background:#F6E6D6}
 .demo-note a{color:var(--brand2);font-weight:600}
 /* ================= LAPTOP: same link and login, side menu and wide pages. The phone layout above is untouched. ================= */
 /* Kanban board of pending orders */
-.kno{display:flex;gap:8px;margin-bottom:12px}.kno .chip{font-size:13px;padding:6px 12px}
+.kno{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.kno .chip{font-size:13px;padding:6px 14px;min-height:40px;border:0}.kno .chip.on{background:var(--red);color:#fff}
 .kan{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;margin:0 -16px;padding:2px 16px 14px;scroll-padding:16px;align-items:flex-start}
 .kcol{flex:0 0 78%;max-width:300px;scroll-snap-align:start;background:#F6ECDF;border-radius:18px;padding:12px}
 .kh{display:flex;align-items:center;gap:10px;margin-bottom:10px}.kh .no{min-width:34px;height:34px;padding:0 6px;border-radius:10px;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:12.5px;font-weight:700}
@@ -1463,8 +1464,9 @@ function stockCancelSheet(id){
 }
 
 /* ---------- FMS (O2D) ---------- */
-function ansChip(f){ return f.ans==='No' ? '<span class="chip red">Payment: No</span>' : f.need ? '<span class="chip red">Stock: No</span>' : ''; }
+function ansChip(f){ return f.ans==='No' ? '<span class="chip red">Payment: No</span>' : f.need && !f.need.past ? '<span class="chip red">Stock: No</span>' : ''; }
 function needLine(f){ const n=f.need; return n && (n.product||n.lead) ? `<div class="m">${n.product?`<b style="color:var(--ink)">${esc(n.product)}</b>`:''}${n.lead?`<span>Lead time ${esc(n.lead)} ${n.lead==='1'?'day':'days'}</span>`:''}</div>` : ''; }
+function ynQ(code){ return ((S.home.config.stepFields||{})[code]||[]).find(x=>['Yes','No'].every(v=>(x.options||[]).includes(v))); }
 function fmsItem(f,i,all){
   return `<div class="item" style="animation-delay:${i*30}ms;align-items:flex-start">
     <div class="lead" style="background:${isLate(f)?'#FDE3D6':'#E2EEF0'};color:${isLate(f)?'#C83C0A':'#3F7279'}">${esc(f.stepCode)}</div>
@@ -1472,7 +1474,7 @@ function fmsItem(f,i,all){
       <div class="m"><b style="color:var(--ink)">${esc(f.customer)}</b><span>${esc(f.orderId)}</span></div>
       ${needLine(f)}<div class="m">${ansChip(f)}${dueChips(f)}${f.zone?`<span>${esc(f.zone)}</span>`:''}${f.mode?`<span>· ${esc(f.mode)}</span>`:''}${all?`<span>· ${esc(f.doerName)}</span>`:''}</div>
       ${f.how?`<div class="m"><span data-u="1">${esc(f.how)}</span></div>`:''}
-      ${!all ? `<div class="acts"><button class="btn sm donebtn" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}')">${sm(I.tick,16)} Done</button></div>`:''}
+      ${!all ? `<div class="acts">${ynQ(f.stepCode)?['Yes','No'].map(v=>`<button class="btn sm donebtn yn${v==='No'?' no':''}" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}','${v}')">${v}</button>`).join(''):`<button class="btn sm donebtn" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}')">${sm(I.tick,16)} Done</button>`}</div>`:''}
     </div></div>`;
 }
 function vFms(){
@@ -1491,7 +1493,7 @@ function vFms(){
 function pipe(steps, pending){ return `<div class="card steps">${steps.map(s=>{ const L=pending.filter(x=>x.stepCode===s.code), late=L.filter(isLate).length, who=s.doer||(L[0]&&L[0].doerName)||'';
   return `<button onclick="S.ordF='${esc(s.code)}';S.fmsList=true;go('fms')"><span class="no">${esc(s.code)}</span><span class="nm"><span data-u="1">${esc(s.name)}</span><small>${esc(who)}</small></span>${late?`<em class="chip red">${late} late</em>`:L.length?'<em class="chip green">On time</em>':''}<b>${L.length}</b></button>`; }).join('')}</div>`; }
 /* The same questions as the Google Form: Payment Yes/No · Stock Yes/No · if No: lead time and product */
-function fmsDoneSheet(orderId, code){
+function fmsDoneSheet(orderId, code, pick){
   const f=[...S.home.fms, ...((S.board&&S.board.pending)||[])].find(x=>x.orderId===orderId && x.stepCode===code); if(!f) return;
   const fields=(S.home.config.stepFields||{})[code]||[], q=fields.find(x=>(x.options||[]).includes('No')), pay=!!q && !fields.some(x=>x.on);
   const one=fl=>`<div class="field"><label><span data-u="1">${esc(fl.label)}</span>${fl.required||fl.on?' *':''}</label>${fl.options?`<div class="opts" data-col="${fl.col}">${fl.options.map(o=>`<button type="button" class="opt${fl.options.length===1?' on':''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`
@@ -1504,6 +1506,7 @@ function fmsDoneSheet(orderId, code){
   const ans=()=>{ const o=q&&$(`#bsheet .opts[data-col="${q.col}"] .opt.on`); return o?o.dataset.v:''; };
   const paint=()=>{ const no=ans()==='No'; $('#needs').style.display=no&&fields.some(x=>x.on)?'':'none'; $('#payno').style.display=no&&pay&&code!=='S3'?'':'none'; $('#go').textContent=no&&pay&&code!=='S3'?'Save as No':'Mark step done'; };
   document.querySelectorAll('#bsheet .opts').forEach(g=>g.onclick=e=>{ const b=e.target.closest('.opt'); if(!b) return; g.querySelectorAll('.opt').forEach(x=>x.classList.toggle('on',x===b)); paint(); });
+  if (pick&&q) { const o=$(`#bsheet .opts[data-col="${q.col}"] .opt[data-v="${pick}"]`); if (o) o.click(); }
   $('#go').onclick = async ()=>{
     const vals={}, a=ans(), use=fields.filter(x=>!x.on||x.on===a);
     use.forEach(x=>{ if (x.options) { const on=$(`#bsheet .opts[data-col="${x.col}"] .opt.on`); vals[x.col]=on?on.dataset.v:''; } else vals[x.col]=$(`#bsheet input[data-col="${x.col}"]`).value.trim(); });
@@ -1608,7 +1611,13 @@ const VIEWS_ADMIN = {home:()=>vOverview(), team:()=>vTeam(), fms:()=>vOrders(), 
 const KIND = {c:['Checklist','#EEEEDA','#5F6B22'], d:['Task','#F6E6D6','#8F5A2C'], f:['FMS','#E2EEF0','#3F7279'], s:['Stock out','#FDE3D6','#C83C0A']};
 const kindChip = k => `<span class="chip" style="background:${KIND[k][1]};color:${KIND[k][2]}">${KIND[k][0]}</span>`;
 const scoreCol = v => v==null?'#A39A92': v>=90?'#5F6B22': v>=70?'#8F5A2C':'#C83C0A';
-function team(){ return S.dash || dashPick(); }
+function team(){ const d=S.dash || dashPick(); if (d && d.fms && !d.fms.one) oneStep(d.fms); return d; }
+/* One order is pending at one step only: the first open one. Later steps of the same order are not shown. */
+function oneStep(b){
+  const at={}, n=c=>b.steps.findIndex(s=>s.code===c);
+  b.pending.forEach(x=>{ const k=n(x.stepCode); if (at[x.orderId]===undefined || k<at[x.orderId]) at[x.orderId]=k; });
+  b.pending=b.pending.filter(x=>n(x.stepCode)===at[x.orderId]); b.one=1;
+}
 function teamAt(d){ return !d?'Loading…':dashP?'Updating…':'Updated '+new Date(d.at).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}); }
 function teamWait(){ return S.dashErr && !dashP ? `<div class="card empty"><b>Company data did not load</b><div>${S.offline?'There is no internet.':'Google Sheets did not answer.'}</div><button class="btn" style="margin-top:12px" onclick="loadDash()">Try again</button></div>`
   : `<div class="kpis">${'<div class="skel" style="height:104px"></div>'.repeat(4)}</div><div class="skel" style="height:180px;margin-top:14px"></div>`; }
@@ -1741,25 +1750,41 @@ function personSheet(i){
     <button class="btn ghost" style="margin-top:12px" data-p="${esc(w.name)}" onclick="openPerson(this.dataset.p)">Full report of ${esc(w.name)}</button><button class="btn plain" onclick="closeSheet()">Close</button>`);
 }
 /* What is pending, as a Kanban board: one column for each step, one card for each waiting order */
+/* Search and the Stock No / Payment No filter of admin's FMS */
+const stockNo = f => !!f.need && !f.need.past, payNo = f => f.ans==='No';
+function fmsHit(f){
+  if ((S.fno==='s' && !stockNo(f)) || (S.fno==='p' && !payNo(f))) return false;
+  const t=[f.orderId,f.customer,f.zone,f.step,f.doerName,(f.need||{}).product,stockNo(f)?'stock no':'',payNo(f)?'payment no':''].join(' ').toLowerCase();
+  return (S.fq||'').toLowerCase().split(/\s+/).every(w=>t.includes(w));
+}
+function fmsTools(b){
+  const c=(k,l,n)=>`<button class="chip ${n?'red':'green'}${S.fno===k?' on':''}" aria-pressed="${S.fno===k}" onclick="S.fno=S.fno==='${k}'?'':'${k}';render()">${l}: ${n}</button>`;
+  return `<div class="field" style="margin-bottom:10px"><input id="fmsq" type="search" placeholder="Search order, customer or product" value="${esc(S.fq||'')}" oninput="S.fq=this.value;fmsPaint()"></div>
+    <div class="kno">${c('s','Stock No',b.pending.filter(stockNo).length)}${c('p','Payment No',b.pending.filter(payNo).length)}${S.fno?`<button class="chip" onclick="S.fno='';render()">Show all</button>`:''}</div>`;
+}
+function fmsPaint(){ const b=(team()||{}).fms, el=$('#fmsb'); if (b&&el) el.innerHTML=!S.fmsList&&!S.ordF?kanban(b):orderList(b); }
+function orderList(b){
+  const f=b.steps.some(s=>s.code===S.ordF)?S.ordF:'', L=b.pending.filter(x=>(!f||x.stepCode===f)&&fmsHit(x)).sort((a,z)=>dueAt(a)-dueAt(z)), late=L.filter(isLate).length;
+  return `<div class="sec"><h3>${f?esc(b.steps.find(s=>s.code===f).name):'Waiting steps'}</h3><span class="muted" style="font-size:13px">${L.length} waiting · ${late} late</span></div>
+    ${L.map((x,i)=>fmsItem(x,Math.min(i,12),true)).join('')||`<div class="card empty"><b>${S.fq||S.fno?'No order found':'No order is waiting here'}</b></div>`}`;
+}
 function kanban(b){
-  const col=s=>{ const L=b.pending.filter(x=>x.stepCode===s.code).sort((a,z)=>dueAt(a)-dueAt(z)), late=L.filter(isLate).length;
+  const col=s=>{ const L=b.pending.filter(x=>x.stepCode===s.code&&fmsHit(x)).sort((a,z)=>dueAt(a)-dueAt(z)), late=L.filter(isLate).length; if (!L.length && (S.fq||S.fno)) return '';
     return `<section class="kcol"><div class="kh"><span class="no">${esc(s.code)}</span><span class="nm"><span data-u="1">${esc(s.name)}</span><small>${esc(s.doer||(L[0]&&L[0].doerName)||'')}</small></span><b>${L.length}</b></div>
       ${late?`<div class="kl"><span class="chip red">${late} late</span></div>`:''}
-      ${L.map(f=>`<article class="kc${isLate(f)?' late':''}"><b>${esc(f.customer)}</b><small>${esc(f.orderId)}${f.zone?' · '+esc(f.zone):''}</small>${needLine(f)}<div class="m">${ansChip(f)}${timer(f)}</div><small>Due ${esc(niceDate(f.planned))}</small></article>`).join('')||'<div class="ke">Nothing pending</div>'}</section>`; };
-  const pay=b.pending.filter(f=>f.ans==='No').length, stock=b.pending.filter(f=>f.need).length;
-  return `<div class="kno"><span class="chip ${pay?'red':'green'}">Payment No: ${pay}</span><span class="chip ${stock?'red':'green'}">Stock No: ${stock}</span></div><div class="kan" id="kan">${b.steps.map(col).join('')}</div>`;
+      ${L.map(f=>`<article class="kc${isLate(f)?' late':''}"><b>${esc(f.customer)}</b><small>${esc(f.orderId)}${f.zone?' · '+esc(f.zone):''}</small>${needLine(f)}<div class="m">${ansChip(f)}${timer(f)}</div><small>Planned ${esc(niceDate(f.planned))}</small></article>`).join('')||'<div class="ke">Nothing pending</div>'}</section>`; };
+  return (b.pending.some(fmsHit)||!(S.fq||S.fno)?'':'<div class="card empty" style="margin-bottom:12px"><b>No order found</b></div>')+`<div class="kan" id="kan">${b.steps.map(col).join('')}</div>`;
 }
 function vOrders(){
   const d=team(), b=d&&d.fms;
   if (!b) return header('FMS','Order to delivery')+`<main class="page" style="padding-top:16px">${teamWait()}</main>`;
-  const f=b.steps.some(s=>s.code===S.ordF)?S.ordF:'', L=b.pending.filter(x=>!f||x.stepCode===f).sort((a,z)=>dueAt(a)-dueAt(z)), late=L.filter(isLate).length;
+  const f=b.steps.some(s=>s.code===S.ordF)?S.ordF:'';
   const bar=`<div class="range wrap"><button class="${f?'':'on'}" onclick="S.ordF='';render()">All ${b.pending.length}</button>${b.steps.map(s=>`<button class="${f===s.code?'on':''}" onclick="S.ordF='${esc(s.code)}';render()">${esc(s.code)} · ${b.pending.filter(x=>x.stepCode===s.code).length}</button>`).join('')}</div>`;
   const view=`<div class="seg"><button class="${S.fmsList?'':'on'}" onclick="S.fmsList=false;S.ordF='';render()">Board</button><button class="${S.fmsList?'on':''}" onclick="S.fmsList=true;render()">List</button></div>`, sub=`${b.totals.open} open orders · ${b.pending.filter(isLate).length} steps late · ${teamAt(d)}`;
-  if (!S.fmsList && !f) return header('FMS', sub, view)+`<main class="page" style="padding-top:16px">${kanban(b)}</main>`;
+  if (!S.fmsList && !f) return header('FMS', sub, view)+`<main class="page" style="padding-top:16px">${fmsTools(b)}<p class="muted" style="font-size:13px;margin:0 0 10px">Each order is shown once: at the step where it is pending now.</p><div id="fmsb">${kanban(b)}</div></main>`;
   return header('FMS', sub, view+bar)+`<main class="page" style="padding-top:16px">
-    ${f?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending)}`}
-    <div class="sec"><h3>${f?esc(b.steps.find(s=>s.code===f).name):'Waiting steps'}</h3><span class="muted" style="font-size:13px">${L.length} waiting · ${late} late</span></div>
-    ${L.map((x,i)=>fmsItem(x,Math.min(i,12),true)).join('')||'<div class="card empty"><b>No order is waiting here</b></div>'}</main>`;
+    ${fmsTools(b)}${f||S.fq||S.fno?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending)}`}
+    <div id="fmsb">${orderList(b)}</div></main>`;
 }
 /* Checklist of every person for one day: planned time, actual time, or not done */
 function vLog(d){
@@ -1880,7 +1905,7 @@ const Demo = (()=>{
       case 'doneDelegation': dels.find(d=>d.id===p.taskId).status='Completed'; return ok(home(u));
       case 'reviseDelegation': { const d=dels.find(x=>x.id===p.taskId); d.due=p.date; d.revisions++; return ok(home(u)); }
       case 'addDelegation': if(!p.task) return {ok:false,error:'Write the task'}; dels.push({id:Math.random().toString(36).slice(2,9),name:p.name.trim(),task:p.task,due:p.date,revisions:0,status:'Pending'}); return ok(home(u));
-      case 'fmsDone': { const x=open.find(o=>o.o===p.orderId&&o.s===p.stepCode); if (p.payNo) { x.a='No'; return ok(home(u)); } x.a=''; const lead=p.stepCode==='S3'&&(p.fields||{}).E==='No'?+p.fields.F:0; if (lead) x.need={product:p.fields.G,lead:String(lead)}; const i=steps.findIndex(s=>s[0]===x.s); if(i<steps.length-1){ x.s=steps[i+1][0]; x.pl=at(1+lead,17,30); const nx=steps[i+1]; tell(nx[2],'f','Your turn: '+nx[1],(nx[2]===u.email?'You have done ':u.name+' has done ')+steps[i][1]+' for '+x.o+' · '+x.c+'. Now you have to do: '+nx[1]+'.');} else open=open.filter(o=>o!==x); return ok(home(u)); }
+      case 'fmsDone': { const x=open.find(o=>o.o===p.orderId&&o.s===p.stepCode); if (p.payNo) { x.a='No'; return ok(home(u)); } x.a=''; const lead=p.stepCode==='S3'&&(p.fields||{}).E==='No'?+p.fields.F:0; if (lead) x.need={product:p.fields.G,lead:String(lead)}; const i=steps.findIndex(s=>s[0]===x.s); if(i<steps.length-1){ x.s=steps[i+1][0]; x.pl=at(1+lead,17,30); const nx=steps[i+1]; tell(nx[2],'f','Your turn: '+nx[1],(nx[2]===u.email?'You have done ':u.name+' has done ')+steps[i][1]+' for '+x.o+' · '+x.c+'. '+(lead?'Stock is No: '+p.fields.G+', lead time '+lead+(lead===1?' day':' days')+'. ':'')+'Now you have to do: '+nx[1]+'. Planned time: '+niceDate(x.pl)+'.');} else open=open.filter(o=>o!==x); return ok(home(u)); }
       case 'fmsBoard': return ok(board());
       case 'dashboard': return ok({from:p.from,to:p.to,today:t,lateAfter:'10:30',
         attendance:[{name:'Yash',status:att['yash@robust.demo']?.state==='in'?'In office':'Checked out',inTime:'09:41',outTime:'',hours:3.2,late:false,auto:false,selfie:'',map:''},{name:'Preeti Saini',status:'In office',inTime:'10:48',outTime:'',hours:1.1,late:true,auto:false},{name:'Abul Hasan',status:'Auto out',inTime:'09:58',outTime:'20:00',hours:10,late:false,auto:true},{name:'Sonu',status:'No entry',inTime:'',outTime:'',hours:0}],
@@ -1896,7 +1921,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v39';                                          // same number as CACHE in sw.js
+const APP_V = 'v40';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
