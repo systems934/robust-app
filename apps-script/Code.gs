@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-24c';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-24d';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -38,9 +38,9 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
-const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockCancel', 'stockMaster',
+const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockCancel', 'stockMaster', 'stockApprove',
   'eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
-const ADMIN_ACTIONS = ['dashboard', 'person', 'fmsBoard', 'stockMaster'];  // the Data Studio report itself is for everyone
+const ADMIN_ACTIONS = ['dashboard', 'person', 'fmsBoard', 'stockMaster', 'stockApprove'];  // the Data Studio report itself is for everyone
 
 function api(action, payload, auth) {
   try {
@@ -124,6 +124,7 @@ const ACTIONS = {
   stockOut: stockOut_,
   stockCancel: stockCancel_,
   stockMaster: stockMaster_,
+  stockApprove: stockApprove_,
   fmsBoard: (u, p) => { FRESH_ = !!p.fresh; return fmsBoard_(); },
   dashboard: (u, p) => { FRESH_ = !!p.fresh; return p.ranges ? snap_('dash', () => dashAll_(u, p.ranges)) : dashboard_(u, p); }
 };
@@ -1454,8 +1455,8 @@ function logoutEveryone() {
 }
 
 // ---------------- Stock Out (sheet "ROBUST App - Stock Out") ----------------
-// The RM / PM / FG master sheets are only read. Every stock out is a row in the "Stock Out" tab;
-// MIS updates the master by hand and marks the row "Updated in Master" from the app.
+// Every stock out is a row in the "Stock Out" tab and waits for admin. Only stockApprove_ writes in the RM / PM / FG master sheets:
+// one Out row in their "Stock" tab. Everything else only reads them. A row that MIS writes there by hand is found by itself.
 const STK_ = { id: 0, at: 1, type: 2, room: 3, item: 4, sku: 5, q: 6, unit: 7, as: 8, why: 9, by: 10, email: 11, master: 12, masterAt: 13, cancel: 14, cancelBy: 15 };
 function stockOn_() { return !!str_((CONFIG.SHEETS || {}).stock); }
 function key_(s) { return low_(s).replace(/[^a-z0-9]/g, ''); }          // "RM-1", "RM 1" and "rm1" are the same room
@@ -1499,7 +1500,7 @@ function masterMoves_(sh, type, items, all) {
   if (!sh || sh.getLastRow() < 2) return [];
   const rg = sh.getDataRange(), v = rg.getValues(), shown = rg.getDisplayValues(), h = v.slice(0, 10).findIndex(x => x.some(y => low_(y) === 'item name'));
   if (h < 0) return [];
-  const c = n => v[h].findIndex(y => low_(y).indexOf(n) === 0), cD = c('date'), cH = c('time'), cN = c('item name'), cU = c('unit'), cT = c('type'), cQ = c('quantity'), cR = c('remarks');
+  const c = n => v[h].findIndex(y => low_(y).indexOf(n) === 0), cD = c('date'), cH = c('time'), cN = c('item name'), cU = c('unit'), cT = c('type'), cQ = c('quantity'), cR = c('remarks') >= 0 ? c('remarks') : c('party');
   if (cD < 0 || cT < 0 || cQ < 0) return [];
   const room = {}, from = all ? 0 : Date.now() - 60 * 864e5, out = [];
   items.forEach(x => { room[low_(x.n)] = x; });
@@ -1510,7 +1511,8 @@ function masterMoves_(sh, type, items, all) {
     const t = cH < 0 ? null : str_(shown[i][cH]).match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?/i), at = new Date(day.getFullYear(), day.getMonth(), day.getDate());
     if (t) at.setHours(t[3] ? (+t[1] % 12) + (/p/i.test(t[3]) ? 12 : 0) : +t[1], +t[2]);
     if (at.getTime() < from) continue;
-    out.push({ at: at.getTime(), h: !!t, t: type, n: n, d: d === 'in' ? 'In' : 'Out', q: q, u: str_(v[i][cU]) || (it ? it.u : ''), r: it ? it.r : '', why: cR < 0 ? '' : str_(v[i][cR]).slice(0, 160) });
+    out.push({ at: at.getTime(), h: !!t, t: type, n: n, d: d === 'in' ? 'In' : 'Out', q: q, u: str_(v[i][cU]) || (it ? it.u : ''), r: it ? it.r : '', why: cR < 0 ? '' : str_(v[i][cR]).slice(0, 160),
+      id: cR < 0 ? '' : (str_(v[i][cR]).match(/· App (\S+)$|^App (\S+)$/) || []).slice(1).join('') });
   }
   return all ? out : out.slice(-600);
 }
@@ -1519,8 +1521,11 @@ function masterMoves_(sh, type, items, all) {
  * One master row is used for one entry only. Returns {app entry id: number of the master row in the list}.
  */
 function stockMatch_(log, moves) {
-  const used = {}, hit = {};
-  log.filter(x => !x.c && !x.no).sort((a, z) => a.at - z.at).forEach(x => {
+  const used = {}, hit = {}, own = {};
+  // rows written by Approve carry the entry id and belong only to that entry
+  moves.forEach((m, i) => { if (m.id) { used[i] = 1; own[m.id] = i; } });
+  log.forEach(x => { if (own[x.id] !== undefined) hit[x.id] = own[x.id]; });
+  log.filter(x => !x.c && !x.no && hit[x.id] === undefined).sort((a, z) => a.at - z.at).forEach(x => {
     const day = new Date(x.at); day.setHours(0, 0, 0, 0);
     let best = -1;
     moves.forEach((m, i) => {
@@ -1537,7 +1542,8 @@ function stockTab_() { return tab_('stock', 'Stock Out'); }
 function stockRow_(r) {
   const at = asDate_(r[STK_.at]);
   return { id: str_(r[STK_.id]), at: at ? at.getTime() : 0, t: str_(r[STK_.type]), r: str_(r[STK_.room]), n: str_(r[STK_.item]), q: Number(r[STK_.q]) || 0, u: str_(r[STK_.unit]),
-    as: str_(r[STK_.as]), why: str_(r[STK_.why]), by: str_(r[STK_.by]), e: main_(r[STK_.email]), m: low_(r[STK_.master]) === 'yes', no: low_(r[STK_.master]) === 'no', c: low_(r[STK_.cancel]) === 'yes' };
+    as: str_(r[STK_.as]), why: str_(r[STK_.why]), by: str_(r[STK_.by]), e: main_(r[STK_.email]), m: ['yes', 'approved'].indexOf(low_(r[STK_.master])) >= 0, ap: low_(r[STK_.master]) === 'approved', no: low_(r[STK_.master]) === 'no',
+    c: ['yes', 'rejected'].indexOf(low_(r[STK_.cancel])) >= 0, rj: low_(r[STK_.cancel]) === 'rejected' };
 }
 /** Entries of the last 60 days, and older ones that are not in the master yet */
 function stockLog_() {
@@ -1668,13 +1674,63 @@ function stockCancel_(u, p) {
   const o = stockFind_([p.id])[0]; if (!o) throw new Error('Entry not found');
   if (o.x.e !== u.email && u.role !== 'admin') throw new Error('This entry is not yours');
   if (o.x.m) throw new Error('Already updated in the master sheet. Tell MIS.');
-  if (!o.x.c) stockTab_().getRange(o.row, STK_.cancel + 1, 1, 2).setValues([['Yes', plain_(u.name || u.email, 60)]]);
+  if (!o.x.c) stockTab_().getRange(o.row, STK_.cancel + 1, 1, 2).setValues([[p.reject && u.role === 'admin' ? 'Rejected' : 'Yes', plain_(u.name || u.email, 60)]]);
   snapSaved_('stl'); snapSaved_('sth');
+  return stock_(u);
+}
+/**
+ * Admin approves a stock out: only now it is subtracted. One Out row is added to the "Stock" tab of the RM / PM / FG master sheet;
+ * the formulas of that sheet do the rest. The entry id stands in the remark, so one entry can never be written twice.
+ */
+function stockApprove_(u, p) {
+  const o = stockFind_([p.id])[0]; if (!o) throw new Error('Entry not found');
+  const x = o.x; if (x.c) throw new Error('This entry was cancelled');
+  if (x.m) return stock_(u);
+  const m = table_('stock', 'Material Sheets'), r = m.rows.find(z => low_(z[m.c('Type')]) === low_(x.t) && low_(z[m.c('Active')]) === 'yes');
+  if (!r) throw new Error('The ' + x.t + ' master sheet is not switched on in "Material Sheets"');
+  const ss = SpreadsheetApp.openById((str_(r[m.c('Sheet Link')]).match(/[-\w]{25,}/) || [])[0]), sh = ss.getSheetByName('Stock'), list = ss.getSheetByName(str_(r[m.c('Tab')]));
+  if (!sh || !list) throw new Error('The ' + x.t + ' master sheet has no "Stock" tab');
+  const headOf = v => v.slice(0, 10).findIndex(z => z.some(y => low_(y) === 'item name'));
+  // the item exactly as the master writes it (its formulas compare the full name)
+  const iv = list.getDataRange().getValues(), ih = headOf(iv), ic = n => iv[ih].findIndex(y => low_(y) === n);
+  const it = ih < 0 ? null : iv.slice(ih + 1).find(z => low_(z[ic('item name')]) === low_(x.n)); if (!it) throw new Error(x.n + ' is not in the ' + x.t + ' master sheet');
+  const q = Math.round(toUnit_(x.q, x.u, ic('unit') < 0 ? x.u : str_(it[ic('unit')])) * 1e6) / 1e6; if (!(q > 0)) throw new Error('The quantity is not correct');
+  const v = sh.getDataRange().getValues(), h = headOf(v); if (h < 0) throw new Error('The "Stock" tab has no "Item Name" column');
+  const c = n => v[h].findIndex(y => low_(y).indexOf(n) === 0), C = { d: c('date'), t: c('time'), n: c('item name'), io: c('type'), q: c('quantity'), why: c('remarks') >= 0 ? c('remarks') : c('party'), rs: c('reason'), by: c('entered by') };
+  if (C.d < 0 || C.io < 0 || C.q < 0 || C.why < 0) throw new Error('The "Stock" tab needs the columns Date, Type, Quantity and Remarks');
+  const tag = 'App ' + x.id, sh1 = stockTab_(), mark = w => sh1.getRange(o.row, STK_.master + 1, 1, 2).setValues([[w, new Date()]]);
+  if (v.some(z => str_(z[C.why]).indexOf(tag) >= 0)) mark('Approved');                          // written before, only the mark was missing
+  else {
+    // MIS wrote the same stock out by hand in the meantime: do not subtract it again
+    const items = stockBase_().items.filter(z => z.t === x.t), log = stockLog_().filter(z => z.t === x.t);
+    if (stockMatch_(log, masterMoves_(sh, x.t, items))[x.id] !== undefined) mark('Yes');
+    else {
+      let last = h; v.forEach((z, i) => { if (i > h && [C.d, C.n, C.io, C.q].some(k => str_(z[k]))) last = i; });
+      const row = last + 2, at = new Date(x.at), done = []; if (row > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 20);
+      const put = (k, val) => { if (k >= 0 && val !== '') { done.push(k); sh.getRange(row, k + 1).setValue(val); } };
+      const reasons = ['Production', 'Sales Return', 'Dispatch / Sale', 'Sample', 'Damage / Expired', 'Count Adjustment'];
+      try {
+        put(C.d, Utilities.parseDate(ymd_(at), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'));
+        put(C.t, (at.getHours() * 60 + at.getMinutes()) / 1440);
+        put(C.n, it[ic('item name')]); put(C.io, 'Out');
+        put(C.rs, reasons.find(z => low_(z) === low_(x.why)) || '');
+        put(C.by, plain_(x.by, 60));
+        put(C.why, plain_([str_(x.why).slice(0, 120), 'Taken by ' + str_(x.by).slice(0, 60), 'Approved by ' + str_(u.name || u.email).slice(0, 60), tag].filter(String).join(' · '), 300));
+        put(C.q, q); SpreadsheetApp.flush();                                                     // the quantity last: only a complete row is counted
+      } catch (e) {
+        done.forEach(k => sh.getRange(row, k + 1).clearContent()); SpreadsheetApp.flush();
+        throw new Error('The ' + x.t + ' master sheet did not accept the entry. Nothing was subtracted. ' + e.message);
+      }
+      mark('Approved');
+    }
+  }
+  SpreadsheetApp.flush(); ['stk', 'stl', 'sth'].forEach(k => snapSaved_(k));
   return stock_(u);
 }
 /** Admin: "I have updated the master sheet". on = false takes it back; "No" also stops the automatic match for that entry */
 function stockMaster_(u, p) {
   const sh = stockTab_(), on = p.on !== false;
+  if (!on && stockFind_(p.ids).some(o => o.x.ap)) throw new Error('It is already subtracted in the master sheet. Correct it there.');
   stockFind_(p.ids).filter(o => !o.x.c).forEach(o => sh.getRange(o.row, STK_.master + 1, 1, 2).setValues([[on ? 'Yes' : 'No', on ? new Date() : '']]));
   snapSaved_('stl'); snapSaved_('sth');
   return stock_(u);

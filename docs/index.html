@@ -1312,7 +1312,7 @@ function reviseSheet(id){
   $('#go').onclick = async ()=>{ $('#go').disabled=true; try{ S.home=await call('reviseDelegation',{taskId:id,date:$('#nd').value}); closeSheet(); vib(25); okToast('Date changed'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
-/* ---------- STOCK OUT (room admins take material out; MIS updates the master sheet by hand) ---------- */
+/* ---------- STOCK OUT (room admins take material out; admin approves; only then it is subtracted in the master sheet) ---------- */
 function onStock(){ return !!S.home && !!S.home.stock && S.tab==='stock'; }
 function stockNew(){ const k=S.home && S.home.stock; return k && k.times ? k.times.filter(t=>t>LS.get(ck('stkseen'),0)).length : 0; }
 function stockSeen(){ if (S.tab==='stock' && S.stock && S.stock.entries.length) LS.set(ck('stkseen'), Math.max(LS.get(ck('stkseen'),0), ...S.stock.entries.map(x=>x.at))); }
@@ -1346,14 +1346,14 @@ function stockLast(){ const last={}; stockAll().forEach(x=>{ const k=x.n.toLower
 function moveEntry(x){
   return `<div class="item" style="align-items:flex-start"><div class="body"><div class="t">${esc(x.n)}</div>
     <div class="m">${io(x.d)}<b style="color:var(--ink)">${whenM(x)}</b></div>
-    <div class="m"><span class="chip">${esc(x.r||'No room')}</span><span>Written in master sheet</span></div>${x.why?`<div class="m"><span>${esc(x.why)}</span></div>`:''}
+    <div class="m"><span class="chip">${esc(x.r||'No room')}</span>${x.d==='In'?'':'<span class="chip green">Approved</span>'}<span>Written in master sheet</span></div>${x.why?`<div class="m"><span>${esc(x.why)}</span></div>`:''}
     </div><div class="qty" style="color:${x.d==='In'?'#5F6B22':'inherit'}">${x.d==='In'?'+':'−'}${num(x.q)} ${esc(x.u)}</div></div>`;
 }
 /* One material: stock now, what is out in the app, last in / out. btn = its number for the Out button */
 function stockRow(x, last, btn, room){
   const l=last[x.n.toLowerCase()+'|'+x.r];
   return `<div class="item stkitem" data-n="${esc((x.n+' '+x.s+' '+x.r).toLowerCase())}" style="${stockHit(x)?'':'display:none'}"><div class="body"><div class="t">${esc(x.n)}</div>
-    <div class="m">${btn==null?'':`<span class="chip">Master ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}</span>`}${x.out?`<span class="chip amber">${num(x.out)} ${esc(x.u)} out in app</span>`:''}${room?`<span class="chip">${esc(x.r||'No room')}</span>`:''}</div>
+    <div class="m">${btn==null?'':`<span class="chip">Master ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}</span>`}${x.out?`<span class="chip amber">${num(x.out)} ${esc(x.u)} waiting for approval</span>`:''}${room?`<span class="chip">${esc(x.r||'No room')}</span>`:''}</div>
     ${l?`<div class="m"><span>Last ${l.d==='In'?'in':'out'}: <b>${num(l.q)} ${esc(l.u)}</b> · ${whenM(l)}${l.by?' · '+esc(l.by):''}</span></div>`:''}</div>
     ${btn==null?`<div class="qty">${x.st==null?'—':num(x.st)+' '+esc(x.u)}<small>in master</small></div>`:`<button class="btn sm donebtn" onclick="stockOutSheet(${btn})" aria-label="Out: ${esc(x.n)}">Out</button>`}</div>`;
 }
@@ -1377,8 +1377,8 @@ function stockEntry(x, adm){
   return `<div class="item ${x.c?'off':''}" style="align-items:flex-start"><div class="body"><div class="t">${esc(x.n)}</div>
     <div class="m">${io('Out')}<b style="color:var(--ink)">${when(x.at)}</b></div>
     <div class="m"><span class="chip">${esc(x.r||'No room')}</span><span>by <b>${esc(x.by)}</b></span>${x.why?`<span>· ${esc(x.why)}</span>`:''}</div>
-    <div class="m">${x.wait?'<span class="chip amber">Waiting to sync</span>':x.c?'<span class="chip">Cancelled</span>':x.m?`<span class="chip green">${x.auto?'Found in master · '+whenM({at:x.mAt,h:x.mH}):'Updated in master'}</span>`:`<span class="chip amber">Not in master yet</span>`}</div>
-    ${x.c||x.wait?'':`<div class="acts">${adm?(x.m?`<button class="btn sm plain" onclick="stockMark('${esc(x.id)}',false)">Undo</button>`:`<button class="btn sm donebtn" onclick="stockMark('${esc(x.id)}',true)">${sm(I.tick,16)} Updated in master</button>`):''}${!x.m&&(x.own||adm)?`<button class="btn sm plain" onclick="stockCancelSheet('${esc(x.id)}')">Cancel entry</button>`:''}</div>`}
+    <div class="m">${x.wait?'<span class="chip amber">Waiting to sync</span>':x.c?`<span class="chip${x.rj?' red':''}">${x.rj?'Rejected':'Cancelled'}</span>`:x.m?`<span class="chip green">Approved</span>${x.ap?'':`<span>${x.auto?'Found in master · '+whenM({at:x.mAt,h:x.mH}):'Updated in master'}</span>`}`:'<span class="chip amber">Waiting for approval</span>'}</div>
+    ${x.c||x.wait?'':`<div class="acts">${adm?(x.m?(x.ap?'':`<button class="btn sm plain" onclick="stockMark('${esc(x.id)}',false)">Undo</button>`):`<button class="btn sm donebtn" onclick="stockApproveSheet('${esc(x.id)}')">${sm(I.tick,16)} Approve</button><button class="btn sm plain" onclick="stockCancelSheet('${esc(x.id)}',true)">Reject</button>`):!x.m&&x.own?`<button class="btn sm plain" onclick="stockCancelSheet('${esc(x.id)}')">Cancel entry</button>`:''}</div>`}
     </div><div class="qty">−${num(x.q)} ${esc(x.u)}${x.as?`<small>${esc(x.as)}</small>`:''}</div></div>`;
 }
 function stockList(list, adm){ let d=''; return list.map(x=>{ const k=ymd(new Date(x.at)), h = k!==d ? `<div class="daysep">${dayName(x.at)}</div>` : ''; d=k; return h+stockEntry(x,adm); }).join(''); }
@@ -1426,18 +1426,18 @@ function stockFilter(){ const q=(S.stkQ||'').trim().toLowerCase(); document.quer
 function vStockAdmin(){
   const d=S.stock; if (!S.stkF && d) S.stkF = stockNew() ? 'todo' : 'rooms';            // something new: show that first
   const f=S.stkF||'rooms', all=d?stockAll():[], todo=all.filter(x=>!x.mv&&!x.m&&!x.c); if (d && f!=='rooms') stockSeen();
-  const bar=`<div class="range">${[['rooms','All rooms'],['todo','Not in master '+todo.length],['all','Stock in / out']].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.stkF='${x[0]}';render()">${x[1]}</button>`).join('')}</div>`;
+  const bar=`<div class="range">${[['rooms','All rooms'],['todo','To approve '+todo.length],['all','Stock in / out']].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.stkF='${x[0]}';render()">${x[1]}</button>`).join('')}</div>`;
   return header('Stock','Every room, in and out', bar)+`<main class="page" style="padding-top:16px">
     ${d&&d.errors.length?`<div class="card hint">${d.errors.map(esc).join('<br>')}</div>`:''}
     ${!d?stockEmpty(): f==='rooms'?stockRooms()
-      : f==='all'?histBox(true) : stockList(todo,true)||`<div class="card empty" style="margin-top:14px"><div class="big">📦</div><b>Nothing to update in the master sheet</b></div>`}</main>`;
+      : f==='all'?histBox(true) : stockList(todo,true)||`<div class="card empty" style="margin-top:14px"><div class="big">📦</div><b>Nothing to approve</b></div>`}</main>`;
 }
 setInterval(()=>{ if (S.auth && !S.locked && !document.hidden && !S.offline && onStock() && !document.querySelector('#sq') && !(document.activeElement && document.activeElement.type==='search')) loadStock(); }, 60000);   // the master sheet may have changed
 const ALT_UNIT = u => /^kgs?$/i.test(u)?['Kg','Gm']:/^(gm|gms|g|grams?)$/i.test(u)?[u,'Kg']:/^(ltr|l|litre|liter)$/i.test(u)?[u,'ml']:/^ml$/i.test(u)?[u,'Ltr']:[u];
 const TO = (q,a,b) => { const f={kg:1000,kgs:1000,gm:1,gms:1,g:1,gram:1,grams:1,ltr:1000,l:1000,litre:1000,liter:1000,ml:1}; a=a.toLowerCase(); b=b.toLowerCase(); return a===b||!f[a]||!f[b] ? q : q*f[a]/f[b]; };
 function stockOutSheet(i){
   const x=S.stock.items[i], us=ALT_UNIT(x.u), left = x.st==null?null:x.st-x.out;
-  sheet(`<h3>Stock out</h3><p class="sub"><b>${esc(x.n)}</b><br>${esc(x.r||'No room')} · Master stock ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}${x.out?` · ${num(x.out)} ${esc(x.u)} already out in app`:''}</p>
+  sheet(`<h3>Stock out</h3><p class="sub"><b>${esc(x.n)}</b><br>${esc(x.r||'No room')} · Master stock ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}${x.out?` · ${num(x.out)} ${esc(x.u)} waiting for approval`:''}</p>
   <div style="display:flex;gap:10px"><div class="field" style="flex:1"><label>Quantity</label><input id="sq" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>
   <div class="field" style="width:112px"><label>Unit</label>${us.length>1?`<select id="su">${us.map(u=>`<option>${esc(u)}</option>`).join('')}</select>`:`<input id="su" value="${esc(x.u||'')}" placeholder="—" readonly>`}</div></div>
   <div class="field"><label>Reason (if needed)</label><input id="sw" maxlength="200" placeholder="For what?"></div>
@@ -1457,10 +1457,20 @@ function stockOutSheet(i){
   };
 }
 async function stockMark(id,on){ try{ const r=await call('stockMaster',{ids:[id],on}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } vib(15); okToast(on?'Marked as updated in master':'Moved back'); render(); }catch(e){} }
-function stockCancelSheet(id){
-  const x=S.stock.entries.find(e=>e.id===id);
-  sheet(`<h3>Cancel this entry?</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}<br>It stays in the sheet, marked Cancelled.</p><button class="btn" id="go">Cancel entry</button>`);
-  $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockCancel',{id}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } closeSheet(); okToast('Entry cancelled'); render(); }catch(e){ $('#go').disabled=false; } };
+const findOut = id => S.stock.entries.find(e=>e.id===id) || ((S.hres||{}).entries||[]).find(e=>e.id===id);
+/* Only here the stock is subtracted: one Out row is written in the RM / PM / FG master sheet */
+function stockApproveSheet(id){
+  const x=findOut(id), it=S.stock.items.find(m=>m.n.toLowerCase()===x.n.toLowerCase()&&rk(m.r)===rk(x.r)), st=it&&it.st!=null?it.st:null, left=st==null?null:st-x.q;
+  sheet(`<h3>Approve this stock out?</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}${x.why?' · '+esc(x.why):''}</p>
+  <div class="card" style="padding:4px 14px;margin-bottom:12px"><table class="tbl"><tr><td>Stock now</td><td class="n">${st==null?'—':num(st)+' '+esc(x.u)}</td></tr><tr><td>Out</td><td class="n">−${num(x.q)} ${esc(x.u)}</td></tr><tr><td><b>Stock after</b></td><td class="n"><b>${left==null?'—':num(left)+' '+esc(x.u)}</b></td></tr></table></div>
+  ${left!=null&&left<0?'<p class="sub" style="color:var(--red)">The stock will go below zero. Check the quantity first.</p>':''}
+  <p class="sub">It will be subtracted in the ${esc(x.t)} master sheet.</p><button class="btn" id="go">Approve</button>`);
+  $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockApprove',{id}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } closeSheet(); vib(25); okToast('Approved ✔ Master sheet updated'); render(); }catch(e){ $('#go').disabled=false; } };
+}
+function stockCancelSheet(id, reject){
+  const x=findOut(id);
+  sheet(`<h3>${reject?'Reject this stock out?':'Cancel this entry?'}</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}<br>${reject?'Nothing is subtracted in the master sheet.':'It stays in the sheet, marked Cancelled.'}</p><button class="btn" id="go">${reject?'Reject':'Cancel entry'}</button>`);
+  $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockCancel',{id,...(reject?{reject:true}:{})}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } closeSheet(); okToast(reject?'Rejected':'Entry cancelled'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
 /* ---------- FMS (O2D) ---------- */
@@ -1884,7 +1894,8 @@ const Demo = (()=>{
         return ok({more:false,moves:[...s.moves,...(u.role==='admin'?[old]:[])].filter(f),entries:s.entries.filter(f),years:[String(now.getFullYear()),String(now.getFullYear()-1)]}); }
       case 'person': return ok({name:p.name,from:p.from,to:p.to,late:'10:30',days:[t,at(-1,1).slice(0,10)],chk:[{t:'Update dispatch register',p:t+' 11:00',a:''},{t:'Attendance - LOG OUT',p:at(-1,18),a:at(-1,18,25)}],del:[{t:'Repair sealing machine',p:at(-1,1).slice(0,10),a:t+' 10:55',done:true,rev:1}],fms:[{t:'S4 Pack & Dispatch',s:'Pet Point · ORD-0061',p:at(-1,17,30),a:at(-1,16)}],att:[{d:at(-1,1).slice(0,10),i:'09:50',o:'18:30'},{d:t,i:'10:48',o:''}],stk:outs.filter(o=>o.by===p.name).map(o=>({at:o.at,n:o.n,q:o.q,u:o.u,r:o.r,why:o.why}))});
       case 'stockOut': { const x=mats.find(m=>sid(m)===p.k); outs.push({id:Math.random().toString(36).slice(2,9),at:Date.now(),t:x[0],r:x[5],n:x[1],q:TO(p.qty,p.unit,x[3]),u:x[3],as:p.unit===x[3]?'':p.qty+' '+p.unit,why:p.why||'',by:u.name,e:u.email,m:false,c:false}); return ok(stock(u)); }
-      case 'stockCancel': outs.find(o=>o.id===p.id).c=true; return ok(stock(u));
+      case 'stockCancel': { const o=outs.find(o=>o.id===p.id); o.c=true; o.rj=!!p.reject; return ok(stock(u)); }
+      case 'stockApprove': { const o=outs.find(o=>o.id===p.id); if (!o.m) { o.m=o.ap=true; const m=mats.find(m=>m[1]===o.n); if (m) m[4]=+(m[4]-o.q).toFixed(3); } return ok(stock(u)); }
       case 'translate': { const H={'Stock count of finished goods':'तैयार माल की गिनती','Update dispatch register':'डिस्पैच रजिस्टर अपडेट करें','Check courier pickups':'कूरियर पिकअप देखें'}; return ok(p.list.map(x=>H[x]||'')); }
       case 'stockMaster': outs.filter(o=>p.ids.includes(o.id)).forEach(o=>o.m=p.on!==false); return ok(stock(u));
       case 'punch': { const x=att[u.email]||(att[u.email]={state:'out',entries:[],firstIn:'',lastOut:'',hours:0}); if(p.type==='IN'){x.state='in'; if(!x.firstIn)x.firstIn=hm();} else {x.state='out'; x.lastOut=hm(); x.hours=7.9;} x.entries.push({type:p.type,time:hm()}); return ok(home(u)); }
@@ -1921,7 +1932,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v40';                                          // same number as CACHE in sw.js
+const APP_V = 'v41';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
