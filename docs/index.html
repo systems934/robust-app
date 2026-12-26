@@ -286,7 +286,7 @@ details.room[open]>summary{background:#F6E6D6}
 .demo-note a{color:var(--brand2);font-weight:600}
 /* ================= LAPTOP: same link and login, side menu and wide pages. The phone layout above is untouched. ================= */
 /* Kanban board of pending orders */
-.stot{padding:14px;margin-bottom:14px}.stot .dt{font-size:13px;margin:10px 0 8px}.stot .nt{font-size:12.5px;margin:10px 0 0}.stot .sm2{font-size:12.5px}.stot .w{color:#8F5A2C}.stot .tbl{margin-top:14px}.stot .tbl td.n{white-space:nowrap}.stot>.btn{margin-top:8px}
+.stot{padding:14px;margin-bottom:14px}.an h3{font-size:16px}.an .dt{margin:2px 0 0}.an .tbl{margin-top:8px}.an .tbl .chip{margin-top:4px}.an>.chip{display:inline-block;margin-top:10px}.fx{padding:10px 0;border-top:1px solid var(--line);font-size:14px;margin-top:8px}.stot .dt{font-size:13px;margin:10px 0 8px}.stot .nt{font-size:12.5px;margin:10px 0 0}.stot .sm2{font-size:12.5px}.stot .w{color:#8F5A2C}.stot .tbl{margin-top:14px}.stot .tbl td.n{white-space:nowrap}.stot>.btn{margin-top:8px}
 .st2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st{text-align:left;border-radius:14px;padding:12px;border:2px solid transparent;display:flex;flex-direction:column;align-items:flex-start;gap:2px}.st.ot{background:var(--red-soft)}.st.in{background:#EEEEDA}.st.on{border-color:var(--ink)}.st.al{background:#E2EEF0;width:100%;margin-top:10px}.stot h4{margin:16px 0 0;font-size:14px}.stot h4+.tbl{margin-top:8px}.ov4 td,.ov4 th{padding-left:3px;padding-right:3px}.st span{font-size:13px;font-weight:600}.st b{font-size:19px}.st strong{font-size:16px;margin-top:4px}.st i{font-style:normal;font-size:12px;color:var(--muted)}.st em{font-style:normal;font-size:14px}
 .fsc{padding:14px;margin-bottom:14px}.fsc .lrange{margin:10px 0 12px}.fsc .ft{display:flex;align-items:center;justify-content:space-between;gap:10px}.fsc .ft b,.fsc .ft small{display:block}.fsc .ft small{color:var(--muted);font-size:13px}.fsc strong{font-size:28px}.fsc .m{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-top:8px}.fsc summary{padding:12px 0 6px;font-weight:600;font-size:14px;cursor:pointer}
 .iob{display:flex;gap:6px}.inb{background:#EEEEDA;color:#4F5A1C}
@@ -1451,6 +1451,43 @@ function stockTotals(){
     ${X.items.length?`<table class="tbl"><tr><th>${dir==='In'?'What came in':'What went out'}</th><th class="n">Quantity</th></tr>${X.items.slice(0,n).map(x=>`<tr><td><b>${esc(x.n)}</b><div class="muted sm2"><span>${esc(x.r||'No room')}</span>${x.times>1?` · <span>${x.times} times</span>`:''}${x.wait?` · <span class="w">${x.wait} to approve</span>`:''}</div></td><td class="n"><b>${qtyU(x.q,x.b)}</b>${amtLine(x)}</td></tr>`).join('')}</table>${X.items.length>8?`<button class="btn sm plain" onclick="S.stkAllP=!S.stkAllP;render()">${S.stkAllP?'Show less':'Show all '+X.items.length}</button>`:''}`:''}
     ${all?'':noRateNote(d,dir)}${d.rates?'<p class="muted nt">Amounts use the rate that is in the master sheet today, without GST.</p>':''}${X.wait?'<p class="muted nt">Entries that wait for your approval are counted too.</p>':''}${d.part?'<p class="muted nt">The oldest rows of this period are not loaded, so the total can be more.</p>':''}</div>`;
 }
+/* Admin: stock analysis, only from the entries of this month (starts again on the 1st). Speed = out this month / days of the month so far. */
+const AN_MIN = 7;                                                        // days of entries needed before saying how long the stock lasts
+const isCount = x => /physical count|count adjust/i.test(x.why||'');      // a count correction is not usage
+function stockAnalysis(){
+  const m=allRanges().month, L=stockFull(m.from), now=new Date(), T={}, use={}, day=864e5, d0=+new Date(m.from+'T00:00');
+  const unit=u=>BASE_U[String(u||'').trim().toLowerCase()]||[String(u||'').trim()||'(no unit)',1], key=(n,r,b)=>n.trim().toLowerCase()+'|'+rk(r)+'|'+b.toLowerCase();
+  L.list.forEach(x=>{ if (!x.c && (!T[x.t] || x.at<T[x.t])) T[x.t]=x.at; });      // first entry of RM, PM, FG
+  const days=t=>T[t]?Math.floor((now-new Date(new Date(Math.max(d0,T[t])).setHours(0,0,0,0)))/day)+1:0;
+  const rows=L.list.filter(x=>!x.c && x.at>=d0 && x.at<=+now);
+  rows.forEach(x=>{ const b=unit(x.u), k=key(x.n,x.r,b[0]), o=use[k]||(use[k]={In:0,Out:0}); if (!isCount(x)) o[x.d||'Out']+=x.q*b[1]; });
+  const val={}, items=(S.stock.items||[]).map(x=>{ const b=unit(x.u), u=use[key(x.n,x.r,b[0])]||{In:0,Out:0}, left=x.st==null?null:x.st*b[1], n=days(x.t), p=x.p>0?x.p/b[1]:0;
+    const o={t:x.t,n:x.n,s:x.s,r:x.r,b:b[0],left,In:u.In,Out:u.Out,p,sp:x.sp,amt:left&&p?left*p:0, last:u.Out>0&&left!=null&&(left<=0||n>=AN_MIN)?Math.max(0,left)/(u.Out/n):null};
+    const v=val[x.t]||(val[x.t]={t:x.t,c:0,s:0,no:0}); v[x.sp?'s':'c']+=o.amt; if (left>0&&!p) v.no++; return o; });
+  const known=t=>days(t)>=AN_MIN, rate=x=>{ const b=unit(x.u), i=items.find(i=>key(i.n,i.r,i.b)===key(x.n,x.r,b[0])); return i&&!i.sp?x.q*b[1]*i.p:0; };
+  const sku={}; items.forEach(i=>{ if (i.s) (sku[i.s.toLowerCase()]||(sku[i.s.toLowerCase()]=[])).push(i.n); });
+  return { from:m.from, to:m.to, part:L.part, rates:items.some(i=>i.p), val:Object.values(val), early:Object.keys(val).filter(t=>!known(t)),
+    buy:items.filter(i=>i.last!=null&&i.last<=14).sort((a,z)=>a.last-z.last), over:items.filter(i=>i.last>90).sort((a,z)=>z.amt-a.amt),
+    stuck:items.filter(i=>known(i.t)&&i.left>0&&!i.Out).sort((a,z)=>z.amt-a.amt),
+    why:rows.filter(x=>(x.d||'Out')==='Out'&&!x.why).map(x=>({...x,amt:rate(x)})).sort((a,z)=>z.amt-a.amt),
+    norate:items.filter(i=>i.left>0&&!i.p), noqty:items.filter(i=>i.left==null), noroom:items.filter(i=>!i.r), sku:Object.entries(sku).filter(x=>x[1].length>1) };
+}
+const lastTxt = d => d<=0 ? '<span class="chip red">Finished</span>' : `<span class="chip ${d<=7?'red':'amber'}">${Math.max(1,Math.floor(d))} ${Math.floor(d)<=1?'day':'days'} left</span>`;
+function stockReport(){
+  const A=stockAnalysis(), day=k=>new Date(k+'T12:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'}), open=S.anOpen||(S.anOpen={}), sum=l=>l.reduce((a,x)=>a+x.amt,0);
+  const box=(k,title,sub,list,row,max=5)=>`<div class="card stot an"><h3>${title}</h3><p class="muted dt">${sub}</p>${list.length?`<table class="tbl">${list.slice(0,open[k]?999:max).map(row).join('')}</table>${list.length>max?`<button class="btn sm plain" onclick="S.anOpen['${k}']=!S.anOpen['${k}'];render()">${open[k]?'Show less':'Show all '+list.length}</button>`:''}`:'<div class="chip green">Nothing here</div>'}</div>`;
+  const name=(x,more)=>`<td><b>${esc(x.n)}</b><div class="muted sm2"><span>${esc(x.r||'No room')}</span>${more||''}</div></td>`, names=l=>l.slice(0,30).map(x=>esc(x.n.trim())).join(', ')+(l.length>30?' …':'');
+  const fix=[['no rate in the master sheet',A.rates?A.norate:[]],['no current stock written',A.noqty],['no room written',A.noroom]].filter(x=>x[1].length);
+  return `<p class="muted" style="font-size:13px;margin:0 4px 10px">Only this month: ${day(A.from)} – ${day(A.to)}</p>
+  ${A.rates?`<div class="card stot an"><h3>Stock value now</h3><table class="tbl">${A.val.map(v=>`<tr><td><b>${esc(v.t)}</b><div class="muted sm2"><span>${v.s&&!v.c?'at selling price':'at purchase rate'}</span>${v.no?` · <span>${v.no} without rate</span>`:''}</div></td><td class="n"><b>${rs(v.c||v.s)}</b>${v.c&&v.s?`<div class="muted sm2">${rs(v.s)} <span>at selling price</span></div>`:''}</td></tr>`).join('')}</table></div>`:''}
+  ${box('buy','Buy first','Finishes in 14 days or less at the speed of this month',A.buy,x=>`<tr>${name(x)}<td class="n"><b>${qtyU(x.left,x.b)}</b><div>${lastTxt(x.last)}</div></td></tr>`,10)}
+  ${box('stuck','Stock that did not move','Nothing went out this month'+(A.rates&&A.stuck.length?` · ${rs(sum(A.stuck))}`:''),A.stuck,x=>`<tr>${name(x)}<td class="n"><b>${qtyU(x.left,x.b)}</b>${x.p?`<div class="muted sm2">${rs(x.amt)}</div>`:''}</td></tr>`)}
+  ${box('over','Too much stock','Enough for more than 90 days at the speed of this month',A.over,x=>`<tr>${name(x)}<td class="n"><b>${qtyU(x.left,x.b)}</b>${x.p?`<div class="muted sm2">${rs(x.amt)}</div>`:''}</td></tr>`)}
+  ${box('why','Out without a reason','Nobody wrote why it went out'+(A.rates&&A.why.length?` · ${rs(sum(A.why))}`:''),A.why,x=>`<tr>${name(x,` · <span>${whenM(x)}</span>${x.by?' · '+esc(x.by):''}`)}<td class="n"><b>${numIN(x.q)} ${esc(x.u)}</b>${x.amt?`<div class="muted sm2">${rs(x.amt)}</div>`:''}</td></tr>`)}
+  ${fix.length||A.sku.length?`<div class="card stot an"><h3>Fix in the master sheet</h3>${fix.map(x=>`<div class="fx"><b>${x[1].length} ${x[1].length===1?'product':'products'}: ${x[0]}</b><div class="muted sm2">${names(x[1])}</div></div>`).join('')}${A.sku.map(x=>`<div class="fx"><b>Same SKU code: ${esc(x[0].toUpperCase())}</b><div class="muted sm2">${x[1].map(esc).join(', ')}</div></div>`).join('')}</div>`:''}
+  ${A.early.length?`<p class="muted nt" style="margin:0 4px 8px">${A.early.map(esc).join(', ')}: less than ${AN_MIN} days of entries this month, so speed and unmoved stock are not shown yet.</p>`:''}
+  <p class="muted nt" style="margin:0 4px">Physical count corrections are not counted as usage.${A.rates?' Amounts use the rate that is in the master sheet today, without GST.':''}</p>${A.part?'<p class="muted nt">The oldest rows of this period are not loaded, so the total can be more.</p>':''}`;
+}
 /* Search in the whole history (any year): first what is on the phone, then everything from the sheets */
 let histT, histN = 0;
 function histBox(adm){ return `<div class="field" style="margin-bottom:8px"><input id="stkh" type="search" placeholder="Search product: stock in / out, any date" value="${esc(S.hq||'')}" oninput="S.hq=this.value;histAsk(${adm})"></div><div id="hist">${histBody(adm)}</div>`; }
@@ -1493,11 +1530,11 @@ function stockHit(x){ return (x.n+' '+x.s+' '+x.r).toLowerCase().includes((S.stk
 function stockFilter(){ const q=(S.stkQ||'').trim().toLowerCase(); document.querySelectorAll('.stkitem').forEach(e=>e.style.display=e.dataset.n.includes(q)?'':'none'); document.querySelectorAll('details.room').forEach(e=>e.open = q ? !![...e.querySelectorAll('.stkitem')].find(i=>i.style.display!=='none') : !!S.stkOpen[e.dataset.k]); }
 function vStockAdmin(){
   const d=S.stock; if (!S.stkF && d) S.stkF = stockNew() ? 'todo' : 'rooms';            // something new: show that first
-  const f=S.stkF||'rooms', all=d?stockAll():[], todo=all.filter(x=>!x.mv&&!x.m&&!x.c); if (d && f!=='rooms') stockSeen();
-  const bar=`<div class="range">${[['rooms','All rooms'],['todo','To approve '+todo.length],['all','Stock in / out']].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.stkF='${x[0]}';render()">${x[1]}</button>`).join('')}</div>`;
+  const f=S.stkF||'rooms', all=d?stockAll():[], todo=all.filter(x=>!x.mv&&!x.m&&!x.c); if (d && f!=='rooms' && f!=='an') stockSeen();
+  const bar=`<div class="range">${[['rooms','All rooms'],['todo','To approve '+todo.length],['an','Analysis'],['all','Stock in / out']].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.stkF='${x[0]}';render()">${x[1]}</button>`).join('')}</div>`;
   return header('Stock','Every room, in and out', bar)+`<main class="page" style="padding-top:16px">
     ${d&&d.errors.length?`<div class="card hint">${d.errors.map(esc).join('<br>')}</div>`:''}
-    ${!d?stockEmpty(): f==='rooms'?stockTotals()+stockRooms()
+    ${!d?stockEmpty(): f==='rooms'?stockTotals()+stockRooms(): f==='an'?stockReport()
       : f==='all'?histBox(true) : stockList(todo,true)||`<div class="card empty" style="margin-top:14px"><div class="big">📦</div><b>Nothing to approve</b></div>`}</main>`;
 }
 setInterval(()=>{ if (S.auth && !S.locked && !document.hidden && !S.offline && onStock() && !document.querySelector('#sq') && !(document.activeElement && document.activeElement.type==='search')) loadStock(); }, 60000);   // the master sheet may have changed
