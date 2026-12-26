@@ -286,6 +286,7 @@ details.room[open]>summary{background:#F6E6D6}
 /* ================= LAPTOP: same link and login, side menu and wide pages. The phone layout above is untouched. ================= */
 /* Kanban board of pending orders */
 .fsc{padding:14px;margin-bottom:14px}.fsc .lrange{margin:10px 0 12px}.fsc .ft{display:flex;align-items:center;justify-content:space-between;gap:10px}.fsc .ft b,.fsc .ft small{display:block}.fsc .ft small{color:var(--muted);font-size:13px}.fsc strong{font-size:28px}.fsc .m{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-top:8px}.fsc summary{padding:12px 0 6px;font-weight:600;font-size:14px;cursor:pointer}
+.iob{display:flex;gap:6px}.inb{background:#EEEEDA;color:#4F5A1C}
 .kno{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.kno .chip{font-size:13px;padding:6px 14px;min-height:40px;border:0}.kno .chip.on{background:var(--red);color:#fff}
 .kan{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;margin:0 -16px;padding:2px 16px 14px;scroll-padding:16px;align-items:flex-start}
 .kcol{flex:0 0 78%;max-width:300px;scroll-snap-align:start;background:#F6ECDF;border-radius:18px;padding:12px}
@@ -391,7 +392,7 @@ const LS = {
 const ck = k => 'robust_'+k+'_'+(S.auth?S.auth.email:'');
 const RETURNS_HOME = ['home','punch','tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone'];
 const EA_WRITES = ['eaAdd','eaRevise','eaDoer','eaRemark','eaDone','eaDelete','eaRestore'];
-const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone','stockOut',...EA_WRITES];  // attendance needs internet
+const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone','stockOut','stockIn',...EA_WRITES];  // attendance needs internet
 // Speed: these update the screen at once and save to the sheet in the background
 const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone',...EA_WRITES];
 // kind 'offline' = the phone really has no internet; 'busy' = internet is fine but Google Sheets did not answer properly
@@ -1336,7 +1337,7 @@ function loadStock(fresh){
 function stockCard(){
   const k=S.home.stock; if(!k) return ''; const n=stockNew(), adm=k.admin;
   return `<button class="item" id="stkcard" style="width:100%;text-align:left;margin-top:14px" onclick="go('stock')"><div class="lead" style="background:#F6E6D6;color:#8F5A2C">${sm(I.out)}</div>
-    <div class="body"><div class="t">${adm?'Stock':'Stock Out'}</div><div class="m"><span>${adm?'Stock of every room, in and out':esc(k.rooms.join(', '))}</span></div></div>${n?`<span class="nb">${n} new</span>`:''}</button>`;
+    <div class="body"><div class="t">${adm?'Stock':'Stock In / Out'}</div><div class="m"><span>${adm?'Stock of every room, in and out':esc(k.rooms.join(', '))}</span></div></div>${n?`<span class="nb">${n} new</span>`:''}</button>`;
 }
 /* In / Out rows written in the master sheet itself */
 const whenM = x => x.h===false ? new Date(x.at).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : when(x.at);
@@ -1354,9 +1355,9 @@ function moveEntry(x){
 function stockRow(x, last, btn, room){
   const l=last[x.n.toLowerCase()+'|'+x.r];
   return `<div class="item stkitem" data-n="${esc((x.n+' '+x.s+' '+x.r).toLowerCase())}" style="${stockHit(x)?'':'display:none'}"><div class="body"><div class="t">${esc(x.n)}</div>
-    <div class="m">${btn==null?'':`<span class="chip">Master ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}</span>`}${x.out?`<span class="chip amber">${num(x.out)} ${esc(x.u)} waiting for approval</span>`:''}${room?`<span class="chip">${esc(x.r||'No room')}</span>`:''}</div>
+    <div class="m">${btn==null?'':`<span class="chip">Master ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}</span>`}${x.out?`<span class="chip amber">−${num(x.out)} ${esc(x.u)} waiting for approval</span>`:''}${x.inn?`<span class="chip green">+${num(x.inn)} ${esc(x.u)} waiting for approval</span>`:''}${room?`<span class="chip">${esc(x.r||'No room')}</span>`:''}</div>
     ${l?`<div class="m"><span>Last ${l.d==='In'?'in':'out'}: <b>${num(l.q)} ${esc(l.u)}</b> · ${whenM(l)}${l.by?' · '+esc(l.by):''}</span></div>`:''}</div>
-    ${btn==null?`<div class="qty">${x.st==null?'—':num(x.st)+' '+esc(x.u)}<small>in master</small></div>`:`<button class="btn sm donebtn" onclick="stockOutSheet(${btn})" aria-label="Out: ${esc(x.n)}">Out</button>`}</div>`;
+    ${btn==null?`<div class="qty">${x.st==null?'—':num(x.st)+' '+esc(x.u)}<small>in master</small></div>`:`<div class="iob">${S.stock.canIn?`<button class="btn sm inb" onclick="stockOutSheet(${btn},'In')" aria-label="In: ${esc(x.n)}">In</button>`:''}<button class="btn sm donebtn" onclick="stockOutSheet(${btn})" aria-label="Out: ${esc(x.n)}">Out</button></div>`}</div>`;
 }
 const rk = r => String(r||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 /* Admin: every room with its room admin and all its materials */
@@ -1366,24 +1367,24 @@ function stockRooms(){
   d.items.forEach(x=>{ let g=rooms.find(r=>rk(r.r)===rk(x.r)); if(!g) rooms.push(g={r:x.r,who:[],items:[]}); g.items.push(x); });
   rooms.sort((a,z)=>(a.r?0:1)-(z.r?0:1));
   return `<div class="field"><input id="stkq" type="search" placeholder="Search material in all rooms" value="${esc(S.stkQ||'')}" oninput="S.stkQ=this.value;stockFilter()"></div>`+
-    rooms.map(g=>{ const k=rk(g.r)||'none', out=g.items.filter(x=>x.out).length;
+    rooms.map(g=>{ const k=rk(g.r)||'none', out=g.items.filter(x=>x.out||x.inn).length;
       return `<details class="room" data-k="${k}" ${open[k]||S.stkQ?'open':''} ontoggle="if(!S.stkQ)S.stkOpen['${k}']=this.open"><summary><div class="body"><div class="t">${esc(g.r||'No room written in master')}</div>
-        <div class="m"><span>${g.who.length?g.who.map(w=>esc(w.name)+(w.ok?'':' (email not added)')).join(', '):g.r?'No room admin':'Write the room in the Rooms column'}</span></div></div>${out?`<span class="chip amber">${out} out</span>`:''}<span class="chip">${g.items.length} item${g.items.length===1?"":"s"}</span></summary>
+        <div class="m"><span>${g.who.length?g.who.map(w=>esc(w.name)+(w.ok?'':' (email not added)')).join(', '):g.r?'No room admin':'Write the room in the Rooms column'}</span></div></div>${out?`<span class="chip amber">${out} waiting</span>`:''}<span class="chip">${g.items.length} item${g.items.length===1?"":"s"}</span></summary>
         ${g.items.map(x=>stockRow(x,last,null)).join('')||'<div class="muted" style="padding:4px 4px 14px;font-size:13.5px">No materials yet</div>'}</details>`; }).join('');
 }
 /* Entries that are still on this phone (no internet) */
-function stockWaiting(){ return queue().filter(q=>q.action==='stockOut').map(q=>({ id:'', at:+new Date(q.at), n:q.payload.name, q:q.payload.qty, u:q.payload.unit, r:q.payload.room, why:q.payload.why, by:S.home.user.name, wait:true })); }
+function stockWaiting(){ return queue().filter(q=>q.action==='stockOut'||q.action==='stockIn').map(q=>({ id:'', d:q.action==='stockIn'?'In':'Out', at:+new Date(q.at), n:q.payload.name, q:q.payload.qty, u:q.payload.unit, r:q.payload.room, why:q.payload.why, by:S.home.user.name, wait:true })); }
 function stockEntry(x, adm){
   if (x.mv) return moveEntry(x);
   return `<div class="item ${x.c?'off':''}" style="align-items:flex-start"><div class="body"><div class="t">${esc(x.n)}</div>
-    <div class="m">${io('Out')}<b style="color:var(--ink)">${when(x.at)}</b></div>
+    <div class="m">${io(x.d||'Out')}<b style="color:var(--ink)">${when(x.at)}</b></div>
     <div class="m"><span class="chip">${esc(x.r||'No room')}</span><span>by <b>${esc(x.by)}</b></span>${x.why?`<span>· ${esc(x.why)}</span>`:''}</div>
     <div class="m">${x.wait?'<span class="chip amber">Waiting to sync</span>':x.c?`<span class="chip${x.rj?' red':''}">${x.rj?'Rejected':'Cancelled'}</span>`:x.m?`<span class="chip green">Approved</span>${x.ap?'':`<span>${x.auto?'Found in master · '+whenM({at:x.mAt,h:x.mH}):'Updated in master'}</span>`}`:'<span class="chip amber">Waiting for approval</span>'}</div>
     ${x.c||x.wait?'':`<div class="acts">${adm?(x.m?(x.ap?'':`<button class="btn sm plain" onclick="stockMark('${esc(x.id)}',false)">Undo</button>`):`<button class="btn sm donebtn" onclick="stockApproveSheet('${esc(x.id)}')">${sm(I.tick,16)} Approve</button><button class="btn sm plain" onclick="stockCancelSheet('${esc(x.id)}',true)">Reject</button>`):!x.m&&x.own?`<button class="btn sm plain" onclick="stockCancelSheet('${esc(x.id)}')">Cancel entry</button>`:''}</div>`}
-    </div><div class="qty">−${num(x.q)} ${esc(x.u)}${x.as?`<small>${esc(x.as)}</small>`:''}</div></div>`;
+    </div><div class="qty" style="color:${x.d==='In'?'#5F6B22':'inherit'}">${x.d==='In'?'+':'−'}${num(x.q)} ${esc(x.u)}${x.as?`<small>${esc(x.as)}</small>`:''}</div></div>`;
 }
 function stockList(list, adm){ let d=''; return list.map(x=>{ const k=ymd(new Date(x.at)), h = k!==d ? `<div class="daysep">${dayName(x.at)}</div>` : ''; d=k; return h+stockEntry(x,adm); }).join(''); }
-function stockEmpty(){ return S.stkErr && !S.stock ? `<div class="card empty"><b>Stock Out did not load</b><div>${esc(S.stkErr)}</div><button class="btn" style="margin-top:12px" onclick="loadStock(true)">Try again</button></div>` : '<div class="skel" style="height:84px;margin-bottom:10px"></div>'.repeat(4); }
+function stockEmpty(){ return S.stkErr && !S.stock ? `<div class="card empty"><b>Stock did not load</b><div>${esc(S.stkErr)}</div><button class="btn" style="margin-top:12px" onclick="loadStock(true)">Try again</button></div>` : '<div class="skel" style="height:84px;margin-bottom:10px"></div>'.repeat(4); }
 /* Search in the whole history (any year): first what is on the phone, then everything from the sheets */
 let histT, histN = 0;
 function histBox(adm){ return `<div class="field" style="margin-bottom:8px"><input id="stkh" type="search" placeholder="Search product: stock in / out, any date" value="${esc(S.hq||'')}" oninput="S.hq=this.value;histAsk(${adm})"></div><div id="hist">${histBody(adm)}</div>`; }
@@ -1406,7 +1407,7 @@ function histBody(adm){
   const inY=x=>!S.hy||String(new Date(x.at).getFullYear())===S.hy, list=[...ent,...moves.filter(x=>!x.app)].filter(inY).sort((a,z)=>z.at-a.at), g={};
   // totals: everything in the master + app entries that are not in the master yet
   const add=(x,d)=>{ const k=x.n.toLowerCase()+'|'+x.r+'|'+x.u, o=g[k]||(g[k]={n:x.n,r:x.r,u:x.u,In:0,Out:0}); o[d]+=x.q; };
-  moves.filter(inY).forEach(x=>add(x,x.d)); ent.filter(x=>inY(x)&&!x.c&&!x.m).forEach(x=>add(x,'Out'));
+  moves.filter(inY).forEach(x=>add(x,x.d)); ent.filter(x=>inY(x)&&!x.c&&!x.m).forEach(x=>add(x,x.d||'Out'));
   const G=Object.values(g).sort((a,b)=>a.n<b.n?-1:1);
   return chips+(S.herr?`<div class="card hint">${esc(S.herr)}</div>`:!r?'<div class="muted" style="padding:6px 4px;font-size:13px">Searching all dates…</div>':'')+
     (G.length && w.length?`<div class="card" style="padding:6px 14px;margin-top:8px"><table class="tbl"><tr><th style="padding-top:8px">Product</th><th class="n">Total in</th><th class="n">Total out</th></tr>${G.slice(0,12).map(x=>`<tr><td><b>${esc(x.n)}</b><div class="muted" style="font-size:12px">${esc(x.r||'No room')}</div></td><td class="n">${num(x.In)} ${esc(x.u)}</td><td class="n">${num(x.Out)} ${esc(x.u)}</td></tr>`).join('')}</table></div>`:'')+
@@ -1414,7 +1415,7 @@ function histBody(adm){
 }
 function vStock(){
   const d=S.stock, seg=S.stkSeg||'items', adm=isAdmin();
-  const hd = header('Stock Out', esc(((d&&!adm&&d.rooms)||(!adm&&S.home.stock&&S.home.stock.rooms)||['All rooms']).join(', ')), `<div class="seg"><button class="${seg==='items'?'on':''}" onclick="S.stkSeg='items';render()">Materials</button><button class="${seg==='log'?'on':''}" onclick="S.stkSeg='log';render()">Stock in / out</button></div>`);
+  const hd = header('Stock In / Out', esc(((d&&!adm&&d.rooms)||(!adm&&S.home.stock&&S.home.stock.rooms)||['All rooms']).join(', ')), `<div class="seg"><button class="${seg==='items'?'on':''}" onclick="S.stkSeg='items';render()">Materials</button><button class="${seg==='log'?'on':''}" onclick="S.stkSeg='log';render()">Stock in / out</button></div>`);
   if (!d) return hd+`<main class="page" style="padding-top:16px">${stockEmpty()}</main>`;
   if (seg==='log') return hd+`<main class="page" style="padding-top:16px">${histBox(false)}</main>`;
   const last=stockLast();
@@ -1436,23 +1437,24 @@ function vStockAdmin(){
 setInterval(()=>{ if (S.auth && !S.locked && !document.hidden && !S.offline && onStock() && !document.querySelector('#sq') && !(document.activeElement && document.activeElement.type==='search')) loadStock(); }, 60000);   // the master sheet may have changed
 const ALT_UNIT = u => /^kgs?$/i.test(u)?['Kg','Gm']:/^(gm|gms|g|grams?)$/i.test(u)?[u,'Kg']:/^(ltr|l|litre|liter)$/i.test(u)?[u,'ml']:/^ml$/i.test(u)?[u,'Ltr']:[u];
 const TO = (q,a,b) => { const f={kg:1000,kgs:1000,gm:1,gms:1,g:1,gram:1,grams:1,ltr:1000,l:1000,litre:1000,liter:1000,ml:1}; a=a.toLowerCase(); b=b.toLowerCase(); return a===b||!f[a]||!f[b] ? q : q*f[a]/f[b]; };
-function stockOutSheet(i){
-  const x=S.stock.items[i], us=ALT_UNIT(x.u), left = x.st==null?null:x.st-x.out;
-  sheet(`<h3>Stock out</h3><p class="sub"><b>${esc(x.n)}</b><br>${esc(x.r||'No room')} · Master stock ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}${x.out?` · ${num(x.out)} ${esc(x.u)} waiting for approval`:''}</p>
+function stockOutSheet(i, dir){
+  const inn=dir==='In', x=S.stock.items[i], us=ALT_UNIT(x.u), left = x.st==null?null:x.st-x.out;
+  sheet(`<h3>${inn?'Stock in':'Stock out'}</h3><p class="sub"><b>${esc(x.n)}</b><br>${esc(x.r||'No room')} · Master stock ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}${x.out?` · −${num(x.out)} ${esc(x.u)} waiting for approval`:''}${x.inn?` · +${num(x.inn)} ${esc(x.u)} waiting for approval`:''}</p>
   <div style="display:flex;gap:10px"><div class="field" style="flex:1"><label>Quantity</label><input id="sq" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>
   <div class="field" style="width:112px"><label>Unit</label>${us.length>1?`<select id="su">${us.map(u=>`<option>${esc(u)}</option>`).join('')}</select>`:`<input id="su" value="${esc(x.u||'')}" placeholder="—" readonly>`}</div></div>
-  <div class="field"><label>Reason (if needed)</label><input id="sw" maxlength="200" placeholder="For what?"></div>
+  <div class="field"><label>Reason (if needed)</label><input id="sw" maxlength="200" placeholder="${inn?'From where?':'For what?'}"></div>
+  <p class="sub">The master sheet changes only after admin approves.</p>
   <p class="sub" id="swarn" style="color:var(--red);display:none"></p>
-  <button class="btn" id="go">Save stock out</button>`);
+  <button class="btn" id="go">${inn?'Save stock in':'Save stock out'}</button>`);
   let sure=''; const go1=$('#go');
   go1.onclick = async ()=>{
     const q=parseFloat($('#sq').value), u=$('#su').value, base=TO(q,u,x.u), w=m=>{ $('#swarn').style.display=''; $('#swarn').textContent=m; };
     if (!(q>0)) return w('Enter the quantity');
     if (/^(pcs|pc|pieces?|box|boxes)$/i.test(x.u) && q%1) return w(x.u+' must be a whole number');
-    if (left!=null && base>left+1e-9 && sure!==q+u) { sure=q+u; w(`Only ${num(Math.max(0,left))} ${x.u} is left as per the master sheet.`); go1.textContent='Save anyway'; return; }
+    if (!inn && left!=null && base>left+1e-9 && sure!==q+u) { sure=q+u; w(`Only ${num(Math.max(0,left))} ${x.u} is left as per the master sheet.`); go1.textContent='Save anyway'; return; }
     go1.disabled=true;
-    try { const r=await call('stockOut',{k:x.k,qty:q,unit:u,why:$('#sw').value,name:x.n,room:x.r});
-      if (r && r.items) { S.stock=r; okToast(`${x.n}: ${num(q)} ${u} out ✔`); }
+    try { const r=await call(inn?'stockIn':'stockOut',{k:x.k,qty:q,unit:u,why:$('#sw').value,name:x.n,room:x.r});
+      if (r && r.items) { S.stock=r; okToast(`${x.n}: ${num(q)} ${u} ${inn?'in':'out'} ✔`); }
       closeSheet(); vib(25); render();
     } catch(e){ go1.disabled=false; }
   };
@@ -1461,16 +1463,16 @@ async function stockMark(id,on){ try{ const r=await call('stockMaster',{ids:[id]
 const findOut = id => S.stock.entries.find(e=>e.id===id) || ((S.hres||{}).entries||[]).find(e=>e.id===id);
 /* Only here the stock is subtracted: one Out row is written in the RM / PM / FG master sheet */
 function stockApproveSheet(id){
-  const x=findOut(id), it=S.stock.items.find(m=>m.n.toLowerCase()===x.n.toLowerCase()&&rk(m.r)===rk(x.r)), st=it&&it.st!=null?it.st:null, left=st==null?null:st-x.q;
-  sheet(`<h3>Approve this stock out?</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}${x.why?' · '+esc(x.why):''}</p>
-  <div class="card" style="padding:4px 14px;margin-bottom:12px"><table class="tbl"><tr><td>Stock now</td><td class="n">${st==null?'—':num(st)+' '+esc(x.u)}</td></tr><tr><td>Out</td><td class="n">−${num(x.q)} ${esc(x.u)}</td></tr><tr><td><b>Stock after</b></td><td class="n"><b>${left==null?'—':num(left)+' '+esc(x.u)}</b></td></tr></table></div>
-  ${left!=null&&left<0?'<p class="sub" style="color:var(--red)">The stock will go below zero. Check the quantity first.</p>':''}
-  <p class="sub">It will be subtracted in the ${esc(x.t)} master sheet.</p><button class="btn" id="go">Approve</button>`);
+  const x=findOut(id), it=S.stock.items.find(m=>m.n.toLowerCase()===x.n.toLowerCase()&&rk(m.r)===rk(x.r)), st=it&&it.st!=null?it.st:null, inn=x.d==='In', left=st==null?null:inn?st+x.q:st-x.q;
+  sheet(`<h3>${inn?'Approve this stock in?':'Approve this stock out?'}</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}${x.why?' · '+esc(x.why):''}</p>
+  <div class="card" style="padding:4px 14px;margin-bottom:12px"><table class="tbl"><tr><td>Stock now</td><td class="n">${st==null?'—':num(st)+' '+esc(x.u)}</td></tr><tr><td>${inn?'In':'Out'}</td><td class="n">${inn?'+':'−'}${num(x.q)} ${esc(x.u)}</td></tr><tr><td><b>Stock after</b></td><td class="n"><b>${left==null?'—':num(left)+' '+esc(x.u)}</b></td></tr></table></div>
+  ${!inn&&left!=null&&left<0?'<p class="sub" style="color:var(--red)">The stock will go below zero. Check the quantity first.</p>':''}
+  <p class="sub">It will be ${inn?'added':'subtracted'} in the ${esc(x.t)} master sheet.</p><button class="btn" id="go">Approve</button>`);
   $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockApprove',{id}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } closeSheet(); vib(25); okToast('Approved ✔ Master sheet updated'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 function stockCancelSheet(id, reject){
   const x=findOut(id);
-  sheet(`<h3>${reject?'Reject this stock out?':'Cancel this entry?'}</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}<br>${reject?'Nothing is subtracted in the master sheet.':'It stays in the sheet, marked Cancelled.'}</p><button class="btn" id="go">${reject?'Reject':'Cancel entry'}</button>`);
+  sheet(`<h3>${reject?(x.d==='In'?'Reject this stock in?':'Reject this stock out?'):'Cancel this entry?'}</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}<br>${reject?'Nothing changes in the master sheet.':'It stays in the sheet, marked Cancelled.'}</p><button class="btn" id="go">${reject?'Reject':'Cancel entry'}</button>`);
   $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockCancel',{id,...(reject?{reject:true}:{})}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } closeSheet(); okToast(reject?'Rejected':'Entry cancelled'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
@@ -1622,7 +1624,7 @@ function vDash(){
 
 /* ================= ADMIN: overview only, nothing to fill in ================= */
 const VIEWS_ADMIN = {home:()=>vOverview(), team:()=>vTeam(), fms:()=>vOrders(), stock:()=>vStockAdmin(), dash:()=>vDash()};
-const KIND = {c:['Checklist','#EEEEDA','#5F6B22'], d:['Task','#F6E6D6','#8F5A2C'], f:['FMS','#E2EEF0','#3F7279'], s:['Stock out','#FDE3D6','#C83C0A']};
+const KIND = {c:['Checklist','#EEEEDA','#5F6B22'], d:['Task','#F6E6D6','#8F5A2C'], f:['FMS','#E2EEF0','#3F7279'], s:['Stock','#FDE3D6','#C83C0A']};
 const kindChip = k => `<span class="chip" style="background:${KIND[k][1]};color:${KIND[k][2]}">${KIND[k][0]}</span>`;
 const scoreCol = v => v==null?'#A39A92': v>=90?'#5F6B22': v>=70?'#8F5A2C':'#C83C0A';
 function team(){ const d=S.dash || dashPick(); if (d && d.fms && !d.fms.one) oneStep(d.fms); return d; }
@@ -1679,7 +1681,7 @@ function vPerson(){
   const inn=new Map(d.att.map(x=>[x.d,x]));
   const parts={chk:['Checklist',d.chk.map(x=>row(x,!!x.a))], del:['Delegation',d.del.map(x=>row(x,x.done))], fms:['FMS',d.fms.map(x=>row(x,!!x.a))],
     att:['Attendance',d.days.map(k=>{ const x=inn.get(k); return `<div class="lg" style="display:flex;justify-content:space-between;gap:8px"><span>${niceDate(k)}</span><span style="font-weight:400">${x&&x.i?`In ${h12(x.i)}${x.o?' · Out '+h12(x.o):''}${x.i>d.late?' <span class="chip red">Late</span>':''}`:'<span class="chip red">No entry</span>'}</span></div>`; })],
-    stk:['Stock out',d.stk.map(x=>`<div class="lg" style="display:flex;justify-content:space-between;gap:8px"><span>${esc(x.n)}<div class="muted" style="font-size:13px;font-weight:400">${when(x.at)} · ${esc(x.r)}${x.why?' · '+esc(x.why):''}</div></span><b>${num(x.q)} ${esc(x.u)}</b></div>`)]};
+    stk:['Stock in / out',d.stk.map(x=>`<div class="lg" style="display:flex;justify-content:space-between;gap:8px"><span>${esc(x.n)}<div class="muted" style="font-size:13px;font-weight:400">${when(x.at)} · ${esc(x.r)}${x.why?' · '+esc(x.why):''}</div></span><b>${x.d==='In'?'+':'−'}${num(x.q)} ${esc(x.u)}</b></div>`)]};
   const max=S.pMax||100, ks=Object.keys(parts).filter(k=>seg==='all'?parts[k][1].length:k===seg);
   return hd+`<div class="card mis"><div class="top"><div class="lead" style="background:${avc(S.who)[0]};color:${avc(S.who)[1]}">${initials(S.who)}</div><div style="font-weight:700">Overall score</div><div class="score"><b style="color:${scoreCol(all)};font-size:26px">${all==null?'–':all+'%'}</b></div></div>
       <div class="grid">${[['Checklist','chk'],['Delegation','del'],['FMS','fms'],['Attendance','att']].map(x=>`<div><b style="color:${scoreCol(sc[x[1]])}">${sc[x[1]]==null?'–':sc[x[1]]+'%'}</b><span>${x[0]}<br>${n[x[1]].join('/')}${x[1]==='att'&&lateD?' · '+lateD+' late':''}</span></div>`).join('')}</div></div>
@@ -1716,7 +1718,7 @@ function trendChart(T){
 const stockOuts = () => S.stock && S.stock.entries ? S.stock.entries.filter(x=>!x.c) : [];
 /* Who did what today: checklist, tasks and FMS from the sheets, stock out from the app */
 function feedRows(d){
-  const t=S.home.today, st=stockOuts().filter(x=>ymd(new Date(x.at))===t).map(x=>({h:hhmm(new Date(x.at)), n:x.by, k:'s', t:`${x.n} · ${num(x.q)} ${x.u}${x.r?' · '+x.r:''}`}));
+  const t=S.home.today, st=stockOuts().filter(x=>ymd(new Date(x.at))===t).map(x=>({h:hhmm(new Date(x.at)), n:x.by, k:'s', t:`${x.n} · ${x.d==='In'?'+':'−'}${num(x.q)} ${x.u}${x.r?' · '+x.r:''}`}));
   return [...((d.did||{}).feed||[]), ...st].sort((a,b)=>a.h<b.h?1:-1);
 }
 const h12 = t => { const m=/^(\d\d?):(\d\d)/.exec(t||''); return m ? `${(+m[1]%12)||12}:${m[2]} ${+m[1]<12?'am':'pm'}` : ''; };
@@ -1735,7 +1737,7 @@ function vOverview(){
   const need=[
     ...[...fl].sort((a,b)=>dueAt(a)-dueAt(b)).slice(0,3).map(f=>({k:'f', t:`${f.step} · ${f.customer}`, m:`${timer(f)}<span>${esc(f.doerName||'')}</span>`, go:"S.ordF='';S.fmsList=false;go('fms')"})),
     ...W.filter(x=>x.late).slice(0,3).map(x=>({k:x.d>=x.c?'d':'c', t:`${x.name} has ${x.late} late`, m:`<span>${[x.c&&x.c+' checklist',x.d&&x.d+' tasks',x.f&&x.f+' FMS'].filter(Boolean).join(' · ')} pending</span>`, go:`personSheet(${x.i})`})),
-    ...(todo.length?[{k:'s', t:`${todo.length} stock out not in master sheet`, m:`<span>Last: ${esc(todo[0].n)} · ${num(todo[0].q)} ${esc(todo[0].u)}</span>`, go:"S.stkF='todo';go('stock')"}]:[])];
+    ...(todo.length?[{k:'s', t:`${todo.length} stock ${todo.length===1?'entry':'entries'} to approve`, m:`<span>Last: ${esc(todo[0].n)} · ${num(todo[0].q)} ${esc(todo[0].u)}</span>`, go:"S.stkF='todo';go('stock')"}]:[])];
   const feed=feedRows(d), n=S.feedAll?feed.length:6, D=d.did;
   return top+`
     <div class="kpis">
@@ -1743,7 +1745,7 @@ function vOverview(){
       ${kpi('CHECKLIST TODAY',d.checklist.due?`${cp}%<small> ${d.checklist.done}/${d.checklist.due}</small>`:'–', d.checklist.due?`<div class="bar"><i style="width:${cp}%;background:#F45209"></i></div>`:'<em class="chip">No tasks today</em>', "S.logDay='';S.logP='';goTeam('chk')")}
       ${d.work?kpi('PENDING WORK',all, lateW?bad(lateW+' late'):ok('Nothing late'), "goTeam('work')"):kpi('TASKS OPEN',d.delegation.pending, d.delegation.overdue?bad(d.delegation.overdue+' overdue'):ok('None overdue'), "goTeam('work')")}
       ${kpi('OPEN ORDERS',d.fms.totals.open, fl.length?bad(fl.length+(fl.length===1?' step late':' steps late')):ok('On time'), "S.ordF='';S.fmsList=false;go('fms')")}
-      ${S.home.stock?kpi('STOCK OUT TODAY',S.stock?soT:'…', todo.length?amb(todo.length+' not in master'):ok('Master updated'), "S.stkF='"+(todo.length?'todo':'rooms')+"';go('stock')"):''}
+      ${S.home.stock?kpi('STOCK IN / OUT TODAY',S.stock?soT:'…', todo.length?amb(todo.length+' to approve'):ok('Nothing to approve'), "S.stkF='"+(todo.length?'todo':'rooms')+"';go('stock')"):''}
       ${kpi('TEAM SCORE '+esc(rn.toUpperCase()),sc==null?'–':sc+'%', `<div class="bar"><i style="width:${sc||0}%;background:${scoreCol(sc)}"></i></div>`, "goTeam('score')")}
     </div>
     ${d.work?'':OLD_BACK}
@@ -1752,7 +1754,7 @@ function vOverview(){
     <div class="sec"><h3>O2D FMS: orders at each step</h3><a onclick="S.ordF='';S.fmsList=false;go('fms')">See all</a></div>${pipe(d.fms.steps, F)}
     ${d.trend?`<div class="sec"><h3>Checklist done, last 7 days</h3></div><div class="card">${trendChart(d.trend)}</div>`:''}
     ${W.length?`<div class="sec"><h3>Pending work by person</h3><a onclick="goTeam('work')">See all</a></div><div class="card">${workBars(W.slice(0,8))}</div>`:''}
-    ${D?`<div class="sec"><h3>Done today</h3><span class="muted" style="font-size:13px">${D.chk} checklist · ${D.fms} FMS · ${D.del} tasks${S.home.stock?` · ${soT} stock out`:''}</span></div>
+    ${D?`<div class="sec"><h3>Done today</h3><span class="muted" style="font-size:13px">${D.chk} checklist · ${D.fms} FMS · ${D.del} tasks${S.home.stock?` · ${soT} stock in / out`:''}</span></div>
     ${feed.length?`<div class="card feed">${feed.slice(0,n).map(x=>`<div class="fr"><small>${h12(x.h)}</small><div><b>${esc(x.n)}</b> ${kindChip(x.k)}<div>${esc(x.t)}</div>${x.p&&x.a?`<div class="m">${plannedDone(x.p,x.a)}</div>`:''}</div></div>`).join('')}${feed.length>6?`<button class="btn sm plain" style="margin:6px auto 0" onclick="S.feedAll=!S.feedAll;render()">${S.feedAll?'Show less':'Show all '+feed.length}</button>`:''}</div>`:'<div class="card empty"><b>Nothing done yet today</b><div>Work shows here as the team marks it done.</div></div>'}`:''}
   </main>`;
 }
@@ -1882,7 +1884,7 @@ const Demo = (()=>{
   const rooms={'yash@robust.demo':['Packing stock']}, mats=[['PM','Pouch 500 gm','','Pcs',1200,'Packing stock'],['PM','Packing Tape','','Roll',45,'Packing stock'],['RM','Rice Flour','RF-01','Kg',45,'RM-1'],['RM','Fish Oil','FO-02','Ltr',8,'RM-2']];
   let outs=[{id:'d1',at:Date.now()-26*36e5,t:'PM',r:'Packing stock',n:'Packing Tape',q:3,u:'Roll',as:'',why:'Dispatch',by:'Yash',e:'yash@robust.demo',m:true,c:false},{id:'d2',at:Date.now()-2*36e5,t:'RM',r:'RM-1',n:'Rice Flour',q:0.5,u:'Kg',as:'500 Gm',why:'',by:'Sonu',e:'sonu@robust.demo',m:false,c:false}];
   const sid=x=>x[0]+'|'+x[1]+'|'+x[5];
-  const stock=u=>{ const adm=u.role==='admin', rs=rooms[u.email]||[]; return JSON.parse(JSON.stringify({rooms:rs,admin:adm,errors:[],all:adm?[{r:'Packing stock',name:'Yash',ok:true},{r:'RM-2',name:'Lakshman',ok:true},{r:'RM-1',name:'Sonu',ok:true},{r:'Finished Goods',name:'Babloo',ok:false}]:[],moves:[{at:Date.now()-5*36e5,h:true,t:'RM',n:'Fish Oil',d:'In',q:5,u:'Ltr',r:'RM-2',why:'Inward from supplier'},{at:Date.now()-30*36e5,h:true,t:'PM',n:'Pouch 500 gm',d:'Out',q:100,u:'Pcs',r:'Packing stock',why:'Dispatch'}].filter(x=>adm||rs.includes(x.r)),items:mats.filter(x=>adm||rs.includes(x[5])).map(x=>({k:sid(x),t:x[0],n:x[1],s:x[2],u:x[3],st:x[4],r:x[5],out:outs.filter(o=>!o.m&&!o.c&&o.n===x[1]).reduce((a,o)=>a+o.q,0)})),
+  const stock=u=>{ const adm=u.role==='admin', rs=rooms[u.email]||[]; return JSON.parse(JSON.stringify({rooms:rs,admin:adm,canIn:true,errors:[],all:adm?[{r:'Packing stock',name:'Yash',ok:true},{r:'RM-2',name:'Lakshman',ok:true},{r:'RM-1',name:'Sonu',ok:true},{r:'Finished Goods',name:'Babloo',ok:false}]:[],moves:[{at:Date.now()-5*36e5,h:true,t:'RM',n:'Fish Oil',d:'In',q:5,u:'Ltr',r:'RM-2',why:'Inward from supplier'},{at:Date.now()-30*36e5,h:true,t:'PM',n:'Pouch 500 gm',d:'Out',q:100,u:'Pcs',r:'Packing stock',why:'Dispatch'}].filter(x=>adm||rs.includes(x.r)),items:mats.filter(x=>adm||rs.includes(x[5])).map(x=>({k:sid(x),t:x[0],n:x[1],s:x[2],u:x[3],st:x[4],r:x[5],out:outs.filter(o=>!o.m&&!o.c&&o.d!=='In'&&o.n===x[1]).reduce((a,o)=>a+o.q,0),inn:outs.filter(o=>!o.m&&!o.c&&o.d==='In'&&o.n===x[1]).reduce((a,o)=>a+o.q,0)})),
     entries:outs.filter(o=>adm||rs.includes(o.r)).sort((a,z)=>z.at-a.at).map(o=>({...o,own:o.e===u.email}))})); };
   const home=u=>({user:u,today:t,notes:[...(nts[u.email]||[])],stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'If Credit then Yes',options:['Yes','No'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead Time To Prepare Stock (days)',type:'number',on:'No'},{col:'G',label:'Product Name',on:'No'}]}},
     attendance:Object.assign({linked:true,state:'out',entries:[],firstIn:'',lastOut:'',hours:0},att[u.email]||{}),
@@ -1905,10 +1907,10 @@ const Demo = (()=>{
       case 'stock': return ok(stock(u));
       case 'stockFind': { const s=stock(u), old={at:new Date(now.getFullYear()-1,4,12,15,10).getTime(),h:true,t:'RM',n:'Fish Oil',d:'In',q:20,u:'Ltr',r:'RM-2',why:'Old inward'}, f=x=>x.n.toLowerCase().includes((p.q||'').toLowerCase())&&(!p.year||String(new Date(x.at).getFullYear())===p.year);
         return ok({more:false,moves:[...s.moves,...(u.role==='admin'?[old]:[])].filter(f),entries:s.entries.filter(f),years:[String(now.getFullYear()),String(now.getFullYear()-1)]}); }
-      case 'person': return ok({name:p.name,from:p.from,to:p.to,late:'10:30',days:[t,at(-1,1).slice(0,10)],chk:[{t:'Update dispatch register',p:t+' 11:00',a:''},{t:'Attendance - LOG OUT',p:at(-1,18),a:at(-1,18,25)}],del:[{t:'Repair sealing machine',p:at(-1,1).slice(0,10),a:t+' 10:55',done:true,rev:1}],fms:[{t:'S4 Pack & Dispatch',s:'Pet Point · ORD-0061',p:at(-1,17,30),a:at(-1,16)}],att:[{d:at(-1,1).slice(0,10),i:'09:50',o:'18:30'},{d:t,i:'10:48',o:''}],stk:outs.filter(o=>o.by===p.name).map(o=>({at:o.at,n:o.n,q:o.q,u:o.u,r:o.r,why:o.why}))});
-      case 'stockOut': { const x=mats.find(m=>sid(m)===p.k); outs.push({id:Math.random().toString(36).slice(2,9),at:Date.now(),t:x[0],r:x[5],n:x[1],q:TO(p.qty,p.unit,x[3]),u:x[3],as:p.unit===x[3]?'':p.qty+' '+p.unit,why:p.why||'',by:u.name,e:u.email,m:false,c:false}); return ok(stock(u)); }
+      case 'person': return ok({name:p.name,from:p.from,to:p.to,late:'10:30',days:[t,at(-1,1).slice(0,10)],chk:[{t:'Update dispatch register',p:t+' 11:00',a:''},{t:'Attendance - LOG OUT',p:at(-1,18),a:at(-1,18,25)}],del:[{t:'Repair sealing machine',p:at(-1,1).slice(0,10),a:t+' 10:55',done:true,rev:1}],fms:[{t:'S4 Pack & Dispatch',s:'Pet Point · ORD-0061',p:at(-1,17,30),a:at(-1,16)}],att:[{d:at(-1,1).slice(0,10),i:'09:50',o:'18:30'},{d:t,i:'10:48',o:''}],stk:outs.filter(o=>o.by===p.name).map(o=>({at:o.at,d:o.d,n:o.n,q:o.q,u:o.u,r:o.r,why:o.why}))});
+      case 'stockIn': case 'stockOut': { const x=mats.find(m=>sid(m)===p.k); outs.push({d:action==='stockIn'?'In':'Out',id:Math.random().toString(36).slice(2,9),at:Date.now(),t:x[0],r:x[5],n:x[1],q:TO(p.qty,p.unit,x[3]),u:x[3],as:p.unit===x[3]?'':p.qty+' '+p.unit,why:p.why||'',by:u.name,e:u.email,m:false,c:false}); return ok(stock(u)); }
       case 'stockCancel': { const o=outs.find(o=>o.id===p.id); o.c=true; o.rj=!!p.reject; return ok(stock(u)); }
-      case 'stockApprove': { const o=outs.find(o=>o.id===p.id); if (!o.m) { o.m=o.ap=true; const m=mats.find(m=>m[1]===o.n); if (m) m[4]=+(m[4]-o.q).toFixed(3); } return ok(stock(u)); }
+      case 'stockApprove': { const o=outs.find(o=>o.id===p.id); if (!o.m) { o.m=o.ap=true; const m=mats.find(m=>m[1]===o.n); if (m) m[4]=+(o.d==='In'?m[4]+o.q:m[4]-o.q).toFixed(3); } return ok(stock(u)); }
       case 'translate': { const H={'Stock count of finished goods':'तैयार माल की गिनती','Update dispatch register':'डिस्पैच रजिस्टर अपडेट करें','Check courier pickups':'कूरियर पिकअप देखें'}; return ok(p.list.map(x=>H[x]||'')); }
       case 'stockMaster': outs.filter(o=>p.ids.includes(o.id)).forEach(o=>o.m=p.on!==false); return ok(stock(u));
       case 'punch': { const x=att[u.email]||(att[u.email]={state:'out',entries:[],firstIn:'',lastOut:'',hours:0}); if(p.type==='IN'){x.state='in'; if(!x.firstIn)x.firstIn=hm();} else {x.state='out'; x.lastOut=hm(); x.hours=7.9;} x.entries.push({type:p.type,time:hm()}); return ok(home(u)); }
@@ -1945,7 +1947,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v42';                                          // same number as CACHE in sw.js
+const APP_V = 'v43';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
