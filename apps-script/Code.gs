@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-26a';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-26b';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -1483,11 +1483,15 @@ function stockBase_() {
           const v = sh.getDataRange().getValues(), h = v.slice(0, 10).findIndex(x => x.some(y => low_(y) === 'item name'));
           if (h < 0) throw new Error('no "Item Name" column');
           const c = n => v[h].findIndex(y => low_(y) === n), cN = c('item name'), cS = c('sku code'), cQ = c('current stock'), cU = c('unit'), cR = c('rooms') >= 0 ? c('rooms') : c('room');
+          // amount: RM / PM have a rate, FG has a cost price or (if that is empty) a selling price
+          const cs = n => v[h].findIndex(y => low_(y).indexOf(n) === 0), cost = [cs('current rate'), cs('cost price')].filter(i => i >= 0), sell = cs('selling price'), money = y => Number(str_(y).replace(/[₹,\s]/g, '')) || 0;
           v.slice(h + 1).forEach(x => {
             const n = str_(x[cN]); if (!n) return;
             const q = cQ < 0 || str_(x[cQ]) === '' ? null : Number(x[cQ]);
             out.items.push({ t: type, n: n, s: cS < 0 ? '' : str_(x[cS]), u: cU < 0 ? '' : str_(x[cU]), st: q === null || isNaN(q) ? null : Math.round(q * 1000) / 1000,
               r: (cR < 0 ? '' : str_(x[cR])) || str_(r[m.c('Room if the Rooms cell is empty')]) });
+            const it = out.items[out.items.length - 1], pc = cost.map(i => money(x[i])).find(y => y > 0) || 0, ps = sell < 0 ? 0 : money(x[sell]);
+            if (pc > 0) it.p = pc; else if (ps > 0) { it.p = ps; it.sp = 1; }
           });
           masterMoves_(ss.getSheetByName('Stock'), type, out.items.slice(n0)).forEach(x => out.moves.push(x));
         } catch (e) { out.errors.push(type + ': ' + e.message); }
@@ -1642,7 +1646,7 @@ function stock_(u) {
     rooms: rooms, admin: adm, canIn: true, all: adm ? b.rooms : [],
     moves: b.moves.filter((x, i) => !seen[i] && (adm || mine[key_(x.r)])).sort((a, z) => z.at - a.at).slice(0, 300),      // a row that is already shown as an app entry is not shown twice
     errors: adm ? b.errors : [],
-    items: b.items.filter(x => adm || mine[key_(x.r)]).map(x => ({ k: stockId_(x), t: x.t, n: x.n, s: x.s, u: x.u, st: x.st, r: x.r, out: sum('Out', x), inn: sum('In', x) })),
+    items: b.items.filter(x => adm || mine[key_(x.r)]).map(x => ({ k: stockId_(x), t: x.t, n: x.n, s: x.s, u: x.u, st: x.st, r: x.r, out: sum('Out', x), inn: sum('In', x), ...(adm ? { p: x.p || 0, sp: x.sp || 0 } : {}) })),      // rates only for admin
     entries: log.filter(x => adm || mine[key_(x.r)] || x.e === u.email).sort((a, z) => z.at - a.at).slice(0, 400).map(x => { const o = Object.assign({}, x, { own: x.e === u.email }); delete o.e; return o; })
   };
 }

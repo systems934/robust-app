@@ -286,6 +286,8 @@ details.room[open]>summary{background:#F6E6D6}
 .demo-note a{color:var(--brand2);font-weight:600}
 /* ================= LAPTOP: same link and login, side menu and wide pages. The phone layout above is untouched. ================= */
 /* Kanban board of pending orders */
+.stot{padding:14px;margin-bottom:14px}.stot .dt{font-size:13px;margin:10px 0 8px}.stot .nt{font-size:12.5px;margin:10px 0 0}.stot .sm2{font-size:12.5px}.stot .w{color:#8F5A2C}.stot .tbl{margin-top:14px}.stot .tbl td.n{white-space:nowrap}.stot>.btn{margin-top:8px}
+.st2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st{text-align:left;border-radius:14px;padding:12px;border:2px solid transparent;display:flex;flex-direction:column;align-items:flex-start;gap:2px}.st.ot{background:var(--red-soft)}.st.in{background:#EEEEDA}.st.on{border-color:var(--ink)}.st.al{background:#E2EEF0;width:100%;margin-top:10px}.stot h4{margin:16px 0 0;font-size:14px}.stot h4+.tbl{margin-top:8px}.ov4 td,.ov4 th{padding-left:3px;padding-right:3px}.st span{font-size:13px;font-weight:600}.st b{font-size:19px}.st strong{font-size:16px;margin-top:4px}.st i{font-style:normal;font-size:12px;color:var(--muted)}.st em{font-style:normal;font-size:14px}
 .fsc{padding:14px;margin-bottom:14px}.fsc .lrange{margin:10px 0 12px}.fsc .ft{display:flex;align-items:center;justify-content:space-between;gap:10px}.fsc .ft b,.fsc .ft small{display:block}.fsc .ft small{color:var(--muted);font-size:13px}.fsc strong{font-size:28px}.fsc .m{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-top:8px}.fsc summary{padding:12px 0 6px;font-weight:600;font-size:14px;cursor:pointer}
 .iob{display:flex;gap:6px}.inb{background:#EEEEDA;color:#4F5A1C}
 .kno{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.kno .chip{font-size:13px;padding:6px 14px;min-height:40px;border:0}.kno .chip.on{background:var(--red);color:#fff}
@@ -849,7 +851,7 @@ async function logout(force){
   if (S.auth) LS.del('robust_pin_'+S.auth.email);
   LS.del('robust_auth'); LS.set('robust_pintries',0);
   const last = S.auth && S.auth.email;
-  Object.assign(S,{auth:null,tab:'home',home:null,dash:null,board:null,stock:null,stkQ:'',hq:'',hy:'',hres:null,who:'',per:null,empQ:'',ea:null,eaWork:null,taskTab:'',eaF:'',eaQ:'',eaP:'',locked:false});
+  Object.assign(S,{auth:null,tab:'home',home:null,dash:null,board:null,stock:null,stkQ:'',hq:'',hy:'',hres:null,who:'',per:null,empQ:'',ea:null,eaWork:null,stkFull:null,taskTab:'',eaF:'',eaQ:'',eaP:'',locked:false});
   showLogin('email', last);
 }
 
@@ -1386,6 +1388,69 @@ function stockEntry(x, adm){
 }
 function stockList(list, adm){ let d=''; return list.map(x=>{ const k=ymd(new Date(x.at)), h = k!==d ? `<div class="daysep">${dayName(x.at)}</div>` : ''; d=k; return h+stockEntry(x,adm); }).join(''); }
 function stockEmpty(){ return S.stkErr && !S.stock ? `<div class="card empty"><b>Stock did not load</b><div>${esc(S.stkErr)}</div><button class="btn" style="margin-top:12px" onclick="loadStock(true)">Try again</button></div>` : '<div class="skel" style="height:84px;margin-bottom:10px"></div>'.repeat(4); }
+/* Admin: how much came in and went out (today, last week, this month): number of products, total quantity and which products.
+   Counts the rows of the master sheets and the app entries once each; rejected and cancelled entries are left out. */
+const STK_P = [['today','Today'],['lastweek','Last week'],['month','This month']];
+const BASE_U = {kg:['Kg',1],kgs:['Kg',1],gm:['Kg',.001],gms:['Kg',.001],g:['Kg',.001],gram:['Kg',.001],grams:['Kg',.001],ltr:['Ltr',1],l:['Ltr',1],litre:['Ltr',1],liter:['Ltr',1],ml:['Ltr',.001]};
+const numIN = q => (+(+q).toFixed(3)).toLocaleString('en-IN',{maximumFractionDigits:3});
+let fullP = null;
+/* The normal list has only the newest rows. If the period is longer than that list, ask for the long one */
+function stockFull(from){
+  const old=(l,n)=>l.length>=n && ymd(new Date(l[l.length-1].at))>=from;
+  if (!old(S.stock.moves||[],300) && !old(S.stock.entries||[],400)) return {list:stockAll()};
+  const F=S.stkFull;
+  if ((!F || Date.now()-F.at>120000) && !fullP) fullP=call('stockFind',{q:'',year:''},'silent').then(d=>{ S.stkFull={at:Date.now(), d}; }).catch(()=>{ S.stkFull={at:Date.now(), d:(F||{}).d}; }).finally(()=>{ fullP=null; if (onStock() && isAdmin() && !document.querySelector('#bsheet.show') && !(document.activeElement && document.activeElement.type==='search')) render(); });
+  if (!F || !F.d) return {list:stockAll(), part:true};
+  return {list:[...stockWaiting(), ...F.d.entries, ...F.d.moves.filter(x=>!x.app).map(x=>({...x,mv:true}))], part:old(F.d.moves,800)||old(F.d.entries,800)};
+}
+function stockSum(p){
+  const {from,to}=allRanges()[p], L=stockFull(from), out={from,to,part:L.part,In:null,Out:null}, name={};
+  const rate={}, key=(n,r,b)=>n.trim().toLowerCase()+'|'+rk(r)+'|'+b.toLowerCase(), cash={c:{In:0,Out:0,left:0},s:{In:0,Out:0,left:0}}, noRate={};
+  const unit=u=>{ u=String(u||'').trim(); const b=BASE_U[u.toLowerCase()]||[u||'(no unit)',1], k=b[0].toLowerCase(); return [name[k]||(name[k]=b[0]), b[1]]; };
+  (S.stock.items||[]).forEach(x=>{ if (!(x.p>0)) return; const b=unit(x.u); rate[key(x.n,x.r,b[0])]={p:x.p/b[1], k:x.sp?'s':'c'}; });
+  out.rates=Object.keys(rate).length>0; out.cash=cash; out.noRate=noRate;
+  ['In','Out'].forEach(dir=>{
+    const g={}, tot={}; let wait=0;
+    L.list.forEach(x=>{
+      const day=ymd(new Date(x.at)); if (x.c || (x.d||'Out')!==dir || day<from || day>to) return;
+      const b=unit(x.u), k=x.n.trim().toLowerCase()+'|'+rk(x.r)+'|'+b[0].toLowerCase(), o=g[k]||(g[k]={n:x.n,r:x.r,b:b[0],q:0,times:0,wait:0});
+      o.q+=x.q*b[1]; o.times++; tot[b[0]]=(tot[b[0]]||0)+x.q*b[1]; if (!x.mv && !x.m) { o.wait++; wait++; }
+    });
+    const items=Object.values(g).sort((a,z)=>a.n<z.n?-1:1); noRate[dir]=0;
+    items.forEach(x=>{ const t=rate[key(x.n,x.r,x.b)]; if (!t) { noRate[dir]++; return; } x.amt=x.q*t.p; x.k=t.k; cash[t.k][dir]+=x.amt; });
+    out[dir]={items, wait, count:new Set(items.map(x=>x.n.trim().toLowerCase())).size, tot:Object.entries(tot).sort((a,z)=>z[1]-a[1])};
+  });
+  // Overall: in, out and what is left now in the master sheets, by unit and by product
+  const U={}, P={}, row=(o,k,x)=>o[k]||(o[k]=Object.assign({In:0,Out:0,left:null},x)); let blank=0;
+  ['In','Out'].forEach(dir=>{ out[dir].tot.forEach(t=>{ row(U,t[0],{b:t[0]})[dir]+=t[1]; }); out[dir].items.forEach(x=>{ row(P,key(x.n,x.r,x.b),{n:x.n,r:x.r,b:x.b})[dir]+=x.q; }); });
+  (S.stock.items||[]).forEach(x=>{ if (x.st==null) return; const b=unit(x.u), o=row(U,b[0],{b:b[0]}), i=P[key(x.n,x.r,b[0])], t=rate[key(x.n,x.r,b[0])]; o.left=(o.left||0)+x.st*b[1]; if (t) cash[t.k].left+=x.st*b[1]*t.p; else if (x.st) blank++; if (i) { i.left=(i.left||0)+x.st*b[1]; if (t) { i.amt=(i.amt||0)+x.st*b[1]*t.p; i.k=t.k; } } });
+  noRate.All=blank;
+  out.units=Object.values(U).filter(x=>x.In||x.Out||x.left).sort((a,z)=>(z.In+z.Out>0)-(a.In+a.Out>0)||(z.left||0)-(a.left||0));
+  out.all=Object.values(P).sort((a,z)=>a.n<z.n?-1:1);
+  return out;
+}
+/* Less than 1 Kg / Ltr is shown in Gm / ml */
+const qtyU = (q,u) => q>0 && q<1 && (u==='Kg'||u==='Ltr') ? numIN(q*1000)+(u==='Kg'?' Gm':' ml') : numIN(q)+' '+esc(u);
+const rs = q => (q<0?'−':'')+'₹'+Math.abs(Math.round(q)).toLocaleString('en-IN');
+const amtLine = x => x.amt==null ? '' : `<div class="muted sm2"><span>${rs(x.amt)}</span>${x.k==='s'?' <span>at selling price</span>':''}</div>`;
+const noRateNote = (d,k) => d.rates && d.noRate[k] ? `<p class="muted nt">${d.noRate[k]} ${d.noRate[k]===1?'product has':'products have'} no rate in the master sheet. The amount does not include them.</p>` : '';
+const diffU = (x,u) => { const d=+(x.In-x.Out).toFixed(3); return d ? `<span style="color:${d>0?'#5F6B22':'#C83C0A'}">${d>0?'+':'−'}${u?qtyU(Math.abs(d),u):numIN(Math.abs(d))}</span>` : '0'; };
+function stockOverall(d){
+  const n=S.stkAllP?d.all.length:8, c=x=>x?numIN(x):'0';
+  return `<h4>All products together</h4><table class="tbl ov4"><tr><th>Unit</th><th class="n">In</th><th class="n">Out</th><th class="n">Change</th><th class="n">Left now</th></tr>${d.units.map(x=>`<tr><td>${esc(x.b)}</td><td class="n">${c(x.In)}</td><td class="n">${c(x.Out)}</td><td class="n">${diffU(x)}</td><td class="n"><b>${x.left==null?'—':numIN(x.left)}</b></td></tr>`).join('')}</table>
+    ${d.rates?`<h4>Amount</h4><table class="tbl ov4"><tr><th></th><th class="n">In</th><th class="n">Out</th><th class="n">Left now</th></tr>${[['c','RM + PM','at purchase rate'],['s','Finished Goods','at selling price']].filter(k=>d.cash[k[0]].In||d.cash[k[0]].Out||d.cash[k[0]].left).map(k=>{ const c=d.cash[k[0]]; return `<tr><td>${k[1]}<div class="muted sm2"><span>${k[2]}</span></div></td><td class="n">${rs(c.In)}</td><td class="n">${rs(c.Out)}</td><td class="n"><b>${rs(c.left)}</b></td></tr>`; }).join('')}</table>${noRateNote(d,'All')}`:''}
+    ${d.all.length?`<h4>Each product</h4><table class="tbl"><tr><th>Product</th><th class="n">Change</th><th class="n">Left now</th></tr>${d.all.slice(0,n).map(x=>`<tr><td><b>${esc(x.n)}</b><div class="muted sm2"><span>${esc(x.r||'No room')}</span></div></td><td class="n">${diffU(x,x.b)}</td><td class="n"><b>${x.left==null?'—':qtyU(x.left,x.b)}</b>${amtLine(x)}</td></tr>`).join('')}</table>${d.all.length>8?`<button class="btn sm plain" onclick="S.stkAllP=!S.stkAllP;render()">${S.stkAllP?'Show less':'Show all '+d.all.length}</button>`:''}`:''}
+    <p class="muted nt">Left now is the stock in the master sheets at this moment.</p>`;
+}
+function stockTotals(){
+  const p=S.stkPer||'today', d=stockSum(p), dir=S.stkDir||'Out', all=dir==='All', X=all?{items:[],wait:d.In.wait+d.Out.wait}:d[dir], n=S.stkAllP?X.items.length:8, day=k=>new Date(k+'T12:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'});
+  const tile=k=>{ const t=d[k]; return `<button class="st ${k==='In'?'in':'ot'}${dir===k?' on':''}" aria-pressed="${dir===k}" onclick="S.stkDir='${k}';S.stkAllP=false;render()"><span>${k==='In'?'Stock in':'Stock out'}</span><b>${t.count} ${t.count===1?'product':'products'}</b>${t.tot.length?t.tot.map(x=>`<em>${qtyU(x[1],x[0])}</em>`).join(''):`<em>${k==='In'?'Nothing came in':'Nothing went out'}</em>`}${d.cash.c[k]?`<strong>${rs(d.cash.c[k])}</strong>`:''}${d.cash.s[k]?`<strong>${rs(d.cash.s[k])}</strong><i>Finished Goods at selling price</i>`:''}</button>`; };
+  return `<div class="card stot"><div class="lrange">${STK_P.map(x=>`<button class="${p===x[0]?'on':''}" aria-pressed="${p===x[0]}" onclick="S.stkPer='${x[0]}';S.stkAllP=false;render()">${x[1]}</button>`).join('')}</div>
+    <p class="muted dt">${d.from===d.to?day(d.from):day(d.from)+' – '+day(d.to)}</p><div class="st2">${tile('Out')}${tile('In')}</div>
+    <button class="st al${all?' on':''}" aria-pressed="${all}" onclick="S.stkDir='All';S.stkAllP=false;render()"><span>Overall</span><em>In, out and how much is left</em></button>${all?stockOverall(d):''}
+    ${X.items.length?`<table class="tbl"><tr><th>${dir==='In'?'What came in':'What went out'}</th><th class="n">Quantity</th></tr>${X.items.slice(0,n).map(x=>`<tr><td><b>${esc(x.n)}</b><div class="muted sm2"><span>${esc(x.r||'No room')}</span>${x.times>1?` · <span>${x.times} times</span>`:''}${x.wait?` · <span class="w">${x.wait} to approve</span>`:''}</div></td><td class="n"><b>${qtyU(x.q,x.b)}</b>${amtLine(x)}</td></tr>`).join('')}</table>${X.items.length>8?`<button class="btn sm plain" onclick="S.stkAllP=!S.stkAllP;render()">${S.stkAllP?'Show less':'Show all '+X.items.length}</button>`:''}`:''}
+    ${all?'':noRateNote(d,dir)}${d.rates?'<p class="muted nt">Amounts use the rate that is in the master sheet today, without GST.</p>':''}${X.wait?'<p class="muted nt">Entries that wait for your approval are counted too.</p>':''}${d.part?'<p class="muted nt">The oldest rows of this period are not loaded, so the total can be more.</p>':''}</div>`;
+}
 /* Search in the whole history (any year): first what is on the phone, then everything from the sheets */
 let histT, histN = 0;
 function histBox(adm){ return `<div class="field" style="margin-bottom:8px"><input id="stkh" type="search" placeholder="Search product: stock in / out, any date" value="${esc(S.hq||'')}" oninput="S.hq=this.value;histAsk(${adm})"></div><div id="hist">${histBody(adm)}</div>`; }
@@ -1432,7 +1497,7 @@ function vStockAdmin(){
   const bar=`<div class="range">${[['rooms','All rooms'],['todo','To approve '+todo.length],['all','Stock in / out']].map(x=>`<button class="${f===x[0]?'on':''}" onclick="S.stkF='${x[0]}';render()">${x[1]}</button>`).join('')}</div>`;
   return header('Stock','Every room, in and out', bar)+`<main class="page" style="padding-top:16px">
     ${d&&d.errors.length?`<div class="card hint">${d.errors.map(esc).join('<br>')}</div>`:''}
-    ${!d?stockEmpty(): f==='rooms'?stockRooms()
+    ${!d?stockEmpty(): f==='rooms'?stockTotals()+stockRooms()
       : f==='all'?histBox(true) : stockList(todo,true)||`<div class="card empty" style="margin-top:14px"><div class="big">📦</div><b>Nothing to approve</b></div>`}</main>`;
 }
 setInterval(()=>{ if (S.auth && !S.locked && !document.hidden && !S.offline && onStock() && !document.querySelector('#sq') && !(document.activeElement && document.activeElement.type==='search')) loadStock(); }, 60000);   // the master sheet may have changed
@@ -1724,6 +1789,8 @@ function trendChart(T){
     <em>${v==null?'–':v+'%'}</em><span><i style="height:${v==null?0:Math.max(v,2)}%"></i></span><small>${x.d===S.home.today?'Today':day(x.d)}</small></button>`; }).join('')}</div>
     <div class="muted" style="font-size:13px;margin-top:10px;text-align:center">${pick?`<b style="color:var(--ink)">${niceDate(pick.d)}</b>: ${pick.p?`${pick.n} of ${pick.p} done, ${pick.p-pick.n} not done`:'no checklist tasks'}${pick.p&&team().log?` · <a style="color:var(--accent);font-weight:600" onclick="S.logDay='${pick.d}';S.logP='';goTeam('chk')">See the list</a>`:''}`:'Tap a day to see its numbers'}</div>`;
 }
+/* Every in and out of today, from the master sheets and the app */
+function stockToday(){ const d=stockSum('today'), c=k=>d[k].items.reduce((a,x)=>a+x.times,0); return c('In')+c('Out'); }
 const stockOuts = () => S.stock && S.stock.entries ? S.stock.entries.filter(x=>!x.c) : [];
 /* Who did what today: checklist, tasks and FMS from the sheets, stock out from the app */
 function feedRows(d){
@@ -1754,7 +1821,7 @@ function vOverview(){
       ${kpi('CHECKLIST TODAY',d.checklist.due?`${cp}%<small> ${d.checklist.done}/${d.checklist.due}</small>`:'–', d.checklist.due?`<div class="bar"><i style="width:${cp}%;background:#F45209"></i></div>`:'<em class="chip">No tasks today</em>', "S.logDay='';S.logP='';goTeam('chk')")}
       ${d.work?kpi('PENDING WORK',all, lateW?bad(lateW+' late'):ok('Nothing late'), "goTeam('work')"):kpi('TASKS OPEN',d.delegation.pending, d.delegation.overdue?bad(d.delegation.overdue+' overdue'):ok('None overdue'), "goTeam('work')")}
       ${kpi('OPEN ORDERS',d.fms.totals.open, fl.length?bad(fl.length+(fl.length===1?' step late':' steps late')):ok('On time'), "S.ordF='';S.fmsList=false;go('fms')")}
-      ${S.home.stock?kpi('STOCK IN / OUT TODAY',S.stock?soT:'…', todo.length?amb(todo.length+' to approve'):ok('Nothing to approve'), "S.stkF='"+(todo.length?'todo':'rooms')+"';go('stock')"):''}
+      ${S.home.stock?kpi('STOCK IN / OUT TODAY',S.stock?stockToday():'…', todo.length?amb(todo.length+' to approve'):ok('Nothing to approve'), "S.stkF='"+(todo.length?'todo':'rooms')+"';go('stock')"):''}
       ${kpi('TEAM SCORE '+esc(rn.toUpperCase()),sc==null?'–':sc+'%', `<div class="bar"><i style="width:${sc||0}%;background:${scoreCol(sc)}"></i></div>`, "goTeam('score')")}
     </div>
     ${d.work?'':OLD_BACK}
@@ -1963,7 +2030,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v44';                                          // same number as CACHE in sw.js
+const APP_V = 'v45';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
