@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-26b';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-26c';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -46,7 +46,7 @@ function api(action, payload, auth) {
   try {
     payload = payload || {};
     // Quick: answer from the shared snapshots, no waiting for a sheet. The app then asks once more in the background (live).
-    QUICK_ = action === 'home' || action === 'stock' ? !!payload.quick : ['batch', 'punch', 'requestCode', 'stockCancel', 'stockMaster'].concat(BATCH_ACTIONS).indexOf(action) >= 0;
+    QUICK_ = action === 'home' || action === 'stock' ? !!payload.quick : ['batch', 'punch', 'requestCode', 'stockCancel', 'stockMaster', 'stockApprove'].concat(BATCH_ACTIONS).indexOf(action) >= 0;
     if (action === 'requestCode') return { ok: true, data: requestCode_(payload) };
     if (action === 'verifyCode') return { ok: true, data: verifyCode_(payload) };
     const user = session_(auth);
@@ -1709,10 +1709,11 @@ function stockApprove_(u, p) {
   const c = n => v[h].findIndex(y => low_(y).indexOf(n) === 0), C = { d: c('date'), t: c('time'), n: c('item name'), io: c('type'), q: c('quantity'), why: c('remarks') >= 0 ? c('remarks') : c('party'), rs: c('reason'), by: c('entered by') };
   if (C.d < 0 || C.io < 0 || C.q < 0 || C.why < 0) throw new Error('The "Stock" tab needs the columns Date, Type, Quantity and Remarks');
   const tag = 'App ' + x.id, sh1 = stockTab_(), mark = w => sh1.getRange(o.row, STK_.master + 1, 1, 2).setValues([[w, new Date()]]);
+  let wrote = null;
   if (v.some(z => str_(z[C.why]).indexOf(tag) >= 0)) mark('Approved');                          // written before, only the mark was missing
   else {
     // MIS wrote the same entry by hand in the meantime: do not count it again
-    const items = stockBase_().items.filter(z => z.t === x.t), log = stockLog_().filter(z => z.t === x.t);
+    const base = stockBase_(), all = stockLog_(), items = (base.items || []).filter(z => z.t === x.t), log = all.filter(z => z.t === x.t);
     if (stockMatch_(log, masterMoves_(sh, x.t, items))[x.id] !== undefined) mark('Yes');
     else {
       let last = h; v.forEach((z, i) => { if (i > h && [C.d, C.n, C.io, C.q].some(k => str_(z[k]))) last = i; });
@@ -1732,9 +1733,18 @@ function stockApprove_(u, p) {
         throw new Error('The ' + x.t + ' master sheet did not accept the entry. Nothing was changed. ' + e.message);
       }
       mark('Approved');
+      wrote = { base: base, all: all, q: q, n: str_(it[ic('item name')]), u: ic('unit') < 0 ? x.u : str_(it[ic('unit')]), at: Math.floor(at.getTime() / 60000) * 60000 };
     }
   }
-  SpreadsheetApp.flush(); ['stk', 'stl', 'sth'].forEach(k => snapSaved_(k));
+  SpreadsheetApp.flush(); snapSaved_('sth');
+  const e = wrote && wrote.all.find(z => z.id === x.id), i = wrote && (wrote.base.items || []).filter(z => z.t === x.t && low_(z.n) === low_(x.n));
+  if (e && i.length === 1) {
+    // Fast: put this one row into the picture everyone uses, instead of reading the three master sheets again (they are read again within a minute)
+    if (i[0].st !== null) i[0].st = Math.round((i[0].st + (x.d === 'In' ? wrote.q : -wrote.q)) * 1000) / 1000;
+    wrote.base.moves.push({ at: wrote.at, h: true, t: x.t, n: wrote.n, d: x.d, q: wrote.q, u: wrote.u, r: i[0].r, why: '', id: x.id });
+    e.m = true; e.ap = true;
+    snapSaved_('stk', true); snapSaved_('stl', true);
+  } else { snapSaved_('stk'); snapSaved_('stl'); }
   return stock_(u);
 }
 /** Admin: "I have updated the master sheet". on = false takes it back; "No" also stops the automatic match for that entry */

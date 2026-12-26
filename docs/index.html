@@ -581,6 +581,7 @@ async function checkNet(){
     if (was !== S.offline) paintNet();
     if (on) {
       if (queue().length) await syncQueue();
+      apSend();
       if ((was || S.slow) && !S.locked && S.home) await refreshQuiet();
     }
   } finally { checking = false; }
@@ -1326,13 +1327,14 @@ const when = t => new Date(t).toLocaleDateString('en-IN',{day:'numeric',month:'s
 function dayName(t){ const d=ymd(new Date(t)), n=new Date(); if(d===ymd(n)) return 'Today · '+niceDate(d); n.setDate(n.getDate()-1); return (d===ymd(n)?'Yesterday · ':'')+new Date(t).toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:'numeric'}); }
 let stkP = null;
 function loadStock(fresh){
+  apSend();
   if (stkP && !fresh) return stkP;
-  if (!S.stock) { const c=LS.get(ck('stock')); if (c) { S.stock=c.data; if(onStock()) render(); } }
+  if (!S.stock) { const c=LS.get(ck('stock')); if (c) { S.stock=stockOver(c.data); if(onStock()) render(); } }
   S.stkErr='';
   stkP = (async()=>{ const old=JSON.stringify(S.stock);
     try {
-      if (!S.stock && !fresh) { const d=await call('stock', {quick:true}, 'silent'); if(!S.auth) return; S.stock=d; if (onStock() && !S.locked) render(); }   // shared copy first
-      const d=await call('stock', fresh?{fresh:true}:{}, 'silent'); if(!S.auth) return; S.stock=d; } catch(e){ S.stkErr=e.message||'x'; }
+      if (!S.stock && !fresh) { const d=await call('stock', {quick:true}, 'silent'); if(!S.auth) return; S.stock=stockOver(d); if (onStock() && !S.locked) render(); }   // shared copy first
+      const d=await call('stock', fresh?{fresh:true}:{}, 'silent'); if(!S.auth) return; S.stock=stockOver(d); } catch(e){ S.stkErr=e.message||'x'; }
     if (S.auth && !S.locked && (onStock() || (S.tab==='home' && isAdmin())) && (JSON.stringify(S.stock)!==old || S.stkErr)) render();
   })().finally(()=>{ stkP=null; });
   return stkP;
@@ -1382,7 +1384,7 @@ function stockEntry(x, adm){
   return `<div class="item ${x.c?'off':''}" style="align-items:flex-start"><div class="body"><div class="t">${esc(x.n)}</div>
     <div class="m">${io(x.d||'Out')}<b style="color:var(--ink)">${when(x.at)}</b></div>
     <div class="m"><span class="chip">${esc(x.r||'No room')}</span><span>by <b>${esc(x.by)}</b></span>${x.why?`<span>· ${esc(x.why)}</span>`:''}</div>
-    <div class="m">${x.wait?'<span class="chip amber">Waiting to sync</span>':x.c?`<span class="chip${x.rj?' red':''}">${x.rj?'Rejected':'Cancelled'}</span>`:x.m?`<span class="chip green">Approved</span>${x.ap?'':`<span>${x.auto?'Found in master · '+whenM({at:x.mAt,h:x.mH}):'Updated in master'}</span>`}`:'<span class="chip amber">Waiting for approval</span>'}</div>
+    <div class="m">${x.wait?'<span class="chip amber">Waiting to sync</span>':x.saving?'<span class="chip amber">Saving in the sheet…</span>':x.c?`<span class="chip${x.rj?' red':''}">${x.rj?'Rejected':'Cancelled'}</span>`:x.m?`<span class="chip green">Approved</span>${x.ap?'':`<span>${x.auto?'Found in master · '+whenM({at:x.mAt,h:x.mH}):'Updated in master'}</span>`}`:'<span class="chip amber">Waiting for approval</span>'}</div>
     ${x.c||x.wait?'':`<div class="acts">${adm?(x.m?(x.ap?'':`<button class="btn sm plain" onclick="stockMark('${esc(x.id)}',false)">Undo</button>`):`<button class="btn sm donebtn" onclick="stockApproveSheet('${esc(x.id)}')">${sm(I.tick,16)} Approve</button><button class="btn sm plain" onclick="stockCancelSheet('${esc(x.id)}',true)">Reject</button>`):!x.m&&x.own?`<button class="btn sm plain" onclick="stockCancelSheet('${esc(x.id)}')">Cancel entry</button>`:''}</div>`}
     </div><div class="qty" style="color:${x.d==='In'?'#5F6B22':'inherit'}">${x.d==='In'?'+':'−'}${num(x.q)} ${esc(x.u)}${x.as?`<small>${esc(x.as)}</small>`:''}</div></div>`;
 }
@@ -1506,7 +1508,7 @@ function histPaint(adm){ const e=$('#hist'); if (e) e.innerHTML=histBody(adm); }
 function histYear(y, adm){ S.hy=y; histAsk(adm); }
 async function histLoad(adm){
   const n=++histN;
-  try { const d=await call('stockFind',{q:(S.hq||'').trim(),year:S.hy||''},'silent'); if (n!==histN) return; S.hres=d; if (d.years && !S.hy) S.hyears=[...new Set([...(S.hyears||[]), ...d.years])].sort().reverse(); }
+  try { const d=await call('stockFind',{q:(S.hq||'').trim(),year:S.hy||''},'silent'); if (n!==histN) return; S.hres=stockOver(d); if (d.years && !S.hy) S.hyears=[...new Set([...(S.hyears||[]), ...d.years])].sort().reverse(); }
   catch(e){ if (n!==histN) return; S.herr = S.offline ? 'No internet: only the last 60 days are searched.' : 'The full history did not load: only the last 60 days are searched.'; }
   histPaint(adm);
 }
@@ -1566,26 +1568,68 @@ function stockOutSheet(i, dir){
     if (!inn && left!=null && base>left+1e-9 && sure!==q+u) { sure=q+u; w(`Only ${num(Math.max(0,left))} ${x.u} is left as per the master sheet.`); go1.textContent='Save anyway'; return; }
     go1.disabled=true;
     try { const r=await call(inn?'stockIn':'stockOut',{k:x.k,qty:q,unit:u,why:$('#sw').value,name:x.n,room:x.r});
-      if (r && r.items) { S.stock=r; okToast(`${x.n}: ${num(q)} ${u} ${inn?'in':'out'} ✔`); }
+      if (r && r.items) { S.stock=stockOver(r); okToast(`${x.n}: ${num(q)} ${u} ${inn?'in':'out'} ✔`); }
       closeSheet(); vib(25); render();
     } catch(e){ go1.disabled=false; }
   };
 }
-async function stockMark(id,on){ try{ const r=await call('stockMaster',{ids:[id],on}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } vib(15); okToast(on?'Marked as updated in master':'Moved back'); render(); }catch(e){} }
+async function stockMark(id,on){ try{ const r=await call('stockMaster',{ids:[id],on}); if(r&&r.items) { S.stock=stockOver(r); if (histOn()) histLoad(isAdmin()); } vib(15); okToast(on?'Marked as updated in master':'Moved back'); render(); }catch(e){} }
 const findOut = id => S.stock.entries.find(e=>e.id===id) || ((S.hres||{}).entries||[]).find(e=>e.id===id);
 /* Only here the stock is subtracted: one Out row is written in the RM / PM / FG master sheet */
+/* Approve and reject: the screen changes at once, the sheet is written in the background, one after the other. The list is kept on the phone
+   until the sheet has answered. Sending the same entry twice is safe: the backend writes one entry only once. */
+const apList = () => LS.get(ck('apq'), []), apOk = {};
+let apBusy = false;
+function stockOver(d){
+  if (!d || !d.entries) return d; const q=apList(), r3=n=>Math.round(n*1000)/1000;
+  d.entries.forEach(x=>{
+    const j=q.find(a=>a.id===x.id), ok=apOk[x.id], a=j||(ok&&Date.now()-ok.t<120000?ok:null); if (!a || !x.id || x.m || x.c) return;
+    const it=(d.items||[]).find(m=>m.t===x.t&&m.n.toLowerCase()===x.n.toLowerCase()&&rk(m.r)===rk(x.r)), inn=x.d==='In', k=inn?'inn':'out';
+    if (it) { it[k]=Math.max(0,r3((it[k]||0)-x.q)); if (!a.reject && it.st!=null) it.st=r3(it.st+(inn?x.q:-x.q)); }
+    if (a.reject) { x.c=true; x.rj=true; } else { x.m=true; x.ap=true; }
+    if (j) x.saving=true;
+  });
+  return d;
+}
+function stockDecide(id, reject){
+  if (!apList().some(a=>a.id===id)) LS.set(ck('apq'), [...apList(), {id, reject:!!reject, rid:newId()}]);
+  stockOver(S.stock); if (S.hres) stockOver(S.hres);
+  okToast(reject?'Rejected':'Approved ✔ Saving in the background'); render(); apSend();
+}
+async function apSend(){
+  if (apBusy || !S.auth || !apList().length) return;
+  apBusy=true; const who=S.auth.email; let sent=0, bad='';
+  const show=()=>{ if (S.auth && !S.locked && (onStock()||(S.tab==='home'&&isAdmin())) && !(document.activeElement && document.activeElement.type==='search')) render(); };
+  try {
+    while (S.auth && S.auth.email===who && apList().length) {
+      const j=apList()[0]; let r;
+      try { r=await rawCall(j.reject?'stockCancel':'stockApprove', {id:j.id, rid:j.rid, ...(j.reject?{reject:true}:{})}); } catch(e){ netFail(e); break; }      // stays in the list, sent again later
+      if (!S.auth || S.auth.email!==who || (!r.ok && /^LOGIN:/.test(r.error))) break;
+      netOk(); LS.set(ck('apq'), apList().filter(a=>a.id!==j.id));
+      if (r.ok) { sent++; apOk[j.id]={t:Date.now(), reject:j.reject}; if (r.data && r.data.items) { saveCache('stock', r.data); S.stock=stockOver(r.data); } }
+      else { const x=findOut(j.id); bad=(x?x.n+': ':'')+r.error; const c=LS.get(ck('stock')); if (c) S.stock=stockOver(c.data); setTimeout(()=>loadStock(true), 300); }
+      show();
+    }
+  } finally { apBusy=false; }
+  if (sent && S.auth) { if (histOn()) histLoad(isAdmin()); setTimeout(()=>{ if (S.auth && !S.locked) loadStock(); }, 1500); }
+  if (bad) { toast('Not approved. '+bad, 'err'); vib([40,60,40]); }
+  else if (sent && !apList().length) toast('Saved in the sheet ✔', 'ok');
+  else if (apList().length) toast('Not saved in the sheet yet. The app will try again by itself.', 'err');
+  show();
+}
 function stockApproveSheet(id){
   const x=findOut(id), it=S.stock.items.find(m=>m.n.toLowerCase()===x.n.toLowerCase()&&rk(m.r)===rk(x.r)), st=it&&it.st!=null?it.st:null, inn=x.d==='In', left=st==null?null:inn?st+x.q:st-x.q;
   sheet(`<h3>${inn?'Approve this stock in?':'Approve this stock out?'}</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}${x.why?' · '+esc(x.why):''}</p>
   <div class="card" style="padding:4px 14px;margin-bottom:12px"><table class="tbl"><tr><td>Stock now</td><td class="n">${st==null?'—':num(st)+' '+esc(x.u)}</td></tr><tr><td>${inn?'In':'Out'}</td><td class="n">${inn?'+':'−'}${num(x.q)} ${esc(x.u)}</td></tr><tr><td><b>Stock after</b></td><td class="n"><b>${left==null?'—':num(left)+' '+esc(x.u)}</b></td></tr></table></div>
   ${!inn&&left!=null&&left<0?'<p class="sub" style="color:var(--red)">The stock will go below zero. Check the quantity first.</p>':''}
   <p class="sub">It will be ${inn?'added':'subtracted'} in the ${esc(x.t)} master sheet.</p><button class="btn" id="go">Approve</button>`);
-  $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockApprove',{id}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } closeSheet(); vib(25); okToast('Approved ✔ Master sheet updated'); render(); }catch(e){ $('#go').disabled=false; } };
+  $('#go').onclick=()=>{ closeSheet(); vib(25); stockDecide(id,false); };
 }
 function stockCancelSheet(id, reject){
   const x=findOut(id);
   sheet(`<h3>${reject?(x.d==='In'?'Reject this stock in?':'Reject this stock out?'):'Cancel this entry?'}</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}<br>${reject?'Nothing changes in the master sheet.':'It stays in the sheet, marked Cancelled.'}</p><button class="btn" id="go">${reject?'Reject':'Cancel entry'}</button>`);
-  $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockCancel',{id,...(reject?{reject:true}:{})}); if(r&&r.items) { S.stock=r; if (histOn()) histLoad(isAdmin()); } closeSheet(); okToast(reject?'Rejected':'Entry cancelled'); render(); }catch(e){ $('#go').disabled=false; } };
+  if (reject) { $('#go').onclick=()=>{ closeSheet(); vib(25); stockDecide(id,true); }; return; }
+  $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockCancel',{id,...(reject?{reject:true}:{})}); if(r&&r.items) { S.stock=stockOver(r); if (histOn()) histLoad(isAdmin()); } closeSheet(); okToast(reject?'Rejected':'Entry cancelled'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
 /* ---------- FMS ---------- */
@@ -2076,7 +2120,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v49';                                          // same number as CACHE in sw.js
+const APP_V = 'v50';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
