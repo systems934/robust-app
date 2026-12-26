@@ -272,6 +272,7 @@ details.room[open]>summary{background:#F6E6D6}
 .opt.on{border-color:var(--brand2);background:var(--brand-soft);color:var(--brand)}
 .report{background:#fff;border-radius:var(--r);overflow:hidden;box-shadow:0 6px 20px rgba(80,50,20,.06);height:calc(100vh - 290px);min-height:420px}
 .range{gap:6px}.range button{padding-left:11px;padding-right:11px}
+.stop{background:var(--red-soft);padding:14px 16px;margin-bottom:14px}.kpis~.stop{margin-top:14px}.stop .chip{background:#fff}.stop h3{font-size:15px;color:var(--red)}.stop>button:not(.btn){display:block;width:100%;text-align:left;padding:10px 0;min-height:48px;border-top:1px solid rgba(200,60,10,.18);margin-top:8px}.stop>button+button:not(.btn){margin-top:0}.stop small{margin-left:8px;color:var(--ink);opacity:.75;font-size:13px}.stop .why{display:block;color:var(--red);font-weight:600;font-size:14px;margin-top:2px}.stop .m{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;font-size:13px}
 .donebtn.yn{min-width:84px;justify-content:center}.donebtn.yn.no{background:#fff;color:var(--red);box-shadow:inset 0 0 0 1.5px var(--red)}
 .donebtn{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;min-height:42px}
 .atthead{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;margin-bottom:10px}.atthead span{font-size:12.5px;color:var(--muted)}
@@ -1480,9 +1481,16 @@ function stockCancelSheet(id, reject){
 /* Every FMS of the company. O2D is the first one; a new FMS gets its line here and its own tab in the FMS page */
 const FMS_LIST = [{id:'o2d', name:'O2D FMS'}];
 const fmsTabs = sc => `<div class="range">${FMS_LIST.map((f,i)=>`<button class="${i?'':'on'}">${esc(f.name)}${sc==null?'':' · '+sc+'%'}</button>`).join('')}</div>`;
-function ansChip(f){ return f.ans==='No' ? '<span class="chip red">Payment: No</span>' : f.need && !f.need.past ? '<span class="chip red">Stock: No</span>' : ''; }
+function ansChip(f){ return f.ans==='No' ? '<span class="chip red">Advance: waiting for payment</span>' : f.need && !f.need.past ? '<span class="chip red">Stock: No</span>' : ''; }
 function needLine(f){ const n=f.need; return n && (n.product||n.lead) ? `<div class="m">${n.product?`<b style="color:var(--ink)">${esc(n.product)}</b>`:''}${n.lead?`<span>Lead time ${esc(n.lead)} ${n.lead==='1'?'day':'days'}</span>`:''}</div>` : ''; }
 function ynQ(code){ return ((S.home.config.stepFields||{})[code]||[]).find(x=>['Yes','No'].every(v=>(x.options||[]).includes(v))); }
+/* The payment question: Yes = credit, the order goes on. No = advance, the order stops here until the payment is received */
+function payStep(code){ const L=(S.home.config.stepFields||{})[code]||[]; return code!=='S3' && !!ynQ(code) && !L.some(x=>x.on); }
+function ynBtns(f){
+  const b=(v,t)=>`<button class="btn sm donebtn yn${v==='No'?' no':''}" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}','${v}')">${t}</button>`;
+  if (!payStep(f.stepCode)) return b('Yes','Yes')+b('No','No');
+  return f.ans==='No' ? b('Yes','Yes, payment received') : b('Yes','Yes, credit')+b('No','No, advance');
+}
 function fmsItem(f,i,all){
   return `<div class="item" style="animation-delay:${i*30}ms;align-items:flex-start">
     <div class="lead" style="background:${isLate(f)?'#FDE3D6':'#E2EEF0'};color:${isLate(f)?'#C83C0A':'#3F7279'}">${esc(f.stepCode)}</div>
@@ -1490,7 +1498,7 @@ function fmsItem(f,i,all){
       <div class="m"><b style="color:var(--ink)">${esc(f.customer)}</b><span>${esc(f.orderId)}</span></div>
       ${needLine(f)}<div class="m">${ansChip(f)}${dueChips(f)}${f.zone?`<span>${esc(f.zone)}</span>`:''}${f.mode?`<span>· ${esc(f.mode)}</span>`:''}${all?`<span>· ${esc(f.doerName)}</span>`:''}</div>
       ${f.how?`<div class="m"><span data-u="1">${esc(f.how)}</span></div>`:''}
-      ${!all ? `<div class="acts">${ynQ(f.stepCode)?['Yes','No'].map(v=>`<button class="btn sm donebtn yn${v==='No'?' no':''}" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}','${v}')">${v}</button>`).join(''):`<button class="btn sm donebtn" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}')">${sm(I.tick,16)} Done</button>`}</div>`:''}
+      ${!all ? `<div class="acts">${ynQ(f.stepCode)?ynBtns(f):`<button class="btn sm donebtn" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}')">${sm(I.tick,16)} Done</button>`}</div>`:''}
     </div></div>`;
 }
 function vFms(){
@@ -1511,26 +1519,27 @@ function pipe(steps, pending){ return `<div class="card steps">${steps.map(s=>{ 
 /* The same questions as the Google Form: Payment Yes/No · Stock Yes/No · if No: lead time and product */
 function fmsDoneSheet(orderId, code, pick){
   const f=[...S.home.fms, ...((S.board&&S.board.pending)||[])].find(x=>x.orderId===orderId && x.stepCode===code); if(!f) return;
-  const fields=(S.home.config.stepFields||{})[code]||[], q=fields.find(x=>(x.options||[]).includes('No')), pay=!!q && !fields.some(x=>x.on);
-  const one=fl=>`<div class="field"><label><span data-u="1">${esc(fl.label)}</span>${fl.required||fl.on?' *':''}</label>${fl.options?`<div class="opts" data-col="${fl.col}">${fl.options.map(o=>`<button type="button" class="opt${fl.options.length===1?' on':''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`
+  const fields=(S.home.config.stepFields||{})[code]||[], q=fields.find(x=>(x.options||[]).includes('No')), pay=payStep(code), paid=pay&&f.ans==='No';      // paid: advance was chosen before, now only "payment received" is left
+  const one=fl=>`<div class="field"><label><span data-u="1">${pay&&fl===q?'Credit or advance?':esc(fl.label)}</span>${fl.required||fl.on?' *':''}</label>${fl.options?`<div class="opts" data-col="${fl.col}">${fl.options.map(o=>`<button type="button" class="opt${fl.options.length===1?' on':''}" data-v="${esc(o)}">${pay&&fl===q&&o==='Yes'?'Yes, credit':pay&&fl===q&&o==='No'?'No, advance':esc(o)}</button>`).join('')}</div>`
     :`<input data-col="${fl.col}" type="${fl.type==='number'?'number':'text'}" inputmode="${fl.type==='number'?'numeric':'text'}" ${fl.type==='number'?'min="0" placeholder="0"':'maxlength="200"'}>`}</div>`;
   sheet(`<h3 data-u="2">${esc(f.step)}</h3><p class="sub">${esc(f.customer)} · ${esc(orderId)}<br><span data-u="1">${esc(f.how)}</span></p>
-  ${fields.filter(x=>!x.on).map(one).join('')}
-  <div id="needs" style="display:none"><div class="sec" style="margin:4px 0 8px"><h3>If No Stock</h3></div>${fields.filter(x=>x.on).map(one).join('')}<p class="sub">The planned dates move ahead by the lead time.</p></div>
-  <p class="sub" id="payno" style="display:none;color:var(--red)">Payment is not received. This step stays open until you choose Yes.</p>
+  ${paid?`<div style="display:none">${one(q)}</div><p class="sub">Press only when the payment has come. The order then goes to the next step.</p>`:fields.filter(x=>!x.on).map(one).join('')}
+  <div id="needs" style="display:none"><div class="sec" style="margin:4px 0 8px"><h3>If No Stock</h3></div>${fields.filter(x=>x.on).map(one).join('')}<p class="sub">Only the Pack date moves ahead by the lead time. Dispatch stays on the committed date.</p></div>
+  <p class="sub" id="payno" style="display:none;color:var(--red)">The order stops here. When the payment comes, press "Yes, payment received" on this order.</p>
   <button class="btn" id="go">Mark step done</button>`);
   const ans=()=>{ const o=q&&$(`#bsheet .opts[data-col="${q.col}"] .opt.on`); return o?o.dataset.v:''; };
-  const paint=()=>{ const no=ans()==='No'; $('#needs').style.display=no&&fields.some(x=>x.on)?'':'none'; $('#payno').style.display=no&&pay&&code!=='S3'?'':'none'; $('#go').textContent=no&&pay&&code!=='S3'?'Save as No':'Mark step done'; };
+  const paint=()=>{ const no=ans()==='No'; $('#needs').style.display=no&&fields.some(x=>x.on)?'':'none'; $('#payno').style.display=no&&pay?'':'none'; $('#go').textContent=paid?'Payment received':no&&pay?'Save as advance':'Mark step done'; };
   document.querySelectorAll('#bsheet .opts').forEach(g=>g.onclick=e=>{ const b=e.target.closest('.opt'); if(!b) return; g.querySelectorAll('.opt').forEach(x=>x.classList.toggle('on',x===b)); paint(); });
+  if (paid) pick='Yes';
   if (pick&&q) { const o=$(`#bsheet .opts[data-col="${q.col}"] .opt[data-v="${pick}"]`); if (o) o.click(); }
   $('#go').onclick = async ()=>{
     const vals={}, a=ans(), use=fields.filter(x=>!x.on||x.on===a);
     use.forEach(x=>{ if (x.options) { const on=$(`#bsheet .opts[data-col="${x.col}"] .opt.on`); vals[x.col]=on?on.dataset.v:''; } else vals[x.col]=$(`#bsheet input[data-col="${x.col}"]`).value.trim(); });
     const miss=use.find(x=>(x.required||x.on) && !vals[x.col]); if(miss) return toast('Fill: '+miss.label,'err');
     const days=use.find(x=>x.on&&x.type==='number'); if (days && !(+vals[days.col]>=1 && +vals[days.col]<=365 && +vals[days.col]%1===0)) return toast('Lead time must be in days, like 2 or 3','err');
-    const payNo = a==='No' && pay && code!=='S3';
+    const payNo = a==='No' && pay;
     $('#go').disabled=true;
-    try{ S.home=await call('fmsDone',{orderId, stepCode:code, fields:vals, ...(payNo?{payNo}:{})}); S.dash=null; closeSheet(); vib(25); okToast(payNo?'Saved: payment not received':'Step done ✔'); render(); }catch(e){ $('#go').disabled=false; }
+    try{ S.home=await call('fmsDone',{orderId, stepCode:code, fields:vals, ...(payNo?{payNo}:{})}); S.dash=null; closeSheet(); vib(25); okToast(payNo?'Saved as advance: the order waits for payment':'Step done ✔'); render(); }catch(e){ $('#go').disabled=false; }
   };
 }
 
@@ -1735,7 +1744,7 @@ function vOverview(){
   const R=scoreRows(d), sc=teamScore(R), rn={today:'today',week:'this week',lastweek:'last week',month:'this month'}[S.range];
   const kpi=(l,v,sub,go)=>`<button class="kpi" onclick="${go}"><span>${l}</span><b>${v}</b>${sub}</button>`, ok=t=>`<em class="chip green">${t}</em>`, bad=t=>`<em class="chip red">${t}</em>`, amb=t=>`<em class="chip amber">${t}</em>`;
   const need=[
-    ...[...fl].sort((a,b)=>dueAt(a)-dueAt(b)).slice(0,3).map(f=>({k:'f', t:`${f.step} · ${f.customer}`, m:`${timer(f)}<span>${esc(f.doerName||'')}</span>`, go:"S.ordF='';S.fmsList=false;go('fms')"})),
+    ...fl.filter(f=>!payNo(f)&&!stockNo(f)).sort((a,b)=>dueAt(a)-dueAt(b)).slice(0,3).map(f=>({k:'f', t:`${f.step} · ${f.customer}`, m:`${timer(f)}<span>${esc(f.doerName||'')}</span>`, go:"S.ordF='';S.fmsList=false;go('fms')"})),
     ...W.filter(x=>x.late).slice(0,3).map(x=>({k:x.d>=x.c?'d':'c', t:`${x.name} has ${x.late} late`, m:`<span>${[x.c&&x.c+' checklist',x.d&&x.d+' tasks',x.f&&x.f+' FMS'].filter(Boolean).join(' · ')} pending</span>`, go:`personSheet(${x.i})`})),
     ...(todo.length?[{k:'s', t:`${todo.length} stock ${todo.length===1?'entry':'entries'} to approve`, m:`<span>Last: ${esc(todo[0].n)} · ${num(todo[0].q)} ${esc(todo[0].u)}</span>`, go:"S.stkF='todo';go('stock')"}]:[])];
   const feed=feedRows(d), n=S.feedAll?feed.length:6, D=d.did;
@@ -1749,6 +1758,7 @@ function vOverview(){
       ${kpi('TEAM SCORE '+esc(rn.toUpperCase()),sc==null?'–':sc+'%', `<div class="bar"><i style="width:${sc||0}%;background:${scoreCol(sc)}"></i></div>`, "goTeam('score')")}
     </div>
     ${d.work?'':OLD_BACK}
+    ${stopBar(F)}
     <div class="sec"><h3>Needs attention</h3></div>
     ${need.length?need.map(x=>`<button class="item" style="width:100%;text-align:left" onclick="${x.go}"><div class="body"><div class="t">${esc(x.t)}</div><div class="m">${kindChip(x.k)}${x.m}</div></div></button>`).join(''):'<div class="card empty"><b>Nothing is late</b><div>All work is on time.</div></div>'}
     <div class="sec"><h3>O2D FMS: orders at each step</h3><a onclick="S.ordF='';S.fmsList=false;go('fms')">See all</a></div>${pipe(d.fms.steps, F)}
@@ -1770,13 +1780,19 @@ function personSheet(i){
 const stockNo = f => !!f.need && !f.need.past, payNo = f => f.ans==='No';
 function fmsHit(f){
   if ((S.fno==='s' && !stockNo(f)) || (S.fno==='p' && !payNo(f))) return false;
-  const t=[f.orderId,f.customer,f.zone,f.step,f.doerName,(f.need||{}).product,stockNo(f)?'stock no':'',payNo(f)?'payment no':''].join(' ').toLowerCase();
+  const t=[f.orderId,f.customer,f.zone,f.step,f.doerName,(f.need||{}).product,stockNo(f)?'stock no':'',payNo(f)?'payment no advance':''].join(' ').toLowerCase();
   return (S.fq||'').toLowerCase().split(/\s+/).every(w=>t.includes(w));
+}
+/* Orders that are stopped, with the reason: payment not received, or stock not available */
+function stopBar(P){
+  const L=P.filter(f=>payNo(f)||stockNo(f)).sort((a,z)=>payNo(z)-payNo(a)||dueAt(a)-dueAt(z)); if (!L.length) return '';
+  return `<div class="card stop" role="status"><h3>${L.length===1?'1 order is stopped':L.length+' orders are stopped'}</h3>${L.slice(0,S.stopAll?99:4).map(f=>`<button onclick="S.fq='${esc(f.orderId)}';S.fno='';S.ordF='';S.fmsList=true;go('fms')"><b>${esc(f.customer)}</b><small>${esc(f.orderId)}</small>
+    <span class="why">${payNo(f)?'Stopped: payment not received':'Stopped: stock not available'}</span>${payNo(f)?'':needLine(f)}<div class="m">${timer(f)}</div></button>`).join('')}${L.length>4?`<button class="btn sm plain" onclick="S.stopAll=!S.stopAll;render()">${S.stopAll?'Show less':'Show all '+L.length}</button>`:''}</div>`;
 }
 function fmsTools(b){
   const c=(k,l,n)=>`<button class="chip ${n?'red':'green'}${S.fno===k?' on':''}" aria-pressed="${S.fno===k}" onclick="S.fno=S.fno==='${k}'?'':'${k}';render()">${l}: ${n}</button>`;
   return `<div class="field" style="margin-bottom:10px"><input id="fmsq" type="search" placeholder="Search order, customer or product" value="${esc(S.fq||'')}" oninput="S.fq=this.value;fmsPaint()"></div>
-    <div class="kno">${c('s','Stock No',b.pending.filter(stockNo).length)}${c('p','Payment No',b.pending.filter(payNo).length)}${S.fno?`<button class="chip" onclick="S.fno='';render()">Show all</button>`:''}</div>`;
+    <div class="kno">${c('s','Stock No',b.pending.filter(stockNo).length)}${c('p','Payment waiting',b.pending.filter(payNo).length)}${S.fno?`<button class="chip" onclick="S.fno='';render()">Show all</button>`:''}</div>`;
 }
 function fmsPaint(){ const b=(team()||{}).fms, el=$('#fmsb'); if (b&&el) el.innerHTML=!S.fmsList&&!S.ordF?kanban(b):orderList(b); }
 function orderList(b){
@@ -1806,9 +1822,9 @@ function vOrders(){
   const T=fmsSum(d), tabs=fmsTabs(T.p?pct(T.d,T.p):null), f=b.steps.some(s=>s.code===S.ordF)?S.ordF:'';
   const bar=`<div class="range wrap"><button class="${f?'':'on'}" onclick="S.ordF='';render()">All ${b.pending.length}</button>${b.steps.map(s=>`<button class="${f===s.code?'on':''}" onclick="S.ordF='${esc(s.code)}';render()">${esc(s.code)} · ${b.pending.filter(x=>x.stepCode===s.code).length}</button>`).join('')}</div>`;
   const view=`<div class="seg"><button class="${S.fmsList?'':'on'}" onclick="S.fmsList=false;S.ordF='';render()">Board</button><button class="${S.fmsList?'on':''}" onclick="S.fmsList=true;render()">List</button></div>`, sub=`${b.totals.open} open orders · ${b.pending.filter(isLate).length} steps late · ${teamAt(d)}`;
-  if (!S.fmsList && !f) return header('FMS', sub, tabs+view)+`<main class="page" style="padding-top:16px">${fmsScore(d)}${fmsTools(b)}<p class="muted" style="font-size:13px;margin:0 0 10px">Each order is shown once: at the step where it is pending now.</p><div id="fmsb">${kanban(b)}</div></main>`;
+  if (!S.fmsList && !f) return header('FMS', sub, tabs+view)+`<main class="page" style="padding-top:16px">${S.fq||S.fno?'':stopBar(b.pending)}${fmsScore(d)}${fmsTools(b)}<p class="muted" style="font-size:13px;margin:0 0 10px">Each order is shown once: at the step where it is pending now.</p><div id="fmsb">${kanban(b)}</div></main>`;
   return header('FMS', sub, tabs+view+bar)+`<main class="page" style="padding-top:16px">
-    ${f?'':fmsScore(d)}${fmsTools(b)}${f||S.fq||S.fno?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending)}`}
+    ${f||S.fq||S.fno?'':stopBar(b.pending)}${f?'':fmsScore(d)}${fmsTools(b)}${f||S.fq||S.fno?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending)}`}
     <div id="fmsb">${orderList(b)}</div></main>`;
 }
 /* Checklist of every person for one day: planned time, actual time, or not done */
@@ -1947,7 +1963,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v43';                                          // same number as CACHE in sw.js
+const APP_V = 'v44';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
