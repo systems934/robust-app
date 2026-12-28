@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-28c';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-28d';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -21,6 +21,7 @@ function doGet(e) {
   return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n + ' · 5-minute timer: ' + (cache_().get('warm_at') ? 'on' : 'not seen') +
     ' · stock out: ' + (!stk ? 'not set' : stk.error ? 'cannot open its sheet' : stk.items.length + ' materials, ' + stk.admins.length + ' room emails' + (stk.errors.length ? ', ' + stk.errors.length + ' sheet problem' : '')) +
     (expOn_() ? ' · expense: ' + expState_() : '') +
+    ' · office location: ' + (attSettings_().office ? 'set, ' + attSettings_().radius + ' m' : 'not set') +
     ' · notifications: ' + (props_().getProperty('push_pub') ? 'on for ' + pushPhones_() + ' phones, last answer ' + (cache_().get('push_last') || '-') : 'off (run warmUp once)'));
 }
 
@@ -208,7 +209,7 @@ function forget_(key, name) { delete TABLES_[key + '|' + name]; }
 const SNAP_SECONDS = 360;
 let FRESH_ = false, NO_HOME_ = false, QUICK_ = false, EA_ = false;
 const KEEP_SECONDS = 21600;            // an older picture is still kept this long, so nobody has to wait for a sheet
-const SNAP_AGE = { att: 60, del: 60, als: 600, sth: 120, dash: 120, attset: 3600, stk: 60, stl: 20, exp: 60 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
+const SNAP_AGE = { att: 60, del: 60, als: 600, sth: 120, dash: 120, attset: 600, stk: 60, stl: 20, exp: 60 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
 function snapAge_(name) { return (SNAP_AGE[name] || SNAP_SECONDS) * 1000; }
 const MEM_ = {};
 function cache_() { return CacheService.getScriptCache(); }
@@ -543,12 +544,32 @@ function home_(u) {
 }
 
 // ---------------- Attendance ----------------
-function attSettings_() { return snap_('attset', attSettingsRead_); }
+function attSettings_() { const s = snap_('attset', attSettingsRead_); return s.office === undefined ? snap_('attset', attSettingsRead_, true) : s; }
 function attSettingsRead_() {
   const t = tab_('attendance', 'Settings').getDataRange().getValues();
   const s = {}; t.forEach(r => s[str_(r[0])] = r[1]);
-  return { lateAfter: hm_(s.LateAfter) || '10:30', autoOut: hm_(s.AutoCheckoutTime) || '20:00', folder: str_(s.PhotoFolderID) };
+  return { lateAfter: hm_(s.LateAfter) || '10:30', autoOut: hm_(s.AutoCheckoutTime) || '20:00', folder: str_(s.PhotoFolderID),
+    office: latLng_(s.OfficeLocation), radius: Number(s.OfficeRadius) > 0 ? Number(s.OfficeRadius) : 150 };
 }
+/** "28.6388, 77.1290" -> [lat, lng]; anything else -> null (then the place is not checked) */
+function latLng_(x) {
+  const m = str_(x).match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  return m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180 ? [Number(m[1]), Number(m[2])] : null;
+}
+/** Metres from the office (Settings tab: OfficeLocation), or null when it cannot be known */
+function officeFar_(lat, lng) {
+  const o = attSettings_().office; if (!o || str_(lat) === '' || str_(lng) === '' || !isFinite(lat) || !isFinite(lng)) return null;
+  const r = Math.PI / 180, a = Math.pow(Math.sin((lat - o[0]) * r / 2), 2) + Math.cos(o[0] * r) * Math.cos(lat * r) * Math.pow(Math.sin((lng - o[1]) * r / 2), 2);
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+/** Inside OfficeRadius? GPS is never exact, so its own error (at most 100 m) is allowed on top */
+function atOffice_(lat, lng, acc) {
+  const d = officeFar_(lat, lng);
+  return d === null || d - Math.min(100, Math.max(0, Number(acc) || 0)) <= attSettings_().radius;
+}
+const isSunday_ = key => new Date(key + 'T12:00:00Z').getUTCDay() === 0;   // key = yyyy-MM-dd
+/** Does this check IN count as a day in office? Not on Sunday (weekly off), not from outside the office */
+function dayCounts_(key, r, at) { return !isSunday_(key) && atOffice_(r[at.c('Latitude')], r[at.c('Longitude')], r[at.c('Accuracy')]); }
 /** Today's punches. New ones are always at the bottom, so only the last rows are read. */
 function attToday_() {
   return snap_('att', () => {
@@ -600,6 +621,10 @@ function punch_(u, p) {
   const type = sm.state === 'in' ? 'OUT' : 'IN';
   if (p.type && p.type !== type) throw new Error('You are already checked ' + (type === 'IN' ? 'out' : 'in') + '. Refresh and try again.');
   const set = attSettings_();
+  if (type === 'IN' && !atOffice_(p.lat, p.lng, p.acc)) {
+    const d = officeFar_(p.lat, p.lng);
+    throw new Error('You are ' + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km') + ' from the office. Check IN works only at the office.');
+  }
   // Selfie (only when ATTENDANCE_SELFIE is on) -> the same Drive folder the attendance system uses
   let link = '';
   if (p.photo) {
@@ -1423,7 +1448,7 @@ function dashboard_(u, p) {
   const at = table_('attendance', 'Attendance');
   const firstIns = {};
   at.rows.forEach(r => {
-    const d = day_(r[at.c('Date')] || r[at.c('Timestamp')]); if (d < from || d > to || str_(r[at.c('Type')]).toUpperCase() !== 'IN') return;
+    const d = day_(r[at.c('Date')] || r[at.c('Timestamp')]); if (d < from || d > to || str_(r[at.c('Type')]).toUpperCase() !== 'IN' || !dayCounts_(d, r, at)) return;
     const k = str_(r[at.c('Employee ID')]) + '|' + d;
     const tm = r[at.c('Time')] instanceof Date ? hm_(r[at.c('Time')]) : str_(r[at.c('Time')]).slice(0, 5);
     if (!firstIns[k] || tm < firstIns[k].tm) firstIns[k] = { id: str_(r[at.c('Employee ID')]), name: str_(r[at.c('Name')]), tm: tm };
@@ -1431,7 +1456,7 @@ function dashboard_(u, p) {
   Object.keys(firstIns).forEach(k => { const f = firstIns[k]; const m = P(f.id, f.name); m.att.p++; if (f.tm > set.lateAfter) m.att.l++; });
 
   return {
-    days: Object.keys(Object.keys(firstIns).reduce((o, k) => { o[k.split('|').pop()] = 1; return o; }, {})).length,      // working days: at least one person came
+    days: Object.keys(Object.keys(firstIns).reduce((o, k) => { o[k.split('|').pop()] = 1; return o; }, {})).length,      // working days: at least one person came to the office (Sunday is off)
     from: from, to: to, today: t, lateAfter: set.lateAfter,
     attendance: attRows,
     checklist: { due: due, done: done },
@@ -1613,7 +1638,7 @@ function person_(u, p) {
   at.rows.forEach(r => {
     const d = day_(r[at.c('Date')] || r[at.c('Timestamp')]); if (!inn(d)) return;
     const ty = str_(r[at.c('Type')]).toUpperCase(), tm = r[at.c('Time')] instanceof Date ? hm_(r[at.c('Time')]) : str_(r[at.c('Time')]).slice(0, 5);
-    if (ty === 'IN') days[d] = 1;
+    if (ty === 'IN') { if (!dayCounts_(d, r, at)) return; days[d] = 1; }
     if (!ids[str_(r[at.c('Employee ID')])]) return;
     const m = my[d] || (my[d] = { d: d, i: '', o: '' });
     if (ty === 'IN' && (!m.i || tm < m.i)) m.i = tm;

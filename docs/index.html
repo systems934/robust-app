@@ -1048,7 +1048,10 @@ async function punchSheet(photo){
       if (new RegExp('already checked '+punchType,'i').test(x.message||'')) { try { S.home = await call('home', {fresh:true}, true); } catch(e){} closeSheet(); toast('Already saved ✓','ok'); render(); return; }
       // Older backend still asks for a selfie: fall back to the camera once
       if (!photo && /selfie/i.test(x.message||'')) { S.home.config.selfie = true; closeSheet(); setTimeout(()=>punchStart(punchType),300); return; }
-      $('#go').disabled=false; $('#go').textContent='Try again'; } };
+      if (!$('#go')) return;
+      $('#go').disabled=false; $('#go').textContent='Try again';
+      // Too far from the office: say so in the sheet too, and take a new location on the next try
+      if (/from the office/i.test(x.message||'')) { $('#locmsg').innerHTML = '<b style="color:var(--red)">'+esc(x.message)+'</b>'; $('#go').onclick=()=>{ closeSheet(); setTimeout(()=>punchStart(punchType),300); }; } } };
 }
 /* ---------- NOTIFICATIONS ----------
    h.notes comes with the home data (your turn in the FMS). Unread ones stay on Home and on the bell until opened.
@@ -2006,7 +2009,7 @@ function scoreTable(d){
     ${R.map(m=>`<tr class="emp" data-n="${esc(m.name.toLowerCase())}" ${empHit(m.name)?'':'style="display:none"'}><td class="nm">${empBtn(m.name)}</td><td class="ov"><b style="color:${scoreCol(m.score)}">${m.score}%</b></td>${cell(m.sc.chk,m.chk.d+'/'+m.chk.p)}${cell(m.sc.del,m.del.d+'/'+m.del.p)}${cell(m.sc.fms,m.fms.d+'/'+m.fms.p)}${cell(m.sc.att,m.att.p+'/'+m.days+(m.att.l?'<br>'+m.att.l+' late':''))}</tr>`).join('')}
     ${rest.map(n=>`<tr class="emp" data-n="${esc(n.toLowerCase())}" ${empHit(n)?'':'style="display:none"'}><td class="nm">${empBtn(n)}</td>${'<td>–</td>'.repeat(5)}</tr>`).join('')}
     <tr class="tot"><td class="nm">Team</td><td class="ov"><b>${R.length?teamScore(R)+'%':'–'}</b></td>${['chk','del','fms','att'].map(k=>{ const v=avg(k); return `<td><b>${v==null?'–':v+'%'}</b></td>`; }).join('')}</tr></table></div>
-    <p class="demo-note">Score = done out of planned. Attendance = days in office out of working days. Overall = average of the parts a person has.</p>`;
+    <p class="demo-note">Score = done out of planned. Attendance = days in office out of working days (Sunday is off). Overall = average of the parts a person has.</p>`;
 }
 const goTeam = seg => { S.teamSeg=seg; go('team'); };
 /* Late / not late yet, one bar per person. The numbers stand next to the bar. */
@@ -2268,7 +2271,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v53';                                          // same number as CACHE in sw.js
+const APP_V = 'v54';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
