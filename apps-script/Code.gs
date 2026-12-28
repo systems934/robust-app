@@ -551,7 +551,7 @@ function attSettingsRead_() {
   return { lateAfter: hm_(s.LateAfter) || '10:30', autoOut: hm_(s.AutoCheckoutTime) || '20:00', folder: str_(s.PhotoFolderID),
     office: latLng_(s.OfficeLocation), radius: Number(s.OfficeRadius) > 0 ? Number(s.OfficeRadius) : 150 };
 }
-/** "28.6388, 77.1290" -> [lat, lng]; anything else -> null (then the place is not checked) */
+/** "12.3456, 65.4321" -> [lat, lng]; anything else -> null (then the place is not checked) */
 function latLng_(x) {
   const m = str_(x).match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
   return m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180 ? [Number(m[1]), Number(m[2])] : null;
