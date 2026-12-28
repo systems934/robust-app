@@ -13,6 +13,7 @@ Connects to the existing ROBUST sheets: Attendance, Checklist Running, Delegatio
 |---|---|
 | `docs/` | The phone app (PWA), served by GitHub Pages |
 | `apps-script/` | Google Apps Script backend (`Code.gs`, `Config.example.gs`, `appsscript.json`) |
+| `CLAUDE.md` | Project guide: how it works, release steps and rules already decided |
 
 **Works offline:** actions are saved on the phone and sync automatically. See [SETUP.md](SETUP.md#offline).
 

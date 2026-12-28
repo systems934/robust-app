@@ -1,0 +1,42 @@
+# ROBUST Work App: project guide
+
+Company app (PWA) on top of existing Google Sheets: attendance, checklist, tasks (delegation), order FMS, stock, office expense, admin dashboard. Users are on phones; admin also uses a laptop (layout from 1000 px).
+
+**This repository is PUBLIC.** Never commit sheet IDs, emails, staff names, office coordinates, the filled `Config.gs`, real figures, or tests that hold them. `Config.example.gs` shows the settings without values.
+
+## Parts
+| Part | Where | How it goes live |
+|---|---|---|
+| App | `docs/` (`index.html`, `hi.js` = Hindi words, `sw.js`) | Push to `main`; GitHub Pages serves it |
+| Backend | `apps-script/Code.gs` (Google Apps Script web app) | The owner pastes it: Save, Deploy, Manage deployments, edit, **New version**, Deploy |
+| Settings | `Config.gs`, only in the Apps Script project | Changed by the owner |
+
+Push straight to `main`, no pull request. `SETUP.md` has the setup and the features.
+
+## Every release
+1. App change: raise `APP_V` in `docs/index.html` and `CACHE` in `docs/sw.js` to the same number.
+2. Backend change: raise `APP_VERSION` near the top of `Code.gs`, and give the owner the file with the deploy steps. Opening the web app link shows the version that is running.
+3. The app must also work with the previous backend, because it goes live first.
+4. New text in the app needs Hindi in `docs/hi.js` (words map, or a pattern in the list `P`; every pattern line ends with a comma).
+5. Check the diff for private data before the commit.
+
+## How the backend works
+- `doPost` → `api` → `ACTIONS`. `home_` makes everything one person sees; `dashAll_` makes the admin dashboard.
+- Speed: `snap_` keeps saved copies of sheet data (ages in `SNAP_AGE`); after a write use `snapSaved_`. When the shape of the FMS copy changes, raise the number at the end of `sig` in `fmsSnap_`.
+- Work done directly in the sheets or in Data Studio is noticed by comparing row counts and by the 5-minute `warmUp` timer.
+- Offline work is queued on the phone (`QUEUEABLE`, `syncQueue`); `rid` makes sure a repeated send saves only once.
+- With `API_URL` empty the app runs on sample data (the `Demo` part of `index.html`), which is used for screen tests.
+
+## Rules decided by the owner
+- Google Sheets is the store; work done in the app must show in the sheets and Data Studio.
+- Login: email code once per phone, then a 4-digit PIN.
+- Attendance: needs internet and location, no camera. Check IN is refused away from the office. A day counts only if somebody checked IN at the office. **Sunday is the weekly off.** Separate from the checklist's LOG IN / OUT.
+- Stock in / out waits for admin approval; only that writes to the RM / PM / FG master sheets. Stock out above the available stock is never saved.
+- Rupee totals of stock only in Stock Analysis, for this month only.
+- Only admin sees scores. Employees see only tasks given by admin; tasks from the assistant or the sheet are not shown or notified to them. Admin may delete only tasks given by admin.
+- FMS: an order shows only at the step where it is waiting. The next doer is told only after the step before is done. Payment "No" stops the order; stock "No" asks product and lead time. Tapping an order shows every step with planned and actual time.
+- Weekly and monthly work shows with its day, and is reminded on its day.
+- Reminders about 7:00 on working days; each phone can turn notifications off.
+- Expense: chosen people enter, admin only looks; each entry shows who added it.
+- No test rows in the real sheets.
+- Replies to the owner: simple English, short, step by step.

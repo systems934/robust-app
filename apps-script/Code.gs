@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-28f';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-28g';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -997,7 +997,7 @@ function fmsSnap_() {
   if (FMS_LIVE_) return FMS_LIVE_;
   // A new row in "Data" (a step done anywhere) or a new order form: read the FMS tab again, else use the snapshot
   let sig = '';
-  const count = () => { const f = book_('o2d').getSheetByName('Form Responses 1'); sig = tab_('o2d', 'Data').getLastRow() + '/' + (f ? f.getLastRow() : 0) + '/3'; };
+  const count = () => { const f = book_('o2d').getSheetByName('Form Responses 1'); sig = tab_('o2d', 'Data').getLastRow() + '/' + (f ? f.getLastRow() : 0) + '/4'; };
   const build = () => { if (!sig) count(); return fmsRead_(sig); };
   let s = snap_('fms', build);
   if (!sig && !QUICK_ && (FRESH_ || !looked_('fms'))) {
@@ -1038,6 +1038,8 @@ function fmsRead_(sig) {
       const x = { orderId: id, customer: str_(r[m.C.cust]), terms: str_(r[m.C.terms]), zone: str_(r[m.C.zone]),
         cdd: day_(r[m.C.cdd]), mode: str_(r[m.C.mode]), stepCode: s.code, step: s.name, how: s.how,
         doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: m.C.id, _ac: s.actual, _yn: s.ans, _stk: s.stk };
+      // The whole story of the order: every step with its doer, planned and actual time, and the Yes / No answer
+      x.ts = dt_(asDate_(r[m.C.ts]) || ''); x.h = m.steps.map(s => ({ c: s.code, n: s.name, w: s.doerName, p: dt_(asDate_(r[s.planned]) || ''), a: dt_(asDate_(r[s.actual]) || r[s.actual]), y: s.ans ? str_(r[s.ans]) : '' }));
       if (t.no) x.ans = 'No';
       if (r._need && i > si) x.need = i === si + 1 ? r._need : Object.assign({ past: true }, r._need);        // the planned dates in the sheet already have the lead time
       out.push(x);

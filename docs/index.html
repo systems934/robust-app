@@ -301,7 +301,7 @@ details.room[open]>summary{background:#F6E6D6}
 .kh .nm{flex:1;min-width:0;font-weight:700;font-size:14px;line-height:1.25}.kh .nm small{display:block;font-weight:500;font-size:12px;color:var(--muted)}.kh>b{font-size:20px}
 .kl{margin:-2px 0 8px}
 .kc{background:var(--card);border-radius:14px;padding:12px;margin-bottom:8px;border-left:4px solid #A9C9CD;box-shadow:0 1px 2px rgba(80,50,20,.06);overflow-wrap:anywhere}.kc.late{border-left-color:var(--red)}
-.kc>b{display:block;font-size:14.5px}.kc small{color:var(--muted);font-size:12px}.kc .m{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px;font-size:13px;color:var(--muted)}
+.kc{cursor:pointer}.ohd{display:block;width:100%;text-align:left}.ohd .t{display:block}.osee{display:block;font-size:13px;font-weight:600;color:#B23A06;margin-top:6px}.otop{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.otl{max-height:56vh;overflow:auto;-webkit-overflow-scrolling:touch;margin-bottom:12px}.ot{display:flex;gap:12px;padding-bottom:16px;position:relative}.ot:not(:last-child)::before{content:'';position:absolute;left:16px;top:34px;bottom:0;width:2px;background:var(--line)}.ot.dn:not(:last-child)::before{background:#A9B36B}.ot .no{width:34px;height:34px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;background:#EFE7DB;color:#6B6257}.ot.dn .no{background:#5F6B22;color:#fff}.ot.now .no{background:#F45209;color:#fff}.ot .body{flex:1;min-width:0}.ot .t{font-weight:600}.ot small{color:var(--muted);font-size:13px}.ot .m{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.kc>b{display:block;font-size:14.5px}.kc small{color:var(--muted);font-size:12px}.kc .m{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px;font-size:13px;color:var(--muted)}
 .ke{color:var(--muted);font-size:13px;text-align:center;padding:18px 0}
 @media (min-width:1000px){
   .kan{margin:0;padding:2px 0 14px}.kan{gap:10px}.kcol{flex:1 0 172px;max-width:none;padding:10px}
@@ -944,6 +944,8 @@ function header(title, sub, extra){
 }
 
 /* ---------- HOME + ATTENDANCE ---------- */
+/* Sunday is the weekly off: nobody is "no entry" or "late" on it */
+const weekOff = () => new Date(S.home.today+'T12:00').getDay()===0;
 let clockT;
 function tickClock(){ clearInterval(clockT); const f=()=>{ const el=$('#clk'); if(!el) return clearInterval(clockT); const d=new Date();
   el.innerHTML = d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:true}).replace(/\s?(am|pm)/i,(m,p)=>`<small>${p.toUpperCase()}</small>`); }; f(); clockT=setInterval(f,1000); }
@@ -957,7 +959,7 @@ function vHome(){
       <div class="clock" id="clk"></div>
       <div class="datel">${new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'})}</div>
       <button class="punch ${isIn?'out':'in'}" onclick="punchStart('${isIn?'OUT':'IN'}')">${isIn?I.out:(h.config.selfie?I.cam:I.tick)}${isIn?'Check OUT':'Check IN'}</button>
-      ${isIn?'<span class="chip green">In office</span>':a.entries&&a.entries.length?'<span class="chip">Checked out</span>':'<span class="chip">Not checked in</span>'}
+      ${isIn?'<span class="chip green">In office</span>':a.entries&&a.entries.length?'<span class="chip">Checked out</span>':weekOff()?'<span class="chip green">Sunday · Week off</span>':'<span class="chip">Not checked in</span>'}
       <div class="attrow">
         <div><b>${a.firstIn||'--:--'}</b><span>First in</span></div>
         <div><b>${a.lastOut||'--:--'}</b><span>Last out</span></div>
@@ -1825,11 +1827,25 @@ function ynBtns(f){
   if (!payStep(f.stepCode)) return b('Yes','Yes')+b('No','No');
   return f.ans==='No' ? b('Yes','Yes, payment received') : b('Yes','Yes, credit')+b('No','No, advance');
 }
+/* The whole story of one order: when it came, and each step with its planned time, actual time and doer */
+function orderSheet(id){
+  const f=[...((team()||{}).fms||{pending:[]}).pending, ...(S.home.fms||[]), ...((S.board&&S.board.pending)||[])].find(x=>x.orderId===id); if (!f) return;
+  const H=f.h||[], k=H.findIndex(x=>x.c===f.stepCode), nd=H.filter(x=>x.a).length;
+  const row=(cls,no,name,who,m)=>`<div class="ot ${cls}"><span class="no">${no}</span><div class="body"><div class="t"><span data-u="1">${esc(name)}</span></div>${who?`<small>${esc(who)}</small>`:''}<div class="m">${m}</div></div></div>`;
+  const step=(x,i)=>{ const now=i===k, dn=!!x.a&&!now;
+    const m=(dn?plannedDone(x.p,x.a):`${x.p?`<span class="chip">Planned ${esc(niceDate(x.p))}</span>`:''}${now?`<span class="chip amber">Waiting now</span>${timer(f)}`:i<k?'<span class="chip amber">Not filled in the sheet</span>':'<span class="chip">Not started</span>'}`)+
+      (now?ansChip(f):dn&&/^(yes|no)$/i.test(x.y||'')?`<span class="chip${/no/i.test(x.y)?' red':''}">Answer: ${esc(x.y)}</span>`:'');
+    return row(dn?'dn':now?'now':'', dn?'✓':esc(x.c), x.n, x.w, m); };
+  sheet(`<h3>${esc(f.customer)}</h3><p class="sub">${esc(f.orderId)}${f.zone?' · '+esc(f.zone):''}${f.mode?' · '+esc(f.mode):''}</p>
+    <div class="m otop">${f.terms?`<span class="chip">${esc(f.terms)}</span>`:''}${f.cdd?`<span class="chip">Dispatch date ${esc(niceDate(f.cdd))}</span>`:''}${H.length?`<span class="chip green">${nd} of ${H.length} steps done</span>`:''}</div>${needLine(f)}
+    <div class="otl">${f.ts?row('dn','✓','Order received','',`<span class="chip green">${esc(niceDate(f.ts))}</span>`):''}${H.length?H.map(step).join(''):row('now',esc(f.stepCode),f.step,f.doerName,dueChips(f))+'<p class="sub">Other steps will show after the app data is updated.</p>'}</div>
+    <button class="btn plain" onclick="closeSheet()">Close</button>`);
+}
 function fmsItem(f,i,all){
   return `<div class="item" style="animation-delay:${i*30}ms;align-items:flex-start">
     <div class="lead" style="background:${isLate(f)?'#FDE3D6':'#E2EEF0'};color:${isLate(f)?'#C83C0A':'#3F7279'}">${esc(f.stepCode)}</div>
-    <div class="body"><div class="t" data-u="2">${esc(f.step)}</div>
-      <div class="m"><b style="color:var(--ink)">${esc(f.customer)}</b><span>${esc(f.orderId)}</span></div>
+    <div class="body"><button class="ohd" onclick="orderSheet('${esc(f.orderId)}')"><span class="t" data-u="2">${esc(f.step)}</span>
+      <span class="m"><b style="color:var(--ink)">${esc(f.customer)}</b><span>${esc(f.orderId)}</span></span><span class="osee">See all steps</span></button>
       ${needLine(f)}<div class="m">${ansChip(f)}${dueChips(f)}${f.zone?`<span>${esc(f.zone)}</span>`:''}${f.mode?`<span>· ${esc(f.mode)}</span>`:''}${all?`<span>· ${esc(f.doerName)}</span>`:''}</div>
       ${f.how?`<div class="m"><span data-u="1">${esc(f.how)}</span></div>`:''}
       ${!all ? `<div class="acts">${ynQ(f.stepCode)?ynBtns(f):`<button class="btn sm donebtn" onclick="fmsDoneSheet('${esc(f.orderId)}','${esc(f.stepCode)}')">${sm(I.tick,16)} Done</button>`}</div>`:''}
@@ -2086,7 +2102,7 @@ function vOverview(){
   const feed=feedRows(d), n=S.feedAll?feed.length:6, D=d.did;
   return top+`
     <div class="kpis">
-      ${kpi('IN OFFICE NOW',`${inNow}<small> / ${A.length}</small>`, lateIn.length?bad(lateIn.length+' came late'):none.length?amb(none.length+' no entry'):ok('All came'), "goTeam('att')")}
+      ${kpi('IN OFFICE NOW',`${inNow}<small> / ${A.length}</small>`, weekOff()?ok('Week off'):lateIn.length?bad(lateIn.length+' came late'):none.length?amb(none.length+' no entry'):ok('All came'), "goTeam('att')")}
       ${kpi('CHECKLIST TODAY',d.checklist.due?`${cp}%<small> ${d.checklist.done}/${d.checklist.due}</small>`:'–', d.checklist.due?`<div class="bar"><i style="width:${cp}%;background:#F45209"></i></div>`:'<em class="chip">No tasks today</em>', "S.logDay='';S.logP='';goTeam('chk')")}
       ${d.work?kpi('PENDING WORK',all, lateW?bad(lateW+' late'):ok('Nothing late'), "goTeam('work')"):kpi('TASKS OPEN',d.delegation.pending, d.delegation.overdue?bad(d.delegation.overdue+' overdue'):ok('None overdue'), "goTeam('work')")}
       ${kpi('OPEN ORDERS',d.fms.totals.open, fl.length?bad(fl.length+(fl.length===1?' step late':' steps late')):ok('On time'), "S.ordF='';S.fmsList=false;go('fms')")}
@@ -2140,7 +2156,7 @@ function kanban(b){
   const col=s=>{ const L=b.pending.filter(x=>x.stepCode===s.code&&fmsHit(x)).sort((a,z)=>dueAt(a)-dueAt(z)), late=L.filter(isLate).length; if (!L.length && (S.fq||S.fno)) return '';
     return `<section class="kcol"><div class="kh"><span class="no">${esc(s.code)}</span><span class="nm"><span data-u="1">${esc(s.name)}</span><small>${esc(s.doer||(L[0]&&L[0].doerName)||'')}</small></span><b>${L.length}</b></div>
       ${late?`<div class="kl"><span class="chip red">${late} late</span></div>`:''}
-      ${L.map(f=>`<article class="kc${isLate(f)?' late':''}"><b>${esc(f.customer)}</b><small>${esc(f.orderId)}${f.zone?' · '+esc(f.zone):''}</small>${needLine(f)}<div class="m">${ansChip(f)}${timer(f)}</div><small>Planned ${esc(niceDate(f.planned))}</small></article>`).join('')||'<div class="ke">Nothing pending</div>'}</section>`; };
+      ${L.map(f=>`<article class="kc${isLate(f)?' late':''}" role="button" tabindex="0" onclick="orderSheet('${esc(f.orderId)}')" onkeydown="if(event.key==='Enter')this.click()"><b>${esc(f.customer)}</b><small>${esc(f.orderId)}${f.zone?' · '+esc(f.zone):''}</small>${needLine(f)}<div class="m">${ansChip(f)}${timer(f)}</div><small>Planned ${esc(niceDate(f.planned))}</small><span class="osee">See all steps</span></article>`).join('')||'<div class="ke">Nothing pending</div>'}</section>`; };
   return (b.pending.some(fmsHit)||!(S.fq||S.fno)?'':'<div class="card empty" style="margin-bottom:12px"><b>No order found</b></div>')+`<div class="kan" id="kan">${b.steps.map(col).join('')}</div>`;
 }
 /* Score of the FMS: steps done out of steps planned in the chosen period, all people together. Same numbers as the FMS column in Reports */
@@ -2158,7 +2174,7 @@ function vOrders(){
   const T=fmsSum(d), tabs=fmsTabs(T.p?pct(T.d,T.p):null), f=b.steps.some(s=>s.code===S.ordF)?S.ordF:'';
   const bar=`<div class="range wrap"><button class="${f?'':'on'}" onclick="S.ordF='';render()">All ${b.pending.length}</button>${b.steps.map(s=>`<button class="${f===s.code?'on':''}" onclick="S.ordF='${esc(s.code)}';render()">${esc(s.code)} · ${b.pending.filter(x=>x.stepCode===s.code).length}</button>`).join('')}</div>`;
   const view=`<div class="seg"><button class="${S.fmsList?'':'on'}" onclick="S.fmsList=false;S.ordF='';render()">Board</button><button class="${S.fmsList?'on':''}" onclick="S.fmsList=true;render()">List</button></div>`, sub=`${b.totals.open} open orders · ${b.pending.filter(isLate).length} steps late · ${teamAt(d)}`;
-  if (!S.fmsList && !f) return header('FMS', sub, tabs+view)+`<main class="page" style="padding-top:16px">${S.fq||S.fno?'':stopBar(b.pending)}${fmsScore(d)}${fmsTools(b)}<p class="muted" style="font-size:13px;margin:0 0 10px">Each order is shown once: at the step where it is pending now.</p><div id="fmsb">${kanban(b)}</div></main>`;
+  if (!S.fmsList && !f) return header('FMS', sub, tabs+view)+`<main class="page" style="padding-top:16px">${S.fq||S.fno?'':stopBar(b.pending)}${fmsScore(d)}${fmsTools(b)}<p class="muted" style="font-size:13px;margin:0 0 10px">Each order is shown once: at the step where it is pending now. Tap an order to see all its steps.</p><div id="fmsb">${kanban(b)}</div></main>`;
   return header('FMS', sub, tabs+view+bar)+`<main class="page" style="padding-top:16px">
     ${f||S.fq||S.fno?'':stopBar(b.pending)}${f?'':fmsScore(d)}${fmsTools(b)}${f||S.fq||S.fno?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending)}`}
     <div id="fmsb">${orderList(b)}</div></main>`;
@@ -2196,10 +2212,10 @@ function vTeam(){
   if (g==='att') return hdr+`
     <div class="sec"><h3>Attendance today</h3><span class="muted" style="font-size:12.5px">Late after ${esc(d.lateAfter)}</span></div>
     <div class="card" style="padding:12px 14px">
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><span class="chip green">${came} came</span><span class="chip red">${late.length} late</span><span class="chip amber">${auto.length} auto out</span><span class="chip">${none.length} no entry</span></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${weekOff()?'<span class="chip green">Sunday · Week off</span>':`<span class="chip green">${came} came</span><span class="chip red">${late.length} late</span><span class="chip amber">${auto.length} auto out</span><span class="chip">${none.length} no entry</span>`}</div>
       <table class="tbl"><tr><th>Name</th><th>In</th><th>Out</th><th class="n">Hrs</th></tr>
       ${A.map(x=>`<tr style="${x.auto?'background:#F6E6D6':''}"><td>${esc(x.name)}${x.selfie?` <a href="${esc(x.selfie)}" target="_blank" title="Selfie">📷</a>`:''}${x.map?` <a href="${esc(x.map)}" target="_blank" title="Location">📍</a>`:''}</td>
-        <td style="${x.late?'color:var(--red);font-weight:700':''}">${x.inTime||'<span class="muted">—</span>'}${x.late?' <span class="chip red" style="padding:1px 6px">LATE</span>':''}</td>
+        <td style="${x.late&&!weekOff()?'color:var(--red);font-weight:700':''}">${x.inTime||'<span class="muted">—</span>'}${x.late&&!weekOff()?' <span class="chip red" style="padding:1px 6px">LATE</span>':''}</td>
         <td>${x.auto?(x.outTime||'20:00')+' <span class="chip amber" style="padding:1px 6px">AUTO</span>':(x.outTime||(x.status==='In office'?'<span class="chip green" style="padding:1px 6px">IN</span>':'—'))}</td><td class="n">${x.hours||''}</td></tr>`).join('')}</table>
     </div>
   </main>`;
@@ -2231,7 +2247,8 @@ const Demo = (()=>{
   let open=[{o:'ORD-0061',c:'Pet Point',z:'Delhi NCR',m:'Courier',s:'S4',pl:at(0,17,30)},{o:'ORD-0062',c:'Happy Paws',z:'Pune',m:'Transporter',s:'S3',pl:at(-1,15)},{o:'ORD-0063',c:'VetCare Clinic',z:'Delhi NCR',m:'Courier',s:'S1',pl:at(0,13)},{o:'ORD-0060',c:'Bark Avenue',z:'Jaipur',m:'Transporter',s:'S2',pl:at(-1,12),a:'No'},{o:'ORD-0059',c:'Pets & More',z:'Mumbai',m:'Transporter',s:'S4',pl:at(3,12),need:{product:'Puppy Cereal 500 gm',lead:'3'}}];
   const fo=x=>{ const st=steps.find(s=>s[0]===x.s), p=new Date(x.pl.replace(' ','T')), dl=new Date()>p;
     return {orderId:x.o,customer:x.c,zone:x.z,mode:x.m,stepCode:x.s,step:st[1],how:st[3],doerEmail:st[2],doerName:people[st[2]].name,planned:x.pl,delayed:dl,delayHrs:dl?Math.round((new Date()-p)/36e5*10)/10:0}; };
-  const fa=x=>({...fo(x),...(x.a?{ans:x.a}:{}),...(x.need&&x.s==='S4'?{need:x.need}:{})});
+  const hist=x=>{ const k=steps.findIndex(s=>s[0]===x.s); return {ts:at(-6,10,5),h:steps.map((s,i)=>({c:s[0],n:s[1],w:people[s[2]].name,p:i===k?x.pl:at(i<k?i-5:i-k+1,12+i),a:i<k?at(i-5+(i===1?1:0),11+i,20):'',y:i===1||i===2?(i<k?'Yes':x.a||''):''}))}; };
+  const fa=x=>({...fo(x),...hist(x),...(x.a?{ans:x.a}:{}),...(x.need&&x.s==='S4'?{need:x.need}:{})});
   const board=()=>{ const p=open.map(fa); return {steps:steps.map(s=>{const l=p.filter(x=>x.stepCode===s[0]);return{code:s[0],name:s[1],doer:people[s[2]].name,pending:l.length,delayed:l.filter(x=>x.delayed).length}}),pending:p.sort((a,b)=>b.delayHrs-a.delayHrs),totals:{open:open.length,orders:63}}; };
   const hm=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
   const rooms={'yash@robust.demo':['Packing stock']}, mats=[['PM','Pouch 500 gm','','Pcs',1200,'Packing stock'],['PM','Packing Tape','','Roll',45,'Packing stock'],['RM','Rice Flour','RF-01','Kg',45,'RM-1'],['RM','Fish Oil','FO-02','Ltr',8,'RM-2']];
@@ -2305,7 +2322,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v56';                                          // same number as CACHE in sw.js
+const APP_V = 'v58';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
