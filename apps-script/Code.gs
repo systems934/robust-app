@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-28e';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-28f';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -534,6 +534,7 @@ function home_(u) {
     config: cfg,
     attendance: attendanceFor_(u, now),
     checklist: checklistFor_(u, now),
+    week: weekFor_(u),
     delegations: delegationsFor_(u),
     fms: fmsPending_().filter(x => low_(x.doerEmail) === u.email),
     stock: stockInfo_(u),
@@ -694,7 +695,11 @@ function chkRows_(from, to) {
 /** Everyone's tasks for today + unfinished ones of the last days.
  *  Ticks from anywhere (this app, the Data Studio links) are rows in "Consolidated". When it has more rows than
  *  before, its two columns are read again (new rows are not always at the bottom), not the big Master tab. */
-let CHK_LIVE_ = null;
+let CHK_LIVE_ = null, CHK_WEEK_ = [];
+/** Planned time. Weekly work has only a date (00:00): then it is due by the end of that day, not at midnight */
+function chkPlan_(v) { const s = dt_(v); return s.slice(10) === ' 00:00' ? s.slice(0, 10) : s; }
+/** Monday and Sunday of this week, and how far ahead weekly work is read */
+function weekSpan_() { const n = new Date(), k = -((n.getDay() + 6) % 7), f = i => ymd_(new Date(n.getFullYear(), n.getMonth(), n.getDate() + i)); return { mon: f(k), sun: f(k + 6), end: f(k + 13) }; }
 function chkSnap_() {
   if (CHK_LIVE_) return CHK_LIVE_;
   let con = null, n = 0;
@@ -702,23 +707,30 @@ function chkSnap_() {
   const build = () => {
     if (!con) count();
     const key = today_(), from = day_(new Date(Date.now() - (CONFIG.CHECKLIST_PENDING_DAYS || 365) * 864e5)), c = chkHead_().c;
-    return { last: n, rows: chkRows_(from, key).map(r => ({ e: chkEmail_(c, r), id: str_(r[c.id]), t: str_(r[c.task]), f: freqName_(r[c.freq]), p: dt_(r[c.planned]), d: day_(r[c.planned]),
-      a: str_(r[c.actual]) ? hm_(r[c.actual]) || '-' : '', b: str_(r[c.actual]) ? dt_(r[c.actual]) : '' }))
-      .filter(x => x.d === key || !x.a || x.b.slice(0, 10) === key) };
+    const w = weekSpan_(), all = chkRows_(from, w.end).map(r => ({ e: chkEmail_(c, r), id: str_(r[c.id]), t: str_(r[c.task]), f: freqName_(r[c.freq]), p: chkPlan_(r[c.planned]), d: day_(r[c.planned]),
+      a: str_(r[c.actual]) ? hm_(r[c.actual]) || '-' : '', b: str_(r[c.actual]) ? dt_(r[c.actual]) : '' }));
+    return { last: n, rows: all.filter(x => x.d <= key && (x.d === key || !x.a || x.b.slice(0, 10) === key)),
+      week: all.filter(x => x.d >= w.mon && x.f && x.f !== 'Daily') };                  // weekly, monthly... work of this week and the next
   };
   let s = snap_('chk', build);
-  if (!con && (QUICK_ || (!FRESH_ && looked_('chk')))) { CHK_LIVE_ = s.rows; return CHK_LIVE_; }
+  if (!con && (QUICK_ || (!FRESH_ && looked_('chk')))) { CHK_LIVE_ = s.rows; CHK_WEEK_ = s.week || []; return CHK_LIVE_; }
   if (!con) count();
   if (n < s.last) s = snap_('chk', build, true);              // rows were deleted: read again
   if (n > s.last) {
     const done = {};
     con.getRange(1, 1, n, 2).getValues().forEach(r => { const id = str_(r[0]); if (id && !done[id]) done[id] = { a: hm_(r[1]) || '-', b: dt_(r[1]) }; });
-    s.rows.forEach(x => { if (!x.a && done[x.id]) { x.a = done[x.id].a; x.b = done[x.id].b; } });
+    s.rows.concat(s.week || []).forEach(x => { if (!x.a && done[x.id]) { x.a = done[x.id].a; x.b = done[x.id].b; } });
     s.last = n; snapSaved_('chk', true);
   }
   look_('chk');
-  CHK_LIVE_ = s.rows;
+  CHK_LIVE_ = s.rows; CHK_WEEK_ = s.week || [];
   return CHK_LIVE_;
+}
+/** Weekly (monthly...) work of this week and its next dates: a person's own; admin sees everybody's */
+function weekFor_(u) {
+  chkSnap_(); const adm = u.role === 'admin', D = adm ? directory_().byEmail : null;
+  return CHK_WEEK_.filter(x => adm || x.e === u.email).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0).slice(0, 80).map(x => {
+    const o = { id: x.id, t: x.t, f: x.f, d: x.d, done: !!x.a }; if (adm) { const p = D[x.e]; o.n = p ? (p.attName || p.chkName || p.name) : x.e; } return o; });
 }
 function checklistFor_(u, now) {
   const key = day_(now), hideAtt = !!CONFIG.ATTENDANCE_TICKS_CHECKLIST && !!u.attId, out = [];
@@ -744,7 +756,7 @@ function chkFind_(taskId) {
 function markChecklist_(taskId, when) {
   const list = chkSnap_(), id = /^\d+$/.test(str_(taskId)) ? Number(taskId) : str_(taskId);
   tab_('checklist', 'Consolidated').appendRow([id, when]);   // "Actual", "Task Status" and Data Studio follow from this row
-  list.forEach(r => { if (r.id === str_(taskId) && !r.a) { r.a = p2_(when.getHours()) + ':' + p2_(when.getMinutes()); r.b = dt_(when); } });
+  list.concat(CHK_WEEK_).forEach(r => { if (r.id === str_(taskId) && !r.a) { r.a = p2_(when.getHours()) + ':' + p2_(when.getMinutes()); r.b = dt_(when); } });
   snapSaved_('chk', true);                                 
 }
 function tickChecklist_(u, p) {
@@ -1170,10 +1182,17 @@ function noteDay_() {
   fms.forEach(x => { if (x.doerEmail) { const o = of(x.doerEmail); o.f.push(x.orderId + ' ' + x.step); if (x.delayed) o.l++; } });
   Object.keys(who).forEach(e => { if (who[e].delName) del.forEach(x => { if (byAdmin_(x.by) && same_(x.name, who[e].delName)) { const o = of(e); o.d.push(x.task); if (x.due < day) o.dl++; } }); });
   const n = (k, w) => k + ' ' + w + (k === 1 ? '' : 's'), list = l => l.slice(0, 3).map(x => str_(x).replace(/\s+/g, ' ').slice(0, 45)).join(', ') + (l.length > 3 ? ' and ' + (l.length - 3) + ' more' : '');
+  // Weekly work: told on its own day, and once a week what is still to come
+  const wk = {}, w = weekSpan_(), first = p.getProperty('week_note') !== w.mon, dn = d => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(d + 'T12:00:00Z').getUTCDay()]; if (first) p.setProperty('week_note', w.mon);
+  CHK_WEEK_.forEach(x => { if (x.a || !x.e || x.d < day || x.d > w.sun) return; const o = wk[x.e] = wk[x.e] || { t: [], n: [], f: {} }; if (x.d === day) { o.t.push(x.t); o.f[x.f] = 1; } else o.n.push(str_(x.t).replace(/\s+/g, ' ').slice(0, 45) + ' (' + dn(x.d) + ')'); });
   Object.keys(by).forEach(e => { const o = by[e];
     if (o.d.length) note_(e, 'd', n(o.d.length, 'task') + ' from admin still open', (o.dl ? o.dl + ' late. ' : '') + list(o.d));
     if (o.f.length) note_(e, 'f', 'FMS: ' + n(o.f.length, 'step') + ' waiting for you', (o.l ? o.l + ' late. ' : '') + list(o.f));
     if (o.t.length || o.o) note_(e, 'c', o.t.length ? 'Today: ' + n(o.t.length, 'checklist task') : 'Checklist: ' + n(o.o, 'task') + ' pending', [list(o.t), o.o ? 'Pending from earlier days: ' + o.o : ''].filter(String).join('. '));
+  });
+  Object.keys(wk).forEach(e => { const o = wk[e], f = Object.keys(o.f);
+    if (first && o.n.length) note_(e, 'c', 'Coming this week', o.n.slice(0, 4).join(', ') + (o.n.length > 4 ? ' and ' + (o.n.length - 4) + ' more' : ''));
+    if (o.t.length) note_(e, 'c', (f.length === 1 ? f[0] : 'Weekly') + ' work today', list(o.t));
   });
 }
 /** After the sheets were read again: what is new since the last look? The first look only remembers, it tells nobody. */
@@ -1622,7 +1641,7 @@ function person_(u, p) {
   if (!want || !/^\d{4}-\d\d-\d\d$/.test(from) || !/^\d{4}-\d\d-\d\d$/.test(to)) throw new Error('Choose a person and dates');
   const nameOf = e => { const x = D.byEmail[e]; return x ? (x.attName || x.chkName || x.name) : e; }, isMe = n => low_(n) === want, inn = d => !!d && d >= from && d <= to;
   const byDel = {}; Object.keys(D.byEmail).forEach(k => { const n = low_(D.byEmail[k].delName); if (n && !byDel[n]) byDel[n] = k; });
-  const c = chkHead_().c, chk = chkRows_(from, to).filter(r => isMe(nameOf(chkEmail_(c, r)))).map(r => ({ t: str_(r[c.task]), p: dt_(r[c.planned]), a: str_(r[c.actual]) ? dt_(r[c.actual]) : '' }));
+  const c = chkHead_().c, chk = chkRows_(from, to).filter(r => isMe(nameOf(chkEmail_(c, r)))).map(r => ({ t: str_(r[c.task]), p: chkPlan_(r[c.planned]), a: str_(r[c.actual]) ? dt_(r[c.actual]) : '' }));
   const dt = table_('delegation', 'Master'), cOn = dt.c('Completed On');
   const del = dt.rows.filter(r => { const n = str_(r[dt.c('Name')]), e = byDel[low_(n)]; return n && isMe(e ? nameOf(e) : n) && inn(day_(r[dt.c('First Date')])); }).map(r => {
     const done = low_(r[dt.c('Status')]) === 'completed', on = cOn >= 0 ? asDate_(r[cOn]) : null;

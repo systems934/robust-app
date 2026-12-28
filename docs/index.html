@@ -292,7 +292,7 @@ details.room[open]>summary{background:#F6E6D6}
 .exp .lrange{margin-bottom:12px}.emon td,.emon th{padding-left:2px;padding-right:2px;font-size:13.5px}.emon tr[onclick]{cursor:pointer}.emon tr.on td{background:#FBF1E4}.emon .tt td{font-weight:700;border-top:2px solid var(--ink)}.exp .vr>b.va{font-weight:600;text-align:right}.exp .ecat small .neg,.exp .ecat small .pos{white-space:nowrap}.exp .bal{padding:16px;margin-bottom:14px}.exp .bal>span{font-size:13px;color:var(--muted);display:block}.exp .bal>b{font-size:32px;line-height:1.25;font-variant-numeric:tabular-nums}.exp .neg{color:var(--red)}.exp .pos{color:var(--green)}.exp .sm3{font-size:13px}.exp .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.exp .two .btn{margin:0;padding-left:8px;padding-right:8px}
 .exp .stot h3{font-size:16px;margin-bottom:10px}.exp .st2+.vr{margin-top:12px}.exp .st b{font-size:20px}.exp .sec{display:flex;align-items:center;justify-content:space-between;scroll-margin-top:12px}.exp .sec .chip{border:0;padding:8px 12px;font-size:13px}
 .ecat{display:block;width:100%;text-align:left;padding:10px 0;border-top:1px solid var(--line)}.ecat>div{display:flex;justify-content:space-between;gap:10px;font-size:14px}.ecat>i{display:block;height:6px;border-radius:4px;background:var(--line);margin:7px 0 5px}.ecat>i>u{display:block;height:6px;border-radius:4px;background:var(--accent)}.ecat small{font-size:12.5px;color:var(--muted)}.ecat.on>div span{font-weight:700}.ecat.on>i>u{background:var(--ink)}
-.eby{font-size:13px;margin-top:2px}.eby b{font-weight:600}.ewho{margin-bottom:12px}.ewho>span{display:block;font-size:13px;color:var(--muted);margin:0 2px 6px}.exp .ewho .lrange{margin:0}.etot{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 14px;margin:10px 0 0}.etot span,.etot small{display:block;font-size:12.5px;color:var(--muted)}.etot b{font-size:18px}.btn.stop{opacity:.5}.eday{font-size:13px;font-weight:600;color:var(--muted);margin:14px 2px 6px}.elist{padding:2px 14px;margin:0}.erow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.erow:first-child{border-top:0}.erow .n{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.erow .chip{display:inline-block;margin-top:6px}.erow>div:first-child{min-width:0;overflow-wrap:anywhere}
+.eby{font-size:13px;margin-top:2px}.eby b{font-weight:600}.ewho{margin-bottom:12px}.ewho>span{display:block;font-size:13px;color:var(--muted);margin:0 2px 6px}.exp .ewho .lrange{margin:0}.etot{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 14px;margin:10px 0 0}.etot span,.etot small{display:block;font-size:12.5px;color:var(--muted)}.etot b{font-size:18px}.btn.stop{opacity:.5}.wkc{padding:4px 14px}.wk{display:flex;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}.wk:first-child{border-top:0}.wk .body{flex:1;min-width:0}.wk .t{font-weight:600}.wk .m{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;margin-top:4px}.wd{width:44px;text-align:center;border-radius:12px;background:#F6EFE6;padding:6px 0;flex:none}.wd b{display:block;font-size:13px}.wd small{font-size:13px;color:var(--muted)}.wk.now .wd{background:#F45209;color:#fff}.wk.now .wd small{color:#fff}.wk.ok .t{color:var(--muted);font-weight:500}.eday{font-size:13px;font-weight:600;color:var(--muted);margin:14px 2px 6px}.elist{padding:2px 14px;margin:0}.erow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.erow:first-child{border-top:0}.erow .n{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.erow .chip{display:inline-block;margin-top:6px}.erow>div:first-child{min-width:0;overflow-wrap:anywhere}
 .iob{display:flex;gap:6px}.inb{background:#EEEEDA;color:#4F5A1C}
 .kno{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.kno .chip{font-size:13px;padding:6px 14px;min-height:40px;border:0}.kno .chip.on{background:var(--red);color:#fff}
 .kan{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;margin:0 -16px;padding:2px 16px 14px;scroll-padding:16px;align-items:flex-start}
@@ -969,7 +969,7 @@ function vHome(){
     ...overdueDel.map(d=>({t:d.task, m:dueChips(d)+byChip(d.by), go:'tasks', c:['#FDE3D6','#C83C0A'], l:'!'})),
     ...h.delegations.filter(d=>!d.overdue).slice(0,3).map(d=>({t:d.task, m:dueChips(d)+byChip(d.by), go:'tasks', c:['#F6E6D6','#8F5A2C'], l:'Task'})),
     ...h.fms.slice(0,3).map(f=>({t:`${f.step} · ${f.customer}`, m:`${dueChips(f)}<span>${esc(f.orderId)}</span>`, go:'fms', c:['#E2EEF0','#3F7279'], l:'FMS'})),
-    ...h.checklist.filter(c=>!c.done).slice(0,4).map(c=>({t:c.task, m:dueChips(c), go:'checklist', c:['#EEEEDA','#5F6B22'], l:'✓'}))
+    ...h.checklist.filter(c=>!c.done).sort((a,b)=>(special(b)&&b.day===h.today)-(special(a)&&a.day===h.today)).slice(0,4).map(c=>({t:c.task, m:(special(c)?`<span class="chip amber">${esc(c.freq)}</span>`:'')+dueChips(c), go:'checklist', c:['#EEEEDA','#5F6B22'], l:'✓'}))
   ];
   return `
   <header class="hdr"><div class="row">
@@ -988,7 +988,7 @@ function vHome(){
       <button class="stat" onclick="go('fms')"><div class="ico" style="background:#E2EEF0;color:#3F7279">${I.flow}</div><b>${h.fms.length}</b><span>FMS steps</span></button>
       <button class="stat" onclick="go('tasks')"><div class="ico" style="background:#F6E6D6;color:#8F5A2C">${I.task}</div><b>${openCount()}</b><span>All Tasks</span></button>
     </div>
-    ${eaCard()}${stockCard()}${expCard()}
+    ${eaCard()}${stockCard()}${expCard()}${weekCard()}
     <div class="sec"><h3>Up next</h3></div>
     ${next.length ? next.slice(0,6).map((n,i)=>`<button class="item" style="width:100%;text-align:left;animation-delay:${i*40}ms" onclick="go('${n.go}')"><div class="lead" style="background:${n.c[0]};color:${n.c[1]}">${n.l}</div><div class="body"><div class="t" data-u="2">${esc(n.t)}</div><div class="m">${n.m}</div></div></button>`).join('')
       : `<div class="card empty"><div class="big">🎉</div><b>All clear!</b><div>Nothing pending for you right now.</div></div>`}
@@ -1150,16 +1150,30 @@ function profileSheet(){
 }
 
 /* ---------- CHECKLIST ---------- */
+/* Weekly (monthly...) work of this week: on which day, done or not, and the next date */
+const special = x => !!x.freq && x.freq!=='Daily';
+function weekRows(){
+  const h=S.home, t=h.today, d=new Date(t+'T12:00'); d.setDate(d.getDate()+(7-(d.getDay()||7))); const sun=ymd(d), W=h.week||[];
+  return W.filter(x=>x.d<=sun).map(x=>{ const c=(h.checklist||[]).find(y=>y.id===x.id), nx=W.find(y=>y.d>x.d&&y.t===x.t&&y.n===x.n); return {...x, done:x.done||!!(c&&c.done), next:nx?nx.d:''}; });
+}
+function weekCard(){
+  const L=weekRows(), t=S.home.today; if (!L.length) return '';
+  const days=d=>Math.round((new Date(d+'T12:00')-new Date(t+'T12:00'))/864e5), wd=d=>new Date(d+'T12:00').toLocaleDateString('en-GB',{weekday:'short'});
+  const st=x=>{ const n=days(x.d); return x.done?'<span class="chip green">Done</span>':n<0?'<span class="chip red">Late</span>':n===0?'<span class="chip amber">Today</span>':`<span class="chip">${n===1?'Tomorrow':'In '+n+' days'}</span>`; };
+  return `<div class="sec"><h3>This week's work</h3><span class="muted" style="font-size:13px"><span>${L.filter(x=>x.done).length} of ${L.length} done</span></span></div>
+    <div class="card wkc">${L.map(x=>`<div class="wk${x.d===t&&!x.done?' now':''}${x.done?' ok':''}"><div class="wd"><b>${wd(x.d)}</b><small>${+x.d.slice(8)}</small></div><div class="body"><div class="t" data-u="2">${esc(x.t)}</div>
+      <div class="m">${st(x)}<span class="chip">${esc(x.f)}</span>${x.n?`<b>${esc(x.n)}</b>`:''}${x.done&&x.next?`<span class="muted">Next: ${wd(x.next)}, ${esc(niceDate(x.next))}</span>`:''}</div></div></div>`).join('')}</div>`;
+}
 function chkItem(x,i){
   return `<div class="item ${x.done?'done':''}" style="animation-delay:${Math.min(i,12)*25}ms">
-      <div class="body"><div class="t" data-u="2">${esc(x.task)}</div><div class="m"><span class="chip">${esc(x.freq)}</span>${x.auto?'<span class="chip">Auto by Check IN/OUT</span>':''}
+      <div class="body"><div class="t" data-u="2">${esc(x.task)}</div><div class="m"><span class="chip${special(x)&&!x.done?' amber':''}">${esc(x.freq)}</span>${x.auto?'<span class="chip">Auto by Check IN/OUT</span>':''}
       ${x.done?plannedDone(x.planned||x.day, x.doneOn||(S.home.today+(x.doneAt?' '+x.doneAt:''))):dueChips(x)}
       ${x.pending?`<span class="chip amber">${S.offline?'Waiting to sync':'Saving…'}</span>`:''}</div></div>
       ${x.done?`<div class="chk on">${I.tick}</div>`:x.auto?'':`<button class="btn sm donebtn" onclick="tickSheet('${esc(x.id)}')" aria-label="Done: ${esc(x.task)}">${sm(I.tick,16)} Done</button>`}</div>`;
 }
 function vChecklist(){
   const c=S.home.checklist, today=c.filter(x=>x.day===S.home.today), done=today.filter(x=>x.done).length, p=pct(done,today.length);
-  const pend=c.filter(x=>x.overdue), oldDone=c.filter(x=>x.done && x.day<S.home.today), list=[...today].sort((a,b)=>a.done-b.done);
+  const pend=c.filter(x=>x.overdue), oldDone=c.filter(x=>x.done && x.day<S.home.today), list=[...today].sort((a,b)=>a.done-b.done||special(b)-special(a));
   const rp = findRep(/checklist/i);
   const seg = rp ? `<div class="seg" style="margin-top:12px"><button class="${S.chkSeg!=='report'?'on':''}" onclick="S.chkSeg='tasks';render()">My tasks${c.some(x=>!x.done)?` (${c.filter(x=>!x.done).length})`:''}</button><button class="${S.chkSeg==='report'?'on':''}" onclick="S.chkSeg='report';render()">Report</button></div>` : '';
   const hd = header('Checklist', `${done} of ${today.length} done today${pend.length?' · '+pend.length+' pending from before':''}`, `<div class="pbar"><i style="width:${p}%"></i></div>` + seg);
@@ -1169,6 +1183,7 @@ function vChecklist(){
     ${pend.length?`<div class="sec" style="margin-top:4px"><h3 style="color:var(--red)">Pending</h3><span class="muted" style="font-size:13px">${pend.length} from before today</span></div>${pend.map(chkItem).join('')}<div class="sec"><h3>Today</h3></div>`:''}
     ${list.length ? list.map(chkItem).join('') : `<div class="card empty"><div class="big">📋</div><b>No checklist today</b><div>Nothing is planned for you today.</div></div>`}
     ${oldDone.length?`<div class="sec"><h3>Older tasks done today</h3></div>${oldDone.map(chkItem).join('')}`:''}
+    ${weekCard()}
   </main>`;
 }
 function tickSheet(id){
@@ -2079,7 +2094,7 @@ function vOverview(){
       ${kpi('TEAM SCORE '+esc(rn.toUpperCase()),sc==null?'–':sc+'%', `<div class="bar"><i style="width:${sc||0}%;background:${scoreCol(sc)}"></i></div>`, "goTeam('score')")}
     </div>
     ${d.work?'':OLD_BACK}
-    ${stopBar(F)}${expCard()}
+    ${stopBar(F)}${expCard()}${weekCard()}
     <div class="sec"><h3>Needs attention</h3></div>
     ${need.length?need.map(x=>`<button class="item" style="width:100%;text-align:left" onclick="${x.go}"><div class="body"><div class="t">${esc(x.t)}</div><div class="m">${kindChip(x.k)}${x.m}</div></div></button>`).join(''):'<div class="card empty"><b>Nothing is late</b><div>All work is on time.</div></div>'}
     <div class="sec"><h3>O2D FMS: orders at each step</h3><a onclick="S.ordF='';S.fmsList=false;go('fms')">See all</a></div>${pipe(d.fms.steps, F)}
@@ -2229,6 +2244,7 @@ const Demo = (()=>{
   const home=u=>({user:u,today:t,expense:/^(preeti|ritika)@/.test(u.email)?{edit:true}:u.role==='admin'?{edit:false}:null,notes:[...(nts[u.email]||[])],stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'If Credit then Yes',options:['Yes','No'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead Time To Prepare Stock (days)',type:'number',on:'No'},{col:'G',label:'Product Name',on:'No'}]}},
     attendance:Object.assign({linked:true,state:'out',entries:[],firstIn:'',lastOut:'',hours:0},att[u.email]||{}),
     checklist:chk.filter(c=>c.email===u.email&&(c.day===t||!c.done||(c.doneOn||'').slice(0,10)===t)).map(c=>({...c,overdue:!c.done&&c.day<t})),
+    week:u.email==='yash@robust.demo'||u.role==='admin'?[['w1','Clean the packing machine',-1,true],['w2','Clean the company car',1,false],['w1b','Clean the packing machine',6,false]].map(x=>({id:x[0],t:x[1],f:'Weekly',d:at(x[2],0).slice(0,10),done:x[3],...(u.role==='admin'?{n:'Yash'}:{})})):[],
     delegations:dels.filter(d=>d.name===u.delName&&d.status!=='Completed').map(d=>({...d,overdue:d.due<t})),
     fms:open.map(fa).filter(f=>f.doerEmail===u.email), people:['Owner','Yash','Preeti ','Sonu','Abul ']});
   return { api(action,p,a){
@@ -2289,7 +2305,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v55';                                          // same number as CACHE in sw.js
+const APP_V = 'v56';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
