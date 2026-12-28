@@ -30,7 +30,8 @@ Push straight to `main`, no pull request. `SETUP.md` has the setup and the featu
 ## Rules decided by the owner
 - Google Sheets is the store; work done in the app must show in the sheets and Data Studio.
 - Login: email code once per phone, then a 4-digit PIN.
-- Attendance: needs internet and location, no camera. Check IN is refused away from the office. A day counts only if somebody checked IN at the office. **Sunday is the weekly off.** Separate from the checklist's LOG IN / OUT.
+- Attendance: needs internet and location, no camera. Check IN is refused away from the office. A day counts only if somebody checked IN at the office. **Sunday is the weekly off.** Separate from the checklist's LOG IN / OUT. An admin whose email is in the Employees tab also gets Check IN / OUT on the overview.
+- Customer issue: **only admin** marks an order (last step only, reason needed) or removes the mark; the dispatch person gets a message. Saved in the O2D tab "Customer Issue" (Status "Removed" = counted again). Such an order is not late, not in OTD % and not in scores. The app's OTD % uses the same rule as the tab "OTD Report".
 - Stock in / out waits for admin approval; only that writes to the RM / PM / FG master sheets. Stock out above the available stock is never saved.
 - Rupee totals of stock only in Stock Analysis, for this month only.
 - Only admin sees scores. Employees see only tasks given by admin; tasks from the assistant or the sheet are not shown or notified to them. Admin may delete only tasks given by admin.

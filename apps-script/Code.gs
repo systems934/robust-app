@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-28g';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-28h';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -40,7 +40,7 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
-const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockIn', 'stockCancel', 'stockMaster', 'stockApprove', 'expAdd',
+const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'custIssue', 'stockOut', 'stockIn', 'stockCancel', 'stockMaster', 'stockApprove', 'expAdd',
   'eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
 const ADMIN_ACTIONS = ['dashboard', 'person', 'fmsBoard', 'stockMaster', 'stockApprove'];  // the Data Studio report itself is for everyone
 
@@ -79,7 +79,7 @@ function api(action, payload, auth) {
 
 /** Several saves from one phone in one go (quick taps, or work done offline). Each answers on its own. */
 const EA_WRITES = ['eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
-const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockIn', 'expAdd'].concat(EA_WRITES);
+const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'custIssue', 'stockOut', 'stockIn', 'expAdd'].concat(EA_WRITES);
 /** Delegation tasks: the EA gives, changes and completes them. Admin can look, give a task and delete one that admin gave. An employee sees and completes only the tasks that admin gave. */
 const EA_ACTIONS = EA_WRITES.concat(['doneDelegation', 'reviseDelegation', 'addDelegation']);
 function eaMay_(user, action) {
@@ -118,6 +118,7 @@ const ACTIONS = {
   addDelegation: addDelegation_,
   eaTasks: eaTasks_, eaWork: eaWork_, eaAdd: eaAdd_, eaRevise: eaRevise_, eaDoer: eaDoer_, eaRemark: eaRemark_, eaDone: eaDone_, eaDelete: eaDelete_, eaRestore: eaRestore_,
   fmsDone: fmsDone_,
+  custIssue: custIssue_,
   stock: (u, p) => { FRESH_ = !!p.fresh; return stock_(u); },
   stockFind: stockFind2_,
   exp: (u, p) => { FRESH_ = !!p.fresh; return exp_(u); },
@@ -525,7 +526,7 @@ function home_(u) {
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
   // The company's own attendance page: a different one for admin and staff (empty = no button)
   const pages = CONFIG.ATTENDANCE_PAGES || {}, attUrl = str_(u.role === 'admin' ? pages.admin : pages.staff);
-  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: stepFields_(), pushKey: props_().getProperty('push_pub') || '' };
+  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: stepFields_(), ci: 1, pushKey: props_().getProperty('push_pub') || '' };
   // New email: ask the name first
   if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
@@ -988,8 +989,44 @@ function fmsModel_() {
   const all = end ? sh.getRange(7, 1, end, w).getValues() : [];
   all.forEach((r, i) => { r._row = i + 7; });
   const orders = all.filter(r => str_(r[C.id]));
+  const ci = custIssues_(); orders.forEach(r => { r._ci = ci[str_(r[C.id]).toUpperCase()] || null; });
   TABLES_._fms = { steps: steps, orders: orders, C: C };
   return TABLES_._fms;
+}
+/** Orders where the customer asked to stop the dispatch: tab "Customer Issue" of the FMS sheet. They are not counted in OTD %.
+ *  An Order ID typed there by hand counts too; Status "Removed" = counted in OTD again. */
+const CI_TAB_ = 'Customer Issue', CI_HEAD_ = ['Order ID', 'Customer', 'Reason', 'Marked By', 'Marked On', 'Promised Date', 'Status'];
+function custTab_(create) {
+  const b = book_('o2d'); let s = b.getSheetByName(CI_TAB_);
+  if (!s && create) { s = b.insertSheet(CI_TAB_); s.getRange(1, 1, 1, 7).setValues([CI_HEAD_]).setFontWeight('bold'); s.setFrozenRows(1); }
+  return s;
+}
+function custIssues_() {
+  const s = custTab_(false), n = s ? s.getLastRow() - 1 : 0, o = {}; if (n < 1) return o;
+  s.getRange(2, 1, n, 7).getValues().forEach(r => { const id = str_(r[0]).toUpperCase(); if (id && low_(r[6]) !== 'removed') o[id] = { r: str_(r[2]), by: str_(r[3]), at: dt_(asDate_(r[4]) || '') }; });
+  return o;
+}
+/** Only admin marks an order as customer issue, or takes the mark off; the doer of the dispatch is told */
+function custIssue_(u, p) {
+  const id = str_(p.orderId), s = fmsSnap_(), x = s.open.find(z => z.orderId === id);
+  const tell = (t, b) => { try { if (x.doerEmail && x.doerEmail !== u.email) note_(x.doerEmail, 'f', t, b); } catch (e) { Logger.log('note: ' + e.message); } };
+  if (u.role !== 'admin') throw new Error('Only admin can mark a customer issue');
+  if (p.undo) {
+    const sh = custTab_(false), n = sh ? sh.getLastRow() - 1 : 0; let k = 0;
+    if (n > 0) sh.getRange(2, 1, n, 7).getValues().forEach((r, i) => { if (same_(r[0], id) && low_(r[6]) !== 'removed') { sh.getRange(i + 2, 7).setValue('Removed'); k++; } });
+    if (!k) throw new Error('Already removed');
+    if (x) { delete x.ci; tell('Dispatch again: ' + x.customer, id + ' is no longer on hold for the customer. Now you have to do: ' + x.step + '.'); }
+  } else {
+    if (!x || !x.ds) throw new Error('Customer issue can be marked only when the order is at dispatch');
+    if (x.ci || custIssues_()[id.toUpperCase()]) throw new Error('Already marked as customer issue');
+    const why = text_(p.reason, 200), at = when_(p), by = giver_(u); if (!why) throw new Error('Write the reason');
+    custTab_(true).appendRow([id, text_(x.customer, 120), why, text_(by, 60), at, asDate_(x.cdd + ' 00:00') || x.cdd, 'Customer issue']);
+    x.ci = { r: why, by: by, at: dt_(at) };
+    tell('Do not dispatch now: ' + x.customer, id + ' is on hold for the customer. Reason: ' + why);
+  }
+  (s.otd || []).forEach(o => { if (o.i === id) { if (p.undo) delete o.x; else o.x = x.ci; } });
+  snapSaved_('fms', true);
+  return home_(u);
 }
 /** Every open step of every order */
 let FMS_LIVE_ = null;
@@ -997,7 +1034,7 @@ function fmsSnap_() {
   if (FMS_LIVE_) return FMS_LIVE_;
   // A new row in "Data" (a step done anywhere) or a new order form: read the FMS tab again, else use the snapshot
   let sig = '';
-  const count = () => { const f = book_('o2d').getSheetByName('Form Responses 1'); sig = tab_('o2d', 'Data').getLastRow() + '/' + (f ? f.getLastRow() : 0) + '/4'; };
+  const count = () => { const f = book_('o2d').getSheetByName('Form Responses 1'); sig = tab_('o2d', 'Data').getLastRow() + '/' + (f ? f.getLastRow() : 0) + '/' + (custTab_(false) ? custTab_(false).getLastRow() : 0) + '/5'; };
   const build = () => { if (!sig) count(); return fmsRead_(sig); };
   let s = snap_('fms', build);
   if (!sig && !QUICK_ && (FRESH_ || !looked_('fms'))) {
@@ -1040,18 +1077,20 @@ function fmsRead_(sig) {
         doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: m.C.id, _ac: s.actual, _yn: s.ans, _stk: s.stk };
       // The whole story of the order: every step with its doer, planned and actual time, and the Yes / No answer
       x.ts = dt_(asDate_(r[m.C.ts]) || ''); x.h = m.steps.map(s => ({ c: s.code, n: s.name, w: s.doerName, p: dt_(asDate_(r[s.planned]) || ''), a: dt_(asDate_(r[s.actual]) || r[s.actual]), y: s.ans ? str_(r[s.ans]) : '' }));
+      if (i === m.steps.length - 1) { x.ds = 1; if (r._ci) x.ci = r._ci; }                  // at dispatch
       if (t.no) x.ans = 'No';
       if (r._need && i > si) x.need = i === si + 1 ? r._need : Object.assign({ past: true }, r._need);        // the planned dates in the sheet already have the lead time
       out.push(x);
     });
     out.sort((a, b) => a.planned < b.planned ? -1 : 1);
     FMS_NEW_ = { steps: m.steps, orders: m.orders.map(r => { const t = turn_(r, m.steps); return { id: str_(r[m.C.id]), cust: str_(r[m.C.cust]), t: t, need: t.last === si ? r._need : null }; }) };
-    return { sig: sig, steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: s.doerName, doerEmail: s.doerEmail, planned: s.planned, actual: s.actual, stk: s.stk })), orders: m.orders.length, open: out };
+    return { sig: sig, steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: s.doerName, doerEmail: s.doerEmail, planned: s.planned, actual: s.actual, stk: s.stk })), orders: m.orders.length, open: out,
+      otd: m.orders.map(r => { const o = { i: str_(r[m.C.id]), c: str_(r[m.C.cust]), d: day_(r[m.C.cdd]), a: day_(r[m.steps[m.steps.length - 1].actual]) }; if (r._ci) o.x = r._ci; return o; }).filter(o => o.d) };
 }
 function fmsPending_() {
   const now = Date.now();
   return fmsSnap_().open.map(x => {
-    const o = {}, late = now > x._pl;
+    const o = {}, late = now > x._pl && !x.ci;
     Object.keys(x).forEach(k => { if (k[0] !== '_') o[k] = x[k]; });
     o.delayed = late; o.delayHrs = late ? Math.round((now - x._pl) / 36e5 * 10) / 10 : 0;
     return o;
@@ -1109,7 +1148,8 @@ function fmsBoard_() {
       return { code: s.code, name: s.name, doer: s.doerName, pending: l.length, delayed: l.filter(x => x.delayed).length };
     }),
     pending: pending.slice().sort((a, b) => b.delayHrs - a.delayHrs),
-    totals: { open: Object.keys(open).length, orders: m.orders }
+    totals: { open: Object.keys(open).length, orders: m.orders },
+    otd: m.otd || [], target: Number(CONFIG.OTD_TARGET) || 90
   };
 }
 
@@ -1181,7 +1221,7 @@ function noteDay_() {
   p.setProperty('day_note', day);
   const by = {}, of = e => by[e] = by[e] || { t: [], o: 0, f: [], l: 0, d: [], dl: 0 }, who = directory_().byEmail;
   chk.forEach(x => { if (x.a || !x.e) return; if (x.d === day) of(x.e).t.push(x.t); else if (!isAttTask_(x.t) || !CONFIG.ATTENDANCE_TICKS_CHECKLIST || !(who[x.e] || {}).attId) of(x.e).o++; });
-  fms.forEach(x => { if (x.doerEmail) { const o = of(x.doerEmail); o.f.push(x.orderId + ' ' + x.step); if (x.delayed) o.l++; } });
+  fms.forEach(x => { if (x.doerEmail && !x.ci) { const o = of(x.doerEmail); o.f.push(x.orderId + ' ' + x.step); if (x.delayed) o.l++; } });
   Object.keys(who).forEach(e => { if (who[e].delName) del.forEach(x => { if (byAdmin_(x.by) && same_(x.name, who[e].delName)) { const o = of(e); o.d.push(x.task); if (x.due < day) o.dl++; } }); });
   const n = (k, w) => k + ' ' + w + (k === 1 ? '' : 's'), list = l => l.slice(0, 3).map(x => str_(x).replace(/\s+/g, ' ').slice(0, 45)).join(', ') + (l.length > 3 ? ' and ' + (l.length - 3) + ' more' : '');
   // Weekly work: told on its own day, and once a week what is still to come
@@ -1376,7 +1416,7 @@ function workPeople_() {
   const add = (name, item) => { const n = str_(name) || 'No name', k = low_(n); (people[k] || (people[k] = { name: n, items: [] })).items.push(item); };
   chkSnap_().forEach(x => { if (!x.a) add(nameOf(x.e), { k: 'c', t: x.t, p: x.p || x.d }); });
   delOpen_().forEach(x => add(delName(x.name), { k: 'd', t: x.task.slice(0, 200), p: x.due }));
-  fmsPending_().forEach(x => add(x.doerEmail && D.byEmail[x.doerEmail] ? nameOf(x.doerEmail) : x.doerName, { k: 'f', t: x.step, s: x.customer + ' · ' + x.orderId, p: x.planned }));
+  fmsPending_().filter(x => !x.ci).forEach(x => add(x.doerEmail && D.byEmail[x.doerEmail] ? nameOf(x.doerEmail) : x.doerName, { k: 'f', t: x.step, s: x.customer + ' · ' + x.orderId, p: x.planned }));
   return people;
 }
 function overview_() {
@@ -1461,7 +1501,7 @@ function dashboard_(u, p) {
   });
   const fm = fmsModel_();
   fm.orders.forEach(r => fm.steps.forEach(s => {
-    const pl = asDate_(r[s.planned]); if (!pl || !s.doerEmail) return;
+    const pl = asDate_(r[s.planned]); if (!pl || !s.doerEmail || (r._ci && s === fm.steps[fm.steps.length - 1])) return;      // customer issue: the dispatch is not counted
     const pd = day_(pl); if (pd < from || pd > to) return;
     const m = P(keyOfEmail(s.doerEmail), nameOfEmail(s.doerEmail)); m.fms.p++;
     const ac = asDate_(r[s.actual]); if (ac) { m.fms.d++; if (ac <= pl) m.fms.ot++; }
@@ -1651,7 +1691,7 @@ function person_(u, p) {
   });
   const fm = fmsModel_(), fms = [];
   fm.orders.forEach(r => fm.steps.forEach(s => {
-    const pl = asDate_(r[s.planned]); if (!pl || !s.doerEmail || !inn(day_(pl)) || !isMe(nameOf(s.doerEmail))) return;
+    const pl = asDate_(r[s.planned]); if (!pl || !s.doerEmail || (r._ci && s === fm.steps[fm.steps.length - 1]) || !inn(day_(pl)) || !isMe(nameOf(s.doerEmail))) return;
     const ac = asDate_(r[s.actual]); fms.push({ t: s.code + ' ' + s.name, s: str_(r[fm.C.cust]) + ' · ' + str_(r[fm.C.id]), p: dt_(pl), a: ac ? dt_(ac) : '' });
   }));
   const at = table_('attendance', 'Attendance'), ids = {}, days = {}, my = {}, late = attSettings_().lateAfter;
