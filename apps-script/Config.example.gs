@@ -12,11 +12,16 @@ const CONFIG = {
     checklist:  'PASTE_Checklist_Running_ID',
     delegation: 'PASTE_Delegation_Sheet_ID',
     o2d:        'PASTE_Final_O2D_ID',
-    stock:      ''                       // sheet "ROBUST App - Stock Out" ('' = no Stock Out in the app)
+    stock:      '',                       // sheet "ROBUST App - Stock Out" ('' = no Stock Out in the app)
+    expense:    ''                       // sheet "Office Expense" ('' = no expense page in the app)
   },
 
   // These emails see the Dashboard and all FMS orders
   ADMIN_EMAILS: ['admin@example.com'],
+
+  // Office expense: these emails see it and add entries. Admin sees everything but cannot add. EXPENSE_VIEW_EMAILS: others who can only look.
+  EXPENSE_EMAILS: [],
+  EXPENSE_VIEW_EMAILS: [],
 
   // Data Studio / Looker Studio reports in the Dashboard tab (buttons to switch between them).
   // To open each person's report already filtered: in Data Studio, Resource > Manage report URL parameters >

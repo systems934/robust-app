@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-26c';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-28a';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -20,6 +20,7 @@ function doGet(e) {
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
   return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n + ' · 5-minute timer: ' + (cache_().get('warm_at') ? 'on' : 'not seen') +
     ' · stock out: ' + (!stk ? 'not set' : stk.error ? 'cannot open its sheet' : stk.items.length + ' materials, ' + stk.admins.length + ' room emails' + (stk.errors.length ? ', ' + stk.errors.length + ' sheet problem' : '')) +
+    (expOn_() ? ' · expense: ' + expState_() : '') +
     ' · notifications: ' + (props_().getProperty('push_pub') ? 'on for ' + pushPhones_() + ' phones, last answer ' + (cache_().get('push_last') || '-') : 'off (run warmUp once)'));
 }
 
@@ -38,7 +39,7 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
-const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockIn', 'stockCancel', 'stockMaster', 'stockApprove',
+const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockIn', 'stockCancel', 'stockMaster', 'stockApprove', 'expAdd',
   'eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
 const ADMIN_ACTIONS = ['dashboard', 'person', 'fmsBoard', 'stockMaster', 'stockApprove'];  // the Data Studio report itself is for everyone
 
@@ -46,7 +47,7 @@ function api(action, payload, auth) {
   try {
     payload = payload || {};
     // Quick: answer from the shared snapshots, no waiting for a sheet. The app then asks once more in the background (live).
-    QUICK_ = action === 'home' || action === 'stock' ? !!payload.quick : ['batch', 'punch', 'requestCode', 'stockCancel', 'stockMaster', 'stockApprove'].concat(BATCH_ACTIONS).indexOf(action) >= 0;
+    QUICK_ = action === 'home' || action === 'stock' || action === 'exp' ? !!payload.quick : ['batch', 'punch', 'requestCode', 'stockCancel', 'stockMaster', 'stockApprove'].concat(BATCH_ACTIONS).indexOf(action) >= 0;
     if (action === 'requestCode') return { ok: true, data: requestCode_(payload) };
     if (action === 'verifyCode') return { ok: true, data: verifyCode_(payload) };
     const user = session_(auth);
@@ -62,7 +63,7 @@ function api(action, payload, auth) {
     try {
       // The phone sends the same id when it tries again after a lost reply: do not save twice
       const rid = lock && payload.rid ? 'rid_' + String(payload.rid).slice(0, 60) : '';
-      if (rid && CacheService.getScriptCache().get(rid)) return { ok: true, data: /^stock/.test(action) ? stock_(user) : /^ea[A-Z]/.test(action) ? eaTasks_(user) : home_(user) };
+      if (rid && CacheService.getScriptCache().get(rid)) return { ok: true, data: /^exp/.test(action) ? exp_(user) : /^stock/.test(action) ? stock_(user) : /^ea[A-Z]/.test(action) ? eaTasks_(user) : home_(user) };
       const data = fn(user, payload);
       if (rid) CacheService.getScriptCache().put(rid, '1', 21600);
       if (lock && !/^stock/.test(action)) snapSaved_('dash');
@@ -77,7 +78,7 @@ function api(action, payload, auth) {
 
 /** Several saves from one phone in one go (quick taps, or work done offline). Each answers on its own. */
 const EA_WRITES = ['eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
-const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockIn'].concat(EA_WRITES);
+const BATCH_ACTIONS = ['tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'stockOut', 'stockIn', 'expAdd'].concat(EA_WRITES);
 /** Delegation tasks: the EA gives, changes and completes them. Admin can look, give a task and delete one that admin gave. An employee sees and completes only the tasks that admin gave. */
 const EA_ACTIONS = EA_WRITES.concat(['doneDelegation', 'reviseDelegation', 'addDelegation']);
 function eaMay_(user, action) {
@@ -118,6 +119,8 @@ const ACTIONS = {
   fmsDone: fmsDone_,
   stock: (u, p) => { FRESH_ = !!p.fresh; return stock_(u); },
   stockFind: stockFind2_,
+  exp: (u, p) => { FRESH_ = !!p.fresh; return exp_(u); },
+  expAdd: expAdd_,
   person: person_,
   translate: (u, p) => hindi_((Array.isArray(p.list) ? p.list : []).slice(0, 40)),
   pushOn: pushOn_, pushOff: pushOff_, pushTest: pushTest_,
@@ -205,7 +208,7 @@ function forget_(key, name) { delete TABLES_[key + '|' + name]; }
 const SNAP_SECONDS = 360;
 let FRESH_ = false, NO_HOME_ = false, QUICK_ = false, EA_ = false;
 const KEEP_SECONDS = 21600;            // an older picture is still kept this long, so nobody has to wait for a sheet
-const SNAP_AGE = { att: 60, del: 60, als: 600, sth: 120, dash: 120, attset: 3600, stk: 60, stl: 20 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
+const SNAP_AGE = { att: 60, del: 60, als: 600, sth: 120, dash: 120, attset: 3600, stk: 60, stl: 20, exp: 60 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
 function snapAge_(name) { return (SNAP_AGE[name] || SNAP_SECONDS) * 1000; }
 const MEM_ = {};
 function cache_() { return CacheService.getScriptCache(); }
@@ -533,6 +536,7 @@ function home_(u) {
     delegations: delegationsFor_(u),
     fms: fmsPending_().filter(x => low_(x.doerEmail) === u.email),
     stock: stockInfo_(u),
+    ...(expRole_(u) ? { expense: { edit: expRole_(u) === 'edit' } } : {}),
     notes: notes_(u.email),
     people: directory_().delNames.map(n => str_(n)).filter(String)
   };
@@ -1754,4 +1758,65 @@ function stockMaster_(u, p) {
   stockFind_(p.ids).filter(o => !o.x.c).forEach(o => sh.getRange(o.row, STK_.master + 1, 1, 2).setValues([[on ? 'Yes' : 'No', on ? new Date() : '']]));
   snapSaved_('stl'); snapSaved_('sth');
   return stock_(u);
+}
+
+// ---------------- Office expense (petty cash) ----------------
+// EXPENSE_EMAILS in Config.gs can add entries. Admin (and EXPENSE_VIEW_EMAILS) sees everything but cannot add. Nobody else sees it.
+// The tab "Expense Sheet" reads the typed tab with formulas (clean date, category, balance). The app reads that tab and writes only in the typed tab.
+function expOn_() { return !!str_((CONFIG.SHEETS || {}).expense); }
+function expRole_(u) {
+  if (!expOn_() || !u || !u.email) return '';
+  const has = k => (CONFIG[k] || []).some(e => main_(e) === u.email);
+  return has('EXPENSE_EMAILS') ? 'edit' : u.role === 'admin' || has('EXPENSE_VIEW_EMAILS') ? 'view' : '';
+}
+function expState_() { try { expBase_(); return 'connected'; } catch (e) { return 'cannot open its sheet'; } }
+function expBase_() {
+  return snap_('exp', () => {
+    const sh = tab_('expense', 'Expense Sheet'), last = sh.getLastRow(), rows = [], money = v => Math.round((Number(v) || 0) * 100) / 100;
+    if (last > 8) sh.getRange(9, 1, last - 8, 9).getValues().forEach(x => {
+      if (!(Number(x[0]) > 0)) return;
+      rows.push({ i: Number(x[0]), d: x[1] instanceof Date ? ymd_(x[1]) : '', p: str_(x[2]), c: str_(x[3]), a: money(x[4]), o: money(x[5]), r: str_(x[7]), k: str_(x[8]) });
+    });
+    let rules = [];
+    try { rules = tab_('expense', 'Expense Summary').getRange(10, 11, 100, 2).getValues().map(x => [low_(x[0]), str_(x[1])]).filter(x => x[0] && x[1]); } catch (e) {}
+    return { rows: rows, rules: rules };
+  });
+}
+function exp_(u) {
+  const role = expRole_(u); if (!role) throw new Error('The expense sheet is not open for your email');
+  const b = expBase_(); return { edit: role === 'edit', rows: b.rows, rules: b.rules };
+}
+/** One new entry in the first empty row of the typed tab, written the same way as by hand */
+function expAdd_(u, p) {
+  if (expRole_(u) !== 'edit') throw new Error('You cannot add an expense');
+  const inn = p.dir === 'In', amt = Math.round(Number(p.amt) * 100) / 100, m = str_(p.date).match(/^(\d{4})-(\d{2})-(\d{2})$/), day = m && new Date(+m[1], m[2] - 1, +m[3]);
+  if (!(amt > 0) || amt > 1e7) throw new Error('Enter the amount');
+  if (!day || ymd_(day) !== m[0]) throw new Error('Choose the date');
+  const back = (Date.now() - day.getTime()) / 864e5; if (back < 0 || back > 95) throw new Error('The date can be today or in the last 90 days');
+  const text = (v, n) => { const t = str_(v).replace(/\s+/g, ' ').slice(0, n); return /^[\d=+\-@.'(]/.test(t) ? "'" + t : t; };       // stays text: never a formula, a date or a number
+  const what = text(p.what, 80) || (inn ? 'Cash received' : ''); if (!what) throw new Error('Write what the money was for');
+  if (/opening/i.test(what)) throw new Error('The word "opening" is only for the opening balance');
+  const id = 'App ' + (str_(p.rid) || Utilities.getUuid()).slice(0, 40);
+  // the typed tab is the one the formulas read, so next year's tab works too
+  const view = tab_('expense', 'Expense Sheet'), src = (str_(view.getRange(9, 1).getFormula()).match(/'([^']+)'!/) || [])[1]; if (!src) throw new Error('The expense sheet has changed. Tell MIS.');
+  const sh = tab_('expense', src), n = sh.getLastRow(), v = sh.getRange(1, 3, n, 6).getValues();                          // C Date, D Particulars, E Cash IN, F Cash OUT, G Balance, H Remarks
+  const h = v.findIndex(x => low_(x[0]) === 'date' && low_(x[1]) === 'particulars'); if (h < 0 || low_(v[h][2]) !== 'cash in' || low_(v[h][3]) !== 'cash out') throw new Error('The columns of the expense sheet have changed. Tell MIS.');
+  let last = h + 1; v.forEach((x, i) => { if (i > h && [0, 1, 2, 3, 5].some(k => str_(x[k]))) last = i + 1; });
+  const from = Math.max(h + 2, last - 79);
+  if (last >= from && sh.getRange(from, 4, last - from + 1, 1).getNotes().some(x => str_(x[0]).indexOf(id) >= 0)) return NO_HOME_ ? null : exp_(u);      // saved before, only the answer was lost
+  const row = last + 1; if (row + 3 > view.getMaxRows()) throw new Error('The expense sheet is full. Tell MIS.');
+  if (row > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 50);
+  try {
+    sh.getRange(row, 3).setNumberFormat('@');                                                                             // the date as typed text, day first: the sheet reads 5/12 as 12 May otherwise
+    sh.getRange(row, 3, 1, 4).setValues([[m[3] + '/' + m[2] + '/' + m[1], what, inn ? amt : '', inn ? '' : amt]]);
+    sh.getRange(row, 8).setValue(text(p.why, 120));
+    if (!sh.getRange(row, 7).getFormula()) sh.getRange(row, 7).setFormula(last > h + 1 ? '=(G' + last + '+E' + row + ')-F' + row : '=E' + row + '-F' + row);
+    sh.getRange(row, 4).setNote('Added in the app by ' + str_(u.name || u.email).slice(0, 60) + ', ' + dt_(new Date()) + ' · ' + id);
+    SpreadsheetApp.flush();
+  } catch (e) {
+    try { sh.getRange(row, 3, 1, 4).clearContent(); sh.getRange(row, 8).clearContent(); sh.getRange(row, 4).setNote(''); SpreadsheetApp.flush(); } catch (x) {}
+    throw new Error('The expense sheet did not accept the entry. Nothing was saved. ' + e.message);
+  }
+  snapSaved_('exp');
+  return NO_HOME_ ? null : exp_(u);
 }

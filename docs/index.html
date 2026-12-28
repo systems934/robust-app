@@ -289,6 +289,10 @@ details.room[open]>summary{background:#F6E6D6}
 .stot{padding:14px;margin-bottom:14px}.an h3{font-size:16px}.an .dt{margin:2px 0 0}.an .tbl{margin-top:8px}.an .tbl .chip{margin-top:4px}.an>.chip{display:inline-block;margin-top:10px}.vr{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:12px 0;border-top:1px solid var(--line);margin-top:0}.an h3+.vr{margin-top:10px}.vb,.va{display:flex;flex-direction:column;align-items:flex-start;gap:3px}.va{align-items:flex-end;font-variant-numeric:tabular-nums}.vr small{font-size:12.5px;color:var(--muted)}.vr small.lk{color:var(--red);font-weight:600}.vr em{font-style:normal}.vl{padding:0 0 10px}.vl p{margin:0}.vr.tv{border-top:2px solid var(--ink);font-size:17px}.who{font-size:13px;margin-top:2px}.fx{padding:10px 0;border-top:1px solid var(--line);font-size:14px;margin-top:8px}.stot .dt{font-size:13px;margin:10px 0 8px}.stot .nt{font-size:12.5px;margin:10px 0 0}.stot .sm2{font-size:12.5px}.stot .w{color:#8F5A2C}.stot .tbl{margin-top:14px}.stot .tbl td.n{white-space:nowrap}.stot>.btn{margin-top:8px}
 .st2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st{text-align:left;border-radius:14px;padding:12px;border:2px solid transparent;display:flex;flex-direction:column;align-items:flex-start;gap:2px}.st.ot{background:var(--red-soft)}.st.in{background:#EEEEDA}.st.on{border-color:var(--ink)}.st.al{background:#E2EEF0;width:100%;margin-top:10px}.stot h4{margin:16px 0 0;font-size:14px}.stot h4+.tbl{margin-top:8px}.ov4 td,.ov4 th{padding-left:3px;padding-right:3px}.st span{font-size:13px;font-weight:600}.st b{font-size:19px}.st strong{font-size:16px;margin-top:4px}.st i{font-style:normal;font-size:12px;color:var(--muted)}.st em{font-style:normal;font-size:14px}
 .fsc{padding:14px;margin-bottom:14px}.fsc .lrange{margin:10px 0 12px}.fsc .ft{display:flex;align-items:center;justify-content:space-between;gap:10px}.fsc .ft b,.fsc .ft small{display:block}.fsc .ft small{color:var(--muted);font-size:13px}.fsc strong{font-size:28px}.fsc .m{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-top:8px}.fsc summary{padding:12px 0 6px;font-weight:600;font-size:14px;cursor:pointer}
+.exp .lrange{margin-bottom:12px}.emon td,.emon th{padding-left:2px;padding-right:2px;font-size:13.5px}.emon tr[onclick]{cursor:pointer}.emon tr.on td{background:#FBF1E4}.emon .tt td{font-weight:700;border-top:2px solid var(--ink)}.exp .vr>b.va{font-weight:600;text-align:right}.exp .ecat small .neg,.exp .ecat small .pos{white-space:nowrap}.exp .bal{padding:16px;margin-bottom:14px}.exp .bal>span{font-size:13px;color:var(--muted);display:block}.exp .bal>b{font-size:32px;line-height:1.25;font-variant-numeric:tabular-nums}.exp .neg{color:var(--red)}.exp .pos{color:var(--green)}.exp .sm3{font-size:13px}.exp .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.exp .two .btn{margin:0;padding-left:8px;padding-right:8px}
+.exp .stot h3{font-size:16px;margin-bottom:10px}.exp .st2+.vr{margin-top:12px}.exp .st b{font-size:20px}.exp .sec{display:flex;align-items:center;justify-content:space-between;scroll-margin-top:12px}.exp .sec .chip{border:0;padding:8px 12px;font-size:13px}
+.ecat{display:block;width:100%;text-align:left;padding:10px 0;border-top:1px solid var(--line)}.ecat>div{display:flex;justify-content:space-between;gap:10px;font-size:14px}.ecat>i{display:block;height:6px;border-radius:4px;background:var(--line);margin:7px 0 5px}.ecat>i>u{display:block;height:6px;border-radius:4px;background:var(--accent)}.ecat small{font-size:12.5px;color:var(--muted)}.ecat.on>div span{font-weight:700}.ecat.on>i>u{background:var(--ink)}
+.eday{font-size:13px;font-weight:600;color:var(--muted);margin:14px 2px 6px}.elist{padding:2px 14px;margin:0}.erow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.erow:first-child{border-top:0}.erow .n{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.erow .chip{display:inline-block;margin-top:6px}.erow>div:first-child{min-width:0;overflow-wrap:anywhere}
 .iob{display:flex;gap:6px}.inb{background:#EEEEDA;color:#4F5A1C}
 .kno{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.kno .chip{font-size:13px;padding:6px 14px;min-height:40px;border:0}.kno .chip.on{background:var(--red);color:#fff}
 .kan{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;margin:0 -16px;padding:2px 16px 14px;scroll-padding:16px;align-items:flex-start}
@@ -395,12 +399,12 @@ const LS = {
 const ck = k => 'robust_'+k+'_'+(S.auth?S.auth.email:'');
 const RETURNS_HOME = ['home','punch','tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone'];
 const EA_WRITES = ['eaAdd','eaRevise','eaDoer','eaRemark','eaDone','eaDelete','eaRestore'];
-const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone','stockOut','stockIn',...EA_WRITES];  // attendance needs internet
+const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone','stockOut','stockIn','expAdd',...EA_WRITES];  // attendance needs internet
 // Speed: these update the screen at once and save to the sheet in the background
-const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone',...EA_WRITES];
+const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone','expAdd',...EA_WRITES];
 // kind 'offline' = the phone really has no internet; 'busy' = internet is fine but Google Sheets did not answer properly
 class NetError extends Error { constructor(m, kind){ super(m); this.kind = kind || 'busy'; } }
-const READS = ['home','translate','fmsBoard','dashboard','stock','stockFind','person','eaTasks','eaWork'];          // safe to ask again
+const READS = ['home','translate','fmsBoard','dashboard','stock','exp','stockFind','person','eaTasks','eaWork'];          // safe to ask again
 const LOGIN_ACTIONS = ['requestCode','verifyCode'];
 const BUSY = /lock timeout|holding the lock|timed out|too many simultaneous|try again later|server error occurred|service .*(unavailable|failed)|^Bad request/i;
 const wait = ms => new Promise(r=>setTimeout(r,ms));
@@ -446,11 +450,13 @@ function saveCache(action, data){
   if (action==='fmsBoard') LS.set(ck('board'), {data, at});
   if (/^ea[A-Z]/.test(action) && data && data.tasks) LS.set(ck('ea'), {data, at});
   if (/^stock/.test(action) && data && data.items) LS.set(ck('stock'), {data, at});
+  if (action==='exp' && data && data.rows) LS.set(ck('exp'), {data, at});
 }
 function cached(action){
   if (RETURNS_HOME.includes(action)) return LS.get(ck('home'));
   if (action==='fmsBoard') return LS.get(ck('board'));
   if (action==='stock') return LS.get(ck('stock'));
+  if (action==='exp') return LS.get(ck('exp'));
   return null;
 }
 async function call(action, payload, quiet){
@@ -532,10 +538,10 @@ async function syncQueue(){
   syncing = true;
   if (S.offline) { if (!(await hasInternet())) { syncing = false; return; } S.offline = false; }
   S.syncing = Date.now(); paintNet(); setTimeout(paintNet, 4100);
-  let sent = 0, offlineSent = 0, last = null, eaSent = false; const problems = [];
+  let sent = 0, offlineSent = 0, last = null, eaSent = false, expSent = false; const problems = [];
   const took = (it, r) => {                                       // one save was answered: take it off the list
     if (!r.ok && !/^Already|already done/i.test(r.error)) problems.push(r.error);
-    const q = queue(); q.shift(); LS.set(ck('queue'), q); sent++; if (EA_WRITES.includes(it.action)) eaSent = true; if (!it.online) offlineSent++; S.wroteAt = Date.now();
+    const q = queue(); q.shift(); LS.set(ck('queue'), q); sent++; if (EA_WRITES.includes(it.action)) eaSent = true; if (it.action==='expAdd') { expSent = true; if (r.ok) (S.expJust=S.expJust||[]).push(it); } if (!it.online) offlineSent++; S.wroteAt = Date.now();
   };
   const who = S.auth.email;
   try {
@@ -560,6 +566,7 @@ async function syncQueue(){
     }
   } finally { syncing = false; S.syncing = false; }
   if (eaSent) { eaAt = 0; S.eaWork = null; setTimeout(()=>{ if (S.auth && !S.locked && canEA()) loadEA(true); }, 50); }
+  if (expSent) loadExp(true);
   if (sent) {
     S.repV = (S.repV||0)+1; S.dash = null; if (S.stock) loadStock();
     if (last && last.user) { S.home = overlay(last); S.dataAt = Date.now(); saveCache('home', S.home); }
@@ -852,7 +859,7 @@ async function logout(force){
   if (S.auth) LS.del('robust_pin_'+S.auth.email);
   LS.del('robust_auth'); LS.set('robust_pintries',0);
   const last = S.auth && S.auth.email;
-  Object.assign(S,{auth:null,tab:'home',home:null,dash:null,board:null,stock:null,stkQ:'',hq:'',hy:'',hres:null,who:'',per:null,empQ:'',ea:null,eaWork:null,stkFull:null,taskTab:'',eaF:'',eaQ:'',eaP:'',locked:false});
+  Object.assign(S,{auth:null,tab:'home',home:null,dash:null,board:null,stock:null,exp:null,expJust:[],expM:'',expQ:'',expF:'',stkQ:'',hq:'',hy:'',hres:null,who:'',per:null,empQ:'',ea:null,eaWork:null,stkFull:null,taskTab:'',eaF:'',eaQ:'',eaP:'',locked:false});
   showLogin('email', last);
 }
 
@@ -892,11 +899,13 @@ function render(){
   const h=S.home; if(!h || S.locked) return;
   if (h.user.isNew) return showName(render);
   const adm = isAdmin();
-  if (adm && !VIEWS_ADMIN[S.tab]) S.tab = 'home';
+  if (adm && !VIEWS_ADMIN[S.tab] && !(S.tab==='expense' && h.expense)) S.tab = 'home';
+  if (S.tab==='expense' && !h.expense) S.tab = 'home';
   const pendingChk = h.checklist.filter(c=>!c.done).length;
   const tabs = adm ? [['home','Overview',I.home,0],['team','Team',I.team,0],['fms','FMS',I.flow,0],['stock','Stock',I.box,stockNew()],['dash','Reports',I.chart,0]].filter(t=>t[0]!=='stock'||h.stock)
     : [['home','Home',I.home,0],['checklist','Checklist',I.check,pendingChk],['fms','FMS',I.flow,h.fms.length],['tasks','All Tasks',I.task,openCount()],['dash','Dashboard',I.chart,0]];
-  const view = (adm ? VIEWS_ADMIN : {home:vHome, checklist:vChecklist, tasks:vTasks, fms:vFms, dash:vDash, stock:vStock})[S.tab]();
+  if (h.expense) tabs.splice(tabs.findIndex(t=>t[0]==='dash'),0,['expense','Expense','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10M7 8.5h10M7 4h3.5a4.5 4.5 0 0 1 0 9H7l7 7"/></svg>',0]);
+  const view = (adm ? {...VIEWS_ADMIN, expense:vExpense} : {home:vHome, checklist:vChecklist, tasks:vTasks, fms:vFms, dash:vDash, stock:vStock, expense:vExpense})[S.tab]();
   const act=document.activeElement, keep=act && act.id && act.closest('#app') && act.type==='search' ? [act.id, act.selectionStart] : null;
   $('#app').innerHTML = `<div class="netbarwrap" id="netbar">${netBar()}</div>` + view + `<nav class="tabbar">${tabs.map(t=>`<button class="${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${t[2]}${t[3]?`<span class="badge">${t[3]>99?'99+':t[3]}</span>`:''}${t[1]}</button>`).join('')}</nav>`
     + (S.tab==='fms' && !adm && h.config.orderFormUrl ? `<button class="fab" onclick="openLink(S.home.config.orderFormUrl)" aria-label="New order">${I.plus}</button>` : '');
@@ -909,6 +918,7 @@ async function go(tab){
   try {
     if (isEA() && (tab==='tasks'||tab==='home')) { render(); return loadEA(); }
     if (onStock()) { render(); return loadStock(); }
+    if (onExp()) { render(); return loadExp(); }
     if (onEA()) loadEA();
     if (onTeam()) { render(); if (tab==='home' && S.home.stock) loadStock(); return loadDash(); }
   } catch(e){}
@@ -921,6 +931,7 @@ async function refresh(){
     await refreshQuiet();                                                   // new ticks and steps first, then everything again
     S.home = await call('home', {fresh:true}, true);
     if (onStock()) await loadStock(true);
+    if (onExp()) await loadExp(true);
     if (onEA()) await loadEA(true);
     if (onTeam()) await loadDash(true);
     if (S.tab==='dash' && S.who && S.rep==null && isAdmin()) await loadPerson(true);
@@ -977,7 +988,7 @@ function vHome(){
       <button class="stat" onclick="go('fms')"><div class="ico" style="background:#E2EEF0;color:#3F7279">${I.flow}</div><b>${h.fms.length}</b><span>FMS steps</span></button>
       <button class="stat" onclick="go('tasks')"><div class="ico" style="background:#F6E6D6;color:#8F5A2C">${I.task}</div><b>${openCount()}</b><span>All Tasks</span></button>
     </div>
-    ${eaCard()}${stockCard()}
+    ${eaCard()}${stockCard()}${expCard()}
     <div class="sec"><h3>Up next</h3></div>
     ${next.length ? next.slice(0,6).map((n,i)=>`<button class="item" style="width:100%;text-align:left;animation-delay:${i*40}ms" onclick="go('${n.go}')"><div class="lead" style="background:${n.c[0]};color:${n.c[1]}">${n.l}</div><div class="body"><div class="t" data-u="2">${esc(n.t)}</div><div class="m">${n.m}</div></div></button>`).join('')
       : `<div class="card empty"><div class="big">🎉</div><b>All clear!</b><div>Nothing pending for you right now.</div></div>`}
@@ -1632,6 +1643,130 @@ function stockCancelSheet(id, reject){
   $('#go').onclick=async()=>{ $('#go').disabled=true; try{ const r=await call('stockCancel',{id,...(reject?{reject:true}:{})}); if(r&&r.items) { S.stock=stockOver(r); if (histOn()) histLoad(isAdmin()); } closeSheet(); okToast(reject?'Rejected':'Entry cancelled'); render(); }catch(e){ $('#go').disabled=false; } };
 }
 
+/* ---------- OFFICE EXPENSE (petty cash): only for the people named in Config.gs ---------- */
+const onExp = () => !!S.home && !!S.home.expense && S.tab==='expense';
+let expP = null;
+function loadExp(fresh){
+  if (expP && !fresh) return expP;
+  if (!S.exp) { const c=LS.get(ck('exp')); if (c) { S.exp=c.data; if (onExp()) render(); } }
+  const me = expP = (async()=>{ const old=JSON.stringify([S.exp,S.expErr]), just=[...(S.expJust||[])]; let err='';
+    try { const d=await call('exp', fresh?{fresh:true}:{}, 'silent'); if (!S.auth || me!==expP) return; S.exp=d; if (!S.offline && !S.slow) S.expJust=(S.expJust||[]).filter(x=>!just.includes(x)); }
+    catch(e){ err=e.message||'x'; }
+    S.expErr=err;
+    if (S.auth && !S.locked && onExp() && !typing() && (old!==JSON.stringify([S.exp,S.expErr]) || just.length)) render();
+  })().finally(()=>{ if (expP===me) expP=null; });
+  return me;
+}
+const typing = () => { const e=document.activeElement; return !!e && /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName) && !!e.closest('#app'); };
+/* All rows: the sheet, then what is still being saved from this phone */
+function expRows(){
+  const D=S.exp; if (!D) return [];
+  const w=[...(S.expJust||[]).map(x=>[x,1]), ...queue().filter(x=>x.action==='expAdd').map(x=>[x,0])].map(([x,sent],k)=>{ const p=x.payload, inn=p.dir==='In', am=Math.round(p.amt*100)/100, what=p.what||(inn?'Cash received':'');
+    return {i:1e6+k, d:p.date, p:what, c:inn?'Cash received':expCat(what+' '+(p.why||'')), a:inn?am:0, o:inn?0:am, r:p.why||'', k:'', wait:!sent}; });
+  return D.rows.concat(w);
+}
+const expOpen = x => x.c==='Opening balance';
+/* The same rule as the sheet: the first word of the list that is found gives the category */
+function expCat(t){ const s=' '+String(t).replace(/[^A-Za-z0-9]+/g,' ').trim().toLowerCase()+' '; const f=((S.exp||{}).rules||[]).find(x=>s.includes(' '+x[0]+' ')); return f?f[1]:'Other'; }
+/* Opening, money in, money out and closing of one month ('all' = everything). Same sums as the "Expense Summary" tab. */
+function expSum(R, m){
+  const o={open:0,in:0,out:0,nin:0,nout:0,cats:{}}, r2=n=>Math.round(n*100)/100;
+  R.forEach(x=>{ const k=x.d.slice(0,7), mine=m==='all'||k===m;
+    if (m!=='all' && k<m) { o.open+=x.a-x.o; return; } if (!mine) return;
+    if (expOpen(x)) { o.open+=x.a-x.o; return; }
+    if (x.a) { o.in+=x.a; o.nin++; }
+    if (x.o) { o.out+=x.o; o.nout++; const c=o.cats[x.c]||(o.cats[x.c]={c:x.c,q:0,n:0}); c.q+=x.o; c.n++; } });
+  o.open=r2(o.open); o.in=r2(o.in); o.out=r2(o.out); o.close=r2(o.open+o.in-o.out); o.cats=Object.values(o.cats).sort((a,z)=>z.q-a.q); return o;
+}
+const rsx = q => (q<0?'−':'')+'₹'+Math.abs(q).toLocaleString('en-IN',{maximumFractionDigits:2});
+const monName = m => { const d=new Date(+m.slice(0,4), m.slice(5)-1, 1); return d.toLocaleDateString('en-IN',{month:'short'}).slice(0,3)+' '+m.slice(0,4); };
+/* The month before, to compare. The running month is compared with the same days of last month. */
+function expPrev(R, m, now){
+  if (m==='all') return null; const d=new Date(+m.slice(0,4), m.slice(5)-2, 1), pm=ymd(d).slice(0,7); if (!R.some(x=>x.d.slice(0,7)===pm)) return null;
+  const day=m===now?ymd(new Date()).slice(8):'31', part=m===now, L=R.filter(x=>x.d.slice(0,7)===pm&&x.d.slice(8)<=day), s=expSum(L,pm);
+  return {name:monName(pm), upto:part?+day+' '+monName(pm).slice(0,3):'', s, cat:Object.fromEntries(s.cats.map(c=>[c.c,c.q]))};
+}
+const expDiff = (a,b,P) => { const d=Math.round((a-b)*100)/100; return d===0?`<span>Same as ${P.name}</span>`:`<span class="${d>0?'neg':'pos'}">${rsx(Math.abs(d))} ${d>0?'more':'less'} than ${P.name}</span>`; };
+/* Every month in one table: tap a month to open it */
+function expMonths(R, months, m){
+  const L=months.filter(x=>R.some(y=>y.d.slice(0,7)===x)); if (!L.length) return ''; const T=L.map(x=>[x,expSum(R,x)]), A=expSum(R,'all');
+  return `<div class="card stot"><h3>Month by month</h3><table class="tbl emon"><tr><th>Month</th><th class="n">Money in</th><th class="n">Money out</th><th class="n">Balance</th></tr>${T.map(([x,t])=>`<tr class="${x===m?'on':''}" onclick="S.expM='${x}';S.expF='';S.expN=0;render();window.scrollTo(0,0)"><td><b>${monName(x)}</b></td><td class="n">${rsx(t.in)}</td><td class="n">${rsx(t.out)}</td><td class="n"><b>${rsx(t.close)}</b></td></tr>`).join('')}<tr class="tt"><td>Total</td><td class="n">${rsx(A.in)}</td><td class="n">${rsx(A.out)}</td><td class="n">${rsx(A.close)}</td></tr></table></div>`;
+}
+/* The analysis of the chosen month */
+function expReport(R, m, now, t, P){
+  if (!t.nout) return ''; const L=R.filter(x=>x.o>0&&!expOpen(x)&&(m==='all'||x.d.slice(0,7)===m)), days=new Set(L.map(x=>x.d)).size, big=[...L].sort((a,z)=>z.o-a.o).slice(0,5);
+  return `<div class="card stot"><h3>Analysis</h3>
+    ${P?`<div class="vr"><span class="vb"><span>Compared with last month</span>${P.upto?`<small>Only till ${P.upto}, the same number of days</small>`:''}</span><b class="va">${expDiff(t.out,P.s.out,P)}</b></div>`:''}
+    <div class="vr"><span>Average of one expense</span><b>${rsx(Math.round(t.out/t.nout))}</b></div>
+    <div class="vr"><span>Average on a day with expense</span><b>${rsx(Math.round(t.out/days))}</b></div>
+    <h4>Biggest expenses</h4><table class="tbl">${big.map(x=>`<tr><td><b>${esc(x.p||'No details')}</b><div class="muted sm2">${x.d?niceDate(x.d):''}${x.r?' · '+esc(x.r):''}</div></td><td class="n"><b>${rsx(x.o)}</b></td></tr>`).join('')}</table></div>`;
+}
+function expCard(){
+  if (!S.home.expense) return ''; if (!S.exp) { const c=LS.get(ck('exp')); if (c) S.exp=c.data; }
+  const D=S.exp, R=expRows(), m=ymd(new Date()).slice(0,7), t=D&&expSum(R,m);
+  return `<button class="item" id="expcard" style="width:100%;text-align:left;margin-top:14px" onclick="go('expense')"><div class="lead" style="background:#EEEEDA;color:#5F6B22">₹</div>
+    <div class="body"><div class="t">Office Expense</div><div class="m">${t?`<span>This month: in ${rsx(t.in)}, out ${rsx(t.out)}</span>`:`<span>${S.home.expense.edit?'Add an entry and see every month':'See every month'}</span>`}</div></div></button>`;
+}
+function vExpense(){
+  const D=S.exp, now=ymd(new Date()).slice(0,7), hd=x=>header('Office Expense','Petty cash, money in and money out',x);
+  if (!D) return hd()+`<main class="page" style="padding-top:16px"><div class="card empty">${S.expErr?`<b>The expense sheet did not open</b><div>${esc(S.expErr)}</div><button class="btn ghost" style="margin-top:12px" onclick="S.expErr='';render();loadExp(true)">Try again</button>`:'<b>Loading…</b>'}</div></main>`;
+  const R=expRows(), months=[...new Set([now,...R.map(x=>x.d.slice(0,7)).filter(Boolean)])].sort().reverse(), m=S.expM&&(S.expM==='all'||months.includes(S.expM))?S.expM:now, t=expSum(R,m), bal=expSum(R,'all').close, max=t.cats.length?t.cats[0].q:1, F=S.expF||'', P=expPrev(R,m,now), chk=R.filter(x=>x.k&&(m==='all'||x.d.slice(0,7)===m)).length;
+  const bar=`<div class="range">${[now,'all',...months.filter(x=>x!==now)].map(x=>`<button class="${m===x?'on':''}" onclick="S.expM='${x}';S.expF='';S.expN=0;render()">${x===now?'This month':x==='all'?'All months':monName(x)}</button>`).join('')}</div>`;
+  const tile=(dir,cls,name,v,n)=>`<button class="st ${cls} ${F===dir?'on':''}" onclick="S.expF=S.expF==='${dir}'?'':'${dir}';S.expN=0;render()"><span>${name}</span><b>${rsx(v)}</b><i>${n} ${n===1?'entry':'entries'}</i></button>`;
+  return hd(bar)+`<main class="page exp" style="padding-top:16px">
+    <div class="card bal"><span>Balance in hand now</span><b class="${bal<0?'neg':''}">${rsx(bal)}</b>${bal<0?'<div class="muted sm3">More money was spent than received</div>':''}
+      ${D.edit?`<div class="two"><button class="btn" onclick="expForm('Out')">Add expense</button><button class="btn ghost" onclick="expForm('In')">Add money in</button></div>`:''}</div>
+    <div class="card stot"><h3>${m==='all'?'All months':monName(m)}</h3><div class="st2">${tile('In','in','Total money in',t.in,t.nin)}${tile('Out','ot','Total money out',t.out,t.nout)}</div>
+      <div class="vr"><span>${m==='all'?'Opening balance':'Balance at the start of the month'}</span><b>${rsx(t.open)}</b></div><div class="vr"><span>${m==='all'||m===now?'Balance now':'Balance at the end of the month'}</span><b>${rsx(t.close)}</b></div></div>
+    ${t.cats.length?`<div class="card stot"><h3>Where the money went</h3>${t.cats.map(c=>{ const v='c:'+c.c; return `<button class="ecat ${F===v?'on':''}" onclick="S.expF=S.expF===this.dataset.v?'':this.dataset.v;S.expN=0;render();expJump()" data-v="${esc(v)}"><div><span>${esc(c.c)}</span><b>${rsx(c.q)}</b></div><i><u style="width:${Math.max(2,Math.round(c.q/max*100))}%"></u></i><small><span>${c.n} ${c.n===1?'entry':'entries'}</span> · ${Math.round(c.q/t.out*100)}%${P?' · '+expDiff(c.q,P.cat[c.c]||0,P):''}</small></button>`; }).join('')}</div>`:''}
+    ${expReport(R,m,now,t,P)}${expMonths(R,months,m)}
+    <div class="sec" id="expl"><h3>Entries</h3>${F.slice(0,2)==='c:'?`<button class="chip" onclick="S.expF='';render()"><span>${esc(F.slice(2))}</span> ✕</button>`:''}</div>
+    <div class="lrange">${[['','All'],['In','Money in'],['Out','Money out'],...(chk?[['k','To check '+chk]]:[])].map(x=>`<button class="${F===x[0]?'on':''}" onclick="S.expF='${x[0]}';S.expN=0;render()">${x[1]}</button>`).join('')}</div>
+    <div class="field"><input id="expq" type="search" placeholder="Search expense, name or remark" value="${esc(S.expQ||'')}" oninput="S.expQ=this.value;S.expN=0;render()"></div>
+    ${expList(R,m,F)}</main>`;
+}
+function expJump(){ const e=$('#expl'); if (e && S.expF) e.scrollIntoView({behavior:'smooth',block:'start'}); }
+function expList(R,m,F){
+  const q=(S.expQ||'').trim().toLowerCase(), L=R.filter(x=>(m==='all'||x.d.slice(0,7)===m) && (!F||(F==='In'?x.a>0&&!expOpen(x):F==='Out'?x.o>0&&!expOpen(x):F==='k'?!!x.k:x.c===F.slice(2)&&x.o>0)) && (!q||(x.p+' '+x.r+' '+x.c+' '+(x.a||x.o)).toLowerCase().includes(q))).sort((a,z)=>a.d<z.d?1:a.d>z.d?-1:z.i-a.i);
+  if (!L.length) return `<div class="card empty"><b>${q||F?'Nothing found':'No entries in this month'}</b></div>`;
+  const n=S.expN||40; let day='', h='';
+  L.slice(0,n).forEach(x=>{ if (x.d!==day) { h+=(day?'</div>':'')+`<div class="eday">${x.d?dayName(new Date(x.d+'T00:00').getTime()):'No date'}</div><div class="card elist">`; day=x.d; }
+    const both=x.a>0&&x.o>0;
+    h+=`<div class="erow"><div><b>${esc(x.p||'No details')}</b>${x.r?`<div class="muted sm3">${esc(x.r)}</div>`:''}<div class="muted sm3"><span>${esc(x.c)}</span></div>${x.wait?'<span class="chip amber">Saving in the sheet…</span>':x.k?`<span class="chip amber">${esc(x.k)}</span>`:''}</div>
+      <div class="n">${x.a||!x.o?`<b class="pos">+${rsx(x.a)}</b>`:''}${both?'<br>':''}${x.o?`<b class="neg">−${rsx(x.o)}</b>`:''}</div></div>`; });
+  return h+'</div>'+(L.length>n?`<button class="btn ghost" onclick="S.expN=${n+60};render()">Show more</button>`:'');
+}
+function expForm(dir){
+  const inn=dir==='In', today=ymd(new Date()), lo=ymd(new Date(Date.now()-90*864e5)), cnt={};
+  expRows().filter(x=>!expOpen(x)&&(inn?x.a>0&&!x.o:x.o>0)&&x.p).forEach(x=>{ const k=x.p.trim().toLowerCase(); (cnt[k]=cnt[k]||{t:x.p.trim(),n:0}).n++; });
+  const top=Object.values(cnt).sort((a,z)=>z.n-a.n).slice(0,inn?3:8).map(x=>x.t);
+  sheet(`<h3>${inn?'Add money in':'Add expense'}</h3><p class="sub">${inn?'Cash or Paytm that came into the petty cash':'Money that went out of the petty cash'}</p>
+  <div class="field"><label>Amount (₹)</label><input id="ea" type="number" inputmode="decimal" min="0" step="any" placeholder="0" style="font-size:24px;font-weight:700"></div>
+  <div class="field"><label>${inn?'From where?':'What for?'}</label><input id="ew" maxlength="80" autocomplete="off" placeholder="${inn?'Cash received':'Porter, Fuel, Lunch…'}"></div>
+  <div class="kno en" id="ek">${top.map(x=>`<button class="chip" type="button" data-w="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+  <div class="field"><label>Remark (name, party or details)</label><input id="er" maxlength="120" autocomplete="off"></div>
+  <div class="field"><label>Date</label><input id="ed" type="date" value="${today}" min="${lo}" max="${today}"></div>
+  <p class="sub" id="ec" style="display:none"></p><p class="sub" id="ex" style="color:var(--red);display:none"></p>
+  <button class="btn" id="go">${inn?'Save money in':'Save expense'}</button>`);
+  const cat=()=>{ const v=$('#ew').value.trim(), e=$('#ec'); if (inn||!v) return e.style.display='none'; e.style.display=''; e.innerHTML=`<span>Category</span>: <b>${esc(expCat(v+' '+$('#er').value))}</b>`; };
+  $('#ew').oninput=$('#er').oninput=cat;
+  ['ea','ew','er','ed'].forEach(k=>$('#'+k).addEventListener('input',()=>{ $('#ex').style.display='none'; }));
+  document.querySelectorAll('#ek .chip').forEach(b=>b.onclick=()=>{ $('#ew').value=b.dataset.w; document.querySelectorAll('#ek .chip').forEach(x=>x.classList.toggle('on',x===b)); $('#ex').style.display='none'; cat(); });
+  let sure=''; const btn=$('#go');
+  btn.onclick=async()=>{
+    const amt=Math.round(parseFloat($('#ea').value)*100)/100, what=$('#ew').value.trim(), why=$('#er').value.trim(), date=$('#ed').value, w=x=>{ $('#ex').style.display=''; $('#ex').textContent=x; };
+    if (!(amt>0)) return w('Enter the amount'); if (amt>1e7) return w('The amount is too big');
+    if (!what && !inn) return w('Write what the money was for');
+    if (/opening/i.test(what)) return w('The word "opening" is only for the opening balance');
+    if (!date || date>today || date<lo) return w('The date can be today or in the last 90 days');
+    const key=[amt,what,why,date].join('|').toLowerCase();
+    if (sure!==key && expRows().some(x=>x.d===date && (inn?x.a:x.o)===amt && x.p.trim().toLowerCase()===(what||'Cash received').toLowerCase() && x.r.trim().toLowerCase()===why.toLowerCase())) { sure=key; w('The same entry is already there for this date.'); btn.textContent='Save anyway'; return; }
+    btn.disabled=true;
+    try { await call('expAdd',{dir,amt,what,why,date}); S.expM = date.slice(0,7)===today.slice(0,7)?'':date.slice(0,7); S.expF=''; S.expQ=''; closeSheet(); vib(25); okToast(inn?'Money in saved ✔':'Expense saved ✔'); render(); }
+    catch(e){ btn.disabled=false; }
+  };
+}
+
 /* ---------- FMS ---------- */
 /* Every FMS of the company. O2D is the first one; a new FMS gets its line here and its own tab in the FMS page */
 const FMS_LIST = [{id:'o2d', name:'O2D FMS'}];
@@ -1915,7 +2050,7 @@ function vOverview(){
       ${kpi('TEAM SCORE '+esc(rn.toUpperCase()),sc==null?'–':sc+'%', `<div class="bar"><i style="width:${sc||0}%;background:${scoreCol(sc)}"></i></div>`, "goTeam('score')")}
     </div>
     ${d.work?'':OLD_BACK}
-    ${stopBar(F)}
+    ${stopBar(F)}${expCard()}
     <div class="sec"><h3>Needs attention</h3></div>
     ${need.length?need.map(x=>`<button class="item" style="width:100%;text-align:left" onclick="${x.go}"><div class="body"><div class="t">${esc(x.t)}</div><div class="m">${kindChip(x.k)}${x.m}</div></div></button>`).join(''):'<div class="card empty"><b>Nothing is late</b><div>All work is on time.</div></div>'}
     <div class="sec"><h3>O2D FMS: orders at each step</h3><a onclick="S.ordF='';S.fmsList=false;go('fms')">See all</a></div>${pipe(d.fms.steps, F)}
@@ -2040,7 +2175,8 @@ const Demo = (()=>{
   const now=new Date(), t=ymd(now), at=(dd,h,m)=>{ const d=new Date(now); d.setDate(d.getDate()+dd); d.setHours(h,m||0,0,0); return ymd(d)+' '+String(h).padStart(2,'0')+':'+String(m||0).padStart(2,'0'); };
   const people={ 'admin@robust.demo':{email:'admin@robust.demo',name:'Owner',dept:'Management',role:'admin',attId:'REM100',delName:'Owner',inSheets:true},
     'ritika@robust.demo':{email:'ritika@robust.demo',name:'Ritika',dept:'EA',role:'staff',ea:true,attId:'REM104',delName:'',inSheets:true},
-    'yash@robust.demo':{email:'yash@robust.demo',name:'Yash',dept:'Team ROBUST',role:'staff',attId:'REM103',delName:'Yash',inSheets:true} };
+    'yash@robust.demo':{email:'yash@robust.demo',name:'Yash',dept:'Team ROBUST',role:'staff',attId:'REM103',delName:'Yash',inSheets:true},
+    'preeti@robust.demo':{email:'preeti@robust.demo',name:'Preeti',dept:'Accounts',role:'staff',attId:'REM101',delName:'',inSheets:true} };
   const att={}; const chk=[
     ['4401','Stock count of finished goods','yash@robust.demo','Daily',at(0,11)],['4402','Update dispatch register','yash@robust.demo','Daily',at(0,17)],['4380','Check courier pickups','yash@robust.demo','Daily',at(-1,16)],
     ['4410','Review FMS delays with team','admin@robust.demo','Daily',at(0,12)],['4411','Approve purchase requests','admin@robust.demo','Weekly',at(0,15)]
@@ -2056,10 +2192,12 @@ const Demo = (()=>{
   const hm=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
   const rooms={'yash@robust.demo':['Packing stock']}, mats=[['PM','Pouch 500 gm','','Pcs',1200,'Packing stock'],['PM','Packing Tape','','Roll',45,'Packing stock'],['RM','Rice Flour','RF-01','Kg',45,'RM-1'],['RM','Fish Oil','FO-02','Ltr',8,'RM-2']];
   let outs=[{id:'d1',at:Date.now()-26*36e5,t:'PM',r:'Packing stock',n:'Packing Tape',q:3,u:'Roll',as:'',why:'Dispatch',by:'Yash',e:'yash@robust.demo',m:true,c:false},{id:'d2',at:Date.now()-2*36e5,t:'RM',r:'RM-1',n:'Rice Flour',q:0.5,u:'Kg',as:'500 Gm',why:'',by:'Sonu',e:'sonu@robust.demo',m:false,c:false}];
+  const eR=[['porter','Porter & local delivery'],['vrl','VRL & courier'],['fuel','Fuel'],['lunch','Food & refreshments']], eD=n=>ymd(new Date(now.getTime()-n*864e5));
+  const eX=[[70,'Opening Balance','Opening balance',0,1000,''],[45,'Cash Received','Cash received',9000,0,'Owner'],[44,'Porter','Porter & local delivery',0,450,'Pet Point'],[43,'VRL','VRL & courier',0,2300,''],[2,'Paytm Received','Cash received',5000,0,''],[2,'Lunch','Food & refreshments',0,600,'Saturday'],[1,'Fuel','Fuel',0,500,'Yash'],[1,'Porter','Porter & local delivery',0,1204,'Fat powder'],[0,'Machine part','Other',0,3750,'']].map((x,i)=>({i:i+6,d:eD(x[0]),p:x[1],c:x[2],a:x[3],o:x[4],r:x[5],k:i===3?'Date missing':''}));
   const sid=x=>x[0]+'|'+x[1]+'|'+x[5];
   const stock=u=>{ const adm=u.role==='admin', rs=rooms[u.email]||[]; return JSON.parse(JSON.stringify({rooms:rs,admin:adm,canIn:true,errors:[],all:adm?[{r:'Packing stock',name:'Yash',ok:true},{r:'RM-2',name:'Lakshman',ok:true},{r:'RM-1',name:'Sonu',ok:true},{r:'Finished Goods',name:'Babloo',ok:false}]:[],moves:[{at:Date.now()-5*36e5,h:true,t:'RM',n:'Fish Oil',d:'In',q:5,u:'Ltr',r:'RM-2',why:'Inward from supplier'},{at:Date.now()-30*36e5,h:true,t:'PM',n:'Pouch 500 gm',d:'Out',q:100,u:'Pcs',r:'Packing stock',why:'Dispatch'}].filter(x=>adm||rs.includes(x.r)),items:mats.filter(x=>adm||rs.includes(x[5])).map(x=>({k:sid(x),t:x[0],n:x[1],s:x[2],u:x[3],st:x[4],r:x[5],out:outs.filter(o=>!o.m&&!o.c&&o.d!=='In'&&o.n===x[1]).reduce((a,o)=>a+o.q,0),inn:outs.filter(o=>!o.m&&!o.c&&o.d==='In'&&o.n===x[1]).reduce((a,o)=>a+o.q,0)})),
     entries:outs.filter(o=>adm||rs.includes(o.r)).sort((a,z)=>z.at-a.at).map(o=>({...o,own:o.e===u.email}))})); };
-  const home=u=>({user:u,today:t,notes:[...(nts[u.email]||[])],stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'If Credit then Yes',options:['Yes','No'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead Time To Prepare Stock (days)',type:'number',on:'No'},{col:'G',label:'Product Name',on:'No'}]}},
+  const home=u=>({user:u,today:t,expense:u.email==='preeti@robust.demo'?{edit:true}:u.role==='admin'?{edit:false}:null,notes:[...(nts[u.email]||[])],stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'If Credit then Yes',options:['Yes','No'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead Time To Prepare Stock (days)',type:'number',on:'No'},{col:'G',label:'Product Name',on:'No'}]}},
     attendance:Object.assign({linked:true,state:'out',entries:[],firstIn:'',lastOut:'',hours:0},att[u.email]||{}),
     checklist:chk.filter(c=>c.email===u.email&&(c.day===t||!c.done||(c.doneOn||'').slice(0,10)===t)).map(c=>({...c,overdue:!c.done&&c.day<t})),
     delegations:dels.filter(d=>d.name===u.delName&&d.status!=='Completed').map(d=>({...d,overdue:d.due<t})),
@@ -2078,6 +2216,8 @@ const Demo = (()=>{
       case 'home': return ok(home(u));
       case 'logout': return ok(true);
       case 'stock': return ok(stock(u));
+      case 'exp': return u.email==='preeti@robust.demo'||u.role==='admin' ? ok(JSON.parse(JSON.stringify({edit:u.role!=='admin',rows:eX,rules:eR}))) : {ok:false,error:'The expense sheet is not open for your email'};
+      case 'expAdd': { const q=' '+(p.what+' '+(p.why||'')).toLowerCase()+' ', inn=p.dir==='In', f=eR.find(x=>q.includes(' '+x[0]+' ')); eX.push({i:eX.length+6,d:p.date,p:p.what||'Cash received',c:inn?'Cash received':f?f[1]:'Other',a:inn?p.amt:0,o:inn?0:p.amt,r:p.why||'',k:''}); return ok(home(u)); }
       case 'stockFind': { const s=stock(u), old={at:new Date(now.getFullYear()-1,4,12,15,10).getTime(),h:true,t:'RM',n:'Fish Oil',d:'In',q:20,u:'Ltr',r:'RM-2',why:'Old inward'}, f=x=>x.n.toLowerCase().includes((p.q||'').toLowerCase())&&(!p.year||String(new Date(x.at).getFullYear())===p.year);
         return ok({more:false,moves:[...s.moves,...(u.role==='admin'?[old]:[])].filter(f),entries:s.entries.filter(f),years:[String(now.getFullYear()),String(now.getFullYear()-1)]}); }
       case 'person': return ok({name:p.name,from:p.from,to:p.to,late:'10:30',days:[t,at(-1,1).slice(0,10)],chk:[{t:'Update dispatch register',p:t+' 11:00',a:''},{t:'Attendance - LOG OUT',p:at(-1,18),a:at(-1,18,25)}],del:[{t:'Repair sealing machine',p:at(-1,1).slice(0,10),a:t+' 10:55',done:true,rev:1}],fms:[{t:'S4 Pack & Dispatch',s:'Pet Point · ORD-0061',p:at(-1,17,30),a:at(-1,16)}],att:[{d:at(-1,1).slice(0,10),i:'09:50',o:'18:30'},{d:t,i:'10:48',o:''}],stk:outs.filter(o=>o.by===p.name).map(o=>({at:o.at,d:o.d,n:o.n,q:o.q,u:o.u,r:o.r,why:o.why}))});
@@ -2120,7 +2260,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v50';                                          // same number as CACHE in sw.js
+const APP_V = 'v51';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
