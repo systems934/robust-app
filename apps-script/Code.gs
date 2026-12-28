@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-28d';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-28e';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -1689,6 +1689,14 @@ function toUnit_(q, from, to) {
 }
 function plain_(v, n) { const t = str_(v).slice(0, n); return /^[=+@-]/.test(t) ? "'" + t : t; }       // typed text never becomes a formula
 /** Stock out, or stock in (dir 'In'): only an entry that waits for admin. The master sheet is not touched here */
+/** What can still go out: master stock minus the outs that wait for approval. An empty stock cell counts as 0. null = this master has no stock column */
+function stockLeft_(id) {
+  const b = stockBase_(), x = (b.items || []).find(i => stockId_(i) === id);
+  if (!x || !b.items.some(i => i.t === x.t && i.st !== null)) return null;
+  const log = stockLog_(), hit = stockMatch_(log, b.moves);
+  const wait = log.filter(z => z.d === 'Out' && !z.c && !z.m && hit[z.id] === undefined && stockId_(z) === id).reduce((s, z) => s + z.q, 0);
+  return { left: Math.round(((x.st || 0) - wait) * 1000) / 1000, wait: Math.round(wait * 1000) / 1000 };
+}
 function stockOut_(u, p, dir) {
   const b = stockBase_(); if (b.error) throw new Error('The Stock Out sheet did not open. Tell MIS.');
   const x = b.items.find(i => stockId_(i) === str_(p.k)); if (!x) throw new Error('Material not found. Refresh and try again.');
@@ -1697,6 +1705,11 @@ function stockOut_(u, p, dir) {
   if (!(typed > 0) || typed > 1e7) throw new Error('Enter the quantity');
   const q = Math.round(toUnit_(typed, as, x.u) * 1e6) / 1e6;
   if (/^(pcs|pc|pieces?|box|boxes)$/i.test(x.u) && q % 1) throw new Error(x.u + ' must be a whole number');
+  if (dir !== 'In') {
+    let L = stockLeft_(stockId_(x));
+    if (L && q > L.left + 1e-6) { snapSaved_('stk'); snapSaved_('stl'); L = stockLeft_(stockId_(x)); }      // looks too little: read the sheets again before saying no
+    if (L && q > L.left + 1e-6) throw new Error('Not enough stock: only ' + Math.max(0, L.left) + ' ' + x.u + ' of ' + x.n + ' is left. Stock out is not saved.');
+  }
   const me = b.admins.find(a => a.e === u.email), sh = stockTab_();
   if (sh.getMaxColumns() < 17) sh.insertColumnsAfter(sh.getMaxColumns(), 17 - sh.getMaxColumns());
   if (!str_(sh.getRange(1, 17).getValue())) sh.getRange(1, 17).setValue('In / Out');
@@ -1745,6 +1758,8 @@ function stockApprove_(u, p) {
     const base = stockBase_(), all = stockLog_(), items = (base.items || []).filter(z => z.t === x.t), log = all.filter(z => z.t === x.t);
     if (stockMatch_(log, masterMoves_(sh, x.t, items))[x.id] !== undefined) mark('Yes');
     else {
+      const sc = ic('current stock'), now = sc < 0 ? null : Number(it[sc]) || 0;
+      if (x.d !== 'In' && now !== null && q > now + 1e-6) throw new Error('Not enough stock: only ' + Math.max(0, Math.round(now * 1000) / 1000) + ' ' + (ic('unit') < 0 ? x.u : str_(it[ic('unit')])) + ' of ' + x.n + ' is left. Approve its stock in first, or reject this entry.');
       let last = h; v.forEach((z, i) => { if (i > h && [C.d, C.n, C.io, C.q].some(k => str_(z[k]))) last = i; });
       const row = last + 2, at = new Date(x.at), done = []; if (row > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 20);
       const put = (k, val) => { if (k >= 0 && val !== '') { done.push(k); sh.getRange(row, k + 1).setValue(val); } };

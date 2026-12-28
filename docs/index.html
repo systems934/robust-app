@@ -292,7 +292,7 @@ details.room[open]>summary{background:#F6E6D6}
 .exp .lrange{margin-bottom:12px}.emon td,.emon th{padding-left:2px;padding-right:2px;font-size:13.5px}.emon tr[onclick]{cursor:pointer}.emon tr.on td{background:#FBF1E4}.emon .tt td{font-weight:700;border-top:2px solid var(--ink)}.exp .vr>b.va{font-weight:600;text-align:right}.exp .ecat small .neg,.exp .ecat small .pos{white-space:nowrap}.exp .bal{padding:16px;margin-bottom:14px}.exp .bal>span{font-size:13px;color:var(--muted);display:block}.exp .bal>b{font-size:32px;line-height:1.25;font-variant-numeric:tabular-nums}.exp .neg{color:var(--red)}.exp .pos{color:var(--green)}.exp .sm3{font-size:13px}.exp .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.exp .two .btn{margin:0;padding-left:8px;padding-right:8px}
 .exp .stot h3{font-size:16px;margin-bottom:10px}.exp .st2+.vr{margin-top:12px}.exp .st b{font-size:20px}.exp .sec{display:flex;align-items:center;justify-content:space-between;scroll-margin-top:12px}.exp .sec .chip{border:0;padding:8px 12px;font-size:13px}
 .ecat{display:block;width:100%;text-align:left;padding:10px 0;border-top:1px solid var(--line)}.ecat>div{display:flex;justify-content:space-between;gap:10px;font-size:14px}.ecat>i{display:block;height:6px;border-radius:4px;background:var(--line);margin:7px 0 5px}.ecat>i>u{display:block;height:6px;border-radius:4px;background:var(--accent)}.ecat small{font-size:12.5px;color:var(--muted)}.ecat.on>div span{font-weight:700}.ecat.on>i>u{background:var(--ink)}
-.eby{font-size:13px;margin-top:2px}.eby b{font-weight:600}.ewho{margin-bottom:12px}.ewho>span{display:block;font-size:13px;color:var(--muted);margin:0 2px 6px}.exp .ewho .lrange{margin:0}.etot{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 14px;margin:10px 0 0}.etot span,.etot small{display:block;font-size:12.5px;color:var(--muted)}.etot b{font-size:18px}.eday{font-size:13px;font-weight:600;color:var(--muted);margin:14px 2px 6px}.elist{padding:2px 14px;margin:0}.erow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.erow:first-child{border-top:0}.erow .n{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.erow .chip{display:inline-block;margin-top:6px}.erow>div:first-child{min-width:0;overflow-wrap:anywhere}
+.eby{font-size:13px;margin-top:2px}.eby b{font-weight:600}.ewho{margin-bottom:12px}.ewho>span{display:block;font-size:13px;color:var(--muted);margin:0 2px 6px}.exp .ewho .lrange{margin:0}.etot{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 14px;margin:10px 0 0}.etot span,.etot small{display:block;font-size:12.5px;color:var(--muted)}.etot b{font-size:18px}.btn.stop{opacity:.5}.eday{font-size:13px;font-weight:600;color:var(--muted);margin:14px 2px 6px}.elist{padding:2px 14px;margin:0}.erow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.erow:first-child{border-top:0}.erow .n{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.erow .chip{display:inline-block;margin-top:6px}.erow>div:first-child{min-width:0;overflow-wrap:anywhere}
 .iob{display:flex;gap:6px}.inb{background:#EEEEDA;color:#4F5A1C}
 .kno{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.kno .chip{font-size:13px;padding:6px 14px;min-height:40px;border:0}.kno .chip.on{background:var(--red);color:#fff}
 .kan{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;margin:0 -16px;padding:2px 16px 14px;scroll-padding:16px;align-items:flex-start}
@@ -1565,22 +1565,38 @@ function vStockAdmin(){
 setInterval(()=>{ if (S.auth && !S.locked && !document.hidden && !S.offline && onStock() && !document.querySelector('#sq') && !(document.activeElement && document.activeElement.type==='search')) loadStock(); }, 60000);   // the master sheet may have changed
 const ALT_UNIT = u => /^kgs?$/i.test(u)?['Kg','Gm']:/^(gm|gms|g|grams?)$/i.test(u)?[u,'Kg']:/^(ltr|l|litre|liter)$/i.test(u)?[u,'ml']:/^ml$/i.test(u)?[u,'Ltr']:[u];
 const TO = (q,a,b) => { const f={kg:1000,kgs:1000,gm:1,gms:1,g:1,gram:1,grams:1,ltr:1000,l:1000,litre:1000,liter:1000,ml:1}; a=a.toLowerCase(); b=b.toLowerCase(); return a===b||!f[a]||!f[b] ? q : q*f[a]/f[b]; };
+/* What can still go out: master stock minus the outs waiting for approval and those still on this phone. An empty stock cell counts as 0; null = this master has no stock at all */
+function stockLeft(x){
+  if (!S.stock.items.some(m=>m.t===x.t&&m.st!=null)) return null;
+  const mine=stockWaiting().filter(w=>w.d==='Out'&&w.n===x.n&&rk(w.r)===rk(x.r)).reduce((s,w)=>s+TO(+w.q||0,w.u||x.u,x.u),0);
+  return Math.round(((x.st||0)-(x.out||0)-mine)*1000)/1000;
+}
+/* Reads the stock again without drawing the page (a form is open) */
+async function stockAgain(){ if (S.offline) return; try { const d=await call('stock',{fresh:true},'silent'); if (S.auth && d && d.items) S.stock=stockOver(d); } catch(e){} }
 function stockOutSheet(i, dir){
-  const inn=dir==='In', x=S.stock.items[i], us=ALT_UNIT(x.u), left = x.st==null?null:x.st-x.out;
-  sheet(`<h3>${inn?'Stock in':'Stock out'}</h3><p class="sub"><b>${esc(x.n)}</b><br>${esc(x.r||'No room')} · Master stock ${x.st==null?'not written':num(x.st)+' '+esc(x.u)}${x.out?` · −${num(x.out)} ${esc(x.u)} waiting for approval`:''}${x.inn?` · +${num(x.inn)} ${esc(x.u)} waiting for approval`:''}</p>
+  const inn=dir==='In', us=ALT_UNIT(S.stock.items[i].u); let x=S.stock.items[i];
+  sheet(`<h3>${inn?'Stock in':'Stock out'}</h3><p class="sub"><b>${esc(x.n)}</b><br>${esc(x.r||'No room')} · Master stock ${x.st==null?(inn?'not written':'0 '+esc(x.u)):num(x.st)+' '+esc(x.u)}${x.out?` · −${num(x.out)} ${esc(x.u)} waiting for approval`:''}${x.inn?` · +${num(x.inn)} ${esc(x.u)} waiting for approval`:''}</p>
   <div style="display:flex;gap:10px"><div class="field" style="flex:1"><label>Quantity</label><input id="sq" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>
   <div class="field" style="width:112px"><label>Unit</label>${us.length>1?`<select id="su">${us.map(u=>`<option>${esc(u)}</option>`).join('')}</select>`:`<input id="su" value="${esc(x.u||'')}" placeholder="—" readonly>`}</div></div>
   <div class="field"><label>Reason (if needed)</label><input id="sw" maxlength="200" placeholder="${inn?'From where?':'For what?'}"></div>
   <p class="sub">The master sheet changes only after admin approves.</p>
   <p class="sub" id="swarn" style="color:var(--red);display:none"></p>
   <button class="btn" id="go">${inn?'Save stock in':'Save stock out'}</button>`);
-  let sure=''; const go1=$('#go');
+  const go1=$('#go');
+  // Stock out can never be more than what is left: the alert comes while typing, and nothing is saved
+  const over=()=>{ const q=parseFloat($('#sq').value), left=inn?null:stockLeft(x), bad=left!=null && q>0 && TO(q,$('#su').value,x.u)>left+1e-6;
+    $('#swarn').style.display=bad?'':'none'; if (bad) $('#swarn').textContent=`Not enough stock: only ${num(Math.max(0,left))} ${x.u} is left. Stock out will not be saved.`; go1.classList.toggle('stop',bad); return bad; };
+  $('#sq').oninput=over; $('#su').onchange=over;
   go1.onclick = async ()=>{
-    const q=parseFloat($('#sq').value), u=$('#su').value, base=TO(q,u,x.u), w=m=>{ $('#swarn').style.display=''; $('#swarn').textContent=m; };
+    const q=parseFloat($('#sq').value), u=$('#su').value, w=m=>{ $('#swarn').style.display=''; $('#swarn').textContent=m; };
     if (!(q>0)) return w('Enter the quantity');
     if (/^(pcs|pc|pieces?|box|boxes)$/i.test(x.u) && q%1) return w(x.u+' must be a whole number');
-    if (!inn && left!=null && base>left+1e-9 && sure!==q+u) { sure=q+u; w(`Only ${num(Math.max(0,left))} ${x.u} is left as per the master sheet.`); go1.textContent='Save anyway'; return; }
     go1.disabled=true;
+    if (over()) {                                                  // maybe stock came in just now: look once more, then say no
+      go1.innerHTML='<div class="spin"></div>'; await stockAgain(); if (!$('#sq')||$('#go')!==go1) return;
+      x=S.stock.items.find(m=>m.k===x.k)||x; go1.textContent='Save stock out';
+      if (over()) { go1.disabled=false; vib([40,60,40]); toast($('#swarn').textContent,'err'); return; }
+    }
     try { const r=await call(inn?'stockIn':'stockOut',{k:x.k,qty:q,unit:u,why:$('#sw').value,name:x.n,room:x.r});
       if (r && r.items) { S.stock=stockOver(r); okToast(`${x.n}: ${num(q)} ${u} ${inn?'in':'out'} ✔`); }
       closeSheet(); vib(25); render();
@@ -1632,11 +1648,13 @@ async function apSend(){
   show();
 }
 function stockApproveSheet(id){
-  const x=findOut(id), it=S.stock.items.find(m=>m.n.toLowerCase()===x.n.toLowerCase()&&rk(m.r)===rk(x.r)), st=it&&it.st!=null?it.st:null, inn=x.d==='In', left=st==null?null:inn?st+x.q:st-x.q;
+  const x=findOut(id), it=S.stock.items.find(m=>m.n.toLowerCase()===x.n.toLowerCase()&&rk(m.r)===rk(x.r)), inn=x.d==='In', st=!it?null:it.st!=null?it.st:!inn&&S.stock.items.some(m=>m.t===x.t&&m.st!=null)?0:null, left=st==null?null:inn?st+x.q:st-x.q;
   sheet(`<h3>${inn?'Approve this stock in?':'Approve this stock out?'}</h3><p class="sub"><b>${esc(x.n)}</b> · ${num(x.q)} ${esc(x.u)}<br>${when(x.at)} · ${esc(x.by)}${x.why?' · '+esc(x.why):''}</p>
   <div class="card" style="padding:4px 14px;margin-bottom:12px"><table class="tbl"><tr><td>Stock now</td><td class="n">${st==null?'—':num(st)+' '+esc(x.u)}</td></tr><tr><td>${inn?'In':'Out'}</td><td class="n">${inn?'+':'−'}${num(x.q)} ${esc(x.u)}</td></tr><tr><td><b>Stock after</b></td><td class="n"><b>${left==null?'—':num(left)+' '+esc(x.u)}</b></td></tr></table></div>
-  ${!inn&&left!=null&&left<0?'<p class="sub" style="color:var(--red)">The stock will go below zero. Check the quantity first.</p>':''}
-  <p class="sub">It will be ${inn?'added':'subtracted'} in the ${esc(x.t)} master sheet.</p><button class="btn" id="go">Approve</button>`);
+  ${!inn&&left!=null&&left<0?'<p class="sub" id="apno" style="color:var(--red)">Not enough stock, so this cannot be approved. Approve its stock in first, or reject this entry.</p>':''}
+  ${!inn&&left!=null&&left<0?`<button class="btn" id="go">Check stock again</button><button class="btn plain" id="rej" style="margin-top:8px">Reject</button>`:`<p class="sub">It will be ${inn?'added':'subtracted'} in the ${esc(x.t)} master sheet.</p><button class="btn" id="go">Approve</button>`}`);
+  if ($('#rej')) { const g=$('#go'); $('#rej').onclick=()=>stockCancelSheet(id,true);
+    g.onclick=async()=>{ g.disabled=true; g.innerHTML='<div class="spin"></div>'; await stockAgain(); if ($('#go')===g) { stockApproveSheet(id); if ($('#rej')) toast('Not enough stock','err'); } }; return; }
   $('#go').onclick=()=>{ closeSheet(); vib(25); stockDecide(id,false); };
 }
 function stockCancelSheet(id, reject){
@@ -2232,7 +2250,7 @@ const Demo = (()=>{
       case 'stockFind': { const s=stock(u), old={at:new Date(now.getFullYear()-1,4,12,15,10).getTime(),h:true,t:'RM',n:'Fish Oil',d:'In',q:20,u:'Ltr',r:'RM-2',why:'Old inward'}, f=x=>x.n.toLowerCase().includes((p.q||'').toLowerCase())&&(!p.year||String(new Date(x.at).getFullYear())===p.year);
         return ok({more:false,moves:[...s.moves,...(u.role==='admin'?[old]:[])].filter(f),entries:s.entries.filter(f),years:[String(now.getFullYear()),String(now.getFullYear()-1)]}); }
       case 'person': return ok({name:p.name,from:p.from,to:p.to,late:'10:30',days:[t,at(-1,1).slice(0,10)],chk:[{t:'Update dispatch register',p:t+' 11:00',a:''},{t:'Attendance - LOG OUT',p:at(-1,18),a:at(-1,18,25)}],del:[{t:'Repair sealing machine',p:at(-1,1).slice(0,10),a:t+' 10:55',done:true,rev:1}],fms:[{t:'S4 Pack & Dispatch',s:'Pet Point · ORD-0061',p:at(-1,17,30),a:at(-1,16)}],att:[{d:at(-1,1).slice(0,10),i:'09:50',o:'18:30'},{d:t,i:'10:48',o:''}],stk:outs.filter(o=>o.by===p.name).map(o=>({at:o.at,d:o.d,n:o.n,q:o.q,u:o.u,r:o.r,why:o.why}))});
-      case 'stockIn': case 'stockOut': { const x=mats.find(m=>sid(m)===p.k); outs.push({d:action==='stockIn'?'In':'Out',id:Math.random().toString(36).slice(2,9),at:Date.now(),t:x[0],r:x[5],n:x[1],q:TO(p.qty,p.unit,x[3]),u:x[3],as:p.unit===x[3]?'':p.qty+' '+p.unit,why:p.why||'',by:u.name,e:u.email,m:false,c:false}); return ok(stock(u)); }
+      case 'stockIn': case 'stockOut': { const x=mats.find(m=>sid(m)===p.k), it=stock(u).items.find(m=>m.k===p.k); if (action==='stockOut' && TO(p.qty,p.unit,x[3])>(it.st||0)-it.out+1e-6) return {ok:false,error:`Not enough stock: only ${Math.max(0,(it.st||0)-it.out)} ${x[3]} of ${x[1]} is left. Stock out is not saved.`}; outs.push({d:action==='stockIn'?'In':'Out',id:Math.random().toString(36).slice(2,9),at:Date.now(),t:x[0],r:x[5],n:x[1],q:TO(p.qty,p.unit,x[3]),u:x[3],as:p.unit===x[3]?'':p.qty+' '+p.unit,why:p.why||'',by:u.name,e:u.email,m:false,c:false}); return ok(stock(u)); }
       case 'stockCancel': { const o=outs.find(o=>o.id===p.id); o.c=true; o.rj=!!p.reject; return ok(stock(u)); }
       case 'stockApprove': { const o=outs.find(o=>o.id===p.id); if (!o.m) { o.m=o.ap=true; const m=mats.find(m=>m[1]===o.n); if (m) m[4]=+(o.d==='In'?m[4]+o.q:m[4]-o.q).toFixed(3); } return ok(stock(u)); }
       case 'translate': { const H={'Stock count of finished goods':'तैयार माल की गिनती','Update dispatch register':'डिस्पैच रजिस्टर अपडेट करें','Check courier pickups':'कूरियर पिकअप देखें'}; return ok(p.list.map(x=>H[x]||'')); }
@@ -2271,7 +2289,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v54';                                          // same number as CACHE in sw.js
+const APP_V = 'v55';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
