@@ -292,7 +292,7 @@ details.room[open]>summary{background:#F6E6D6}
 .exp .lrange{margin-bottom:12px}.emon td,.emon th{padding-left:2px;padding-right:2px;font-size:13.5px}.emon tr[onclick]{cursor:pointer}.emon tr.on td{background:#FBF1E4}.emon .tt td{font-weight:700;border-top:2px solid var(--ink)}.exp .vr>b.va{font-weight:600;text-align:right}.exp .ecat small .neg,.exp .ecat small .pos{white-space:nowrap}.exp .bal{padding:16px;margin-bottom:14px}.exp .bal>span{font-size:13px;color:var(--muted);display:block}.exp .bal>b{font-size:32px;line-height:1.25;font-variant-numeric:tabular-nums}.exp .neg{color:var(--red)}.exp .pos{color:var(--green)}.exp .sm3{font-size:13px}.exp .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.exp .two .btn{margin:0;padding-left:8px;padding-right:8px}
 .exp .stot h3{font-size:16px;margin-bottom:10px}.exp .st2+.vr{margin-top:12px}.exp .st b{font-size:20px}.exp .sec{display:flex;align-items:center;justify-content:space-between;scroll-margin-top:12px}.exp .sec .chip{border:0;padding:8px 12px;font-size:13px}
 .ecat{display:block;width:100%;text-align:left;padding:10px 0;border-top:1px solid var(--line)}.ecat>div{display:flex;justify-content:space-between;gap:10px;font-size:14px}.ecat>i{display:block;height:6px;border-radius:4px;background:var(--line);margin:7px 0 5px}.ecat>i>u{display:block;height:6px;border-radius:4px;background:var(--accent)}.ecat small{font-size:12.5px;color:var(--muted)}.ecat.on>div span{font-weight:700}.ecat.on>i>u{background:var(--ink)}
-.eday{font-size:13px;font-weight:600;color:var(--muted);margin:14px 2px 6px}.elist{padding:2px 14px;margin:0}.erow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.erow:first-child{border-top:0}.erow .n{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.erow .chip{display:inline-block;margin-top:6px}.erow>div:first-child{min-width:0;overflow-wrap:anywhere}
+.eby{font-size:13px;margin-top:2px}.eby b{font-weight:600}.eday{font-size:13px;font-weight:600;color:var(--muted);margin:14px 2px 6px}.elist{padding:2px 14px;margin:0}.erow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.erow:first-child{border-top:0}.erow .n{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.erow .chip{display:inline-block;margin-top:6px}.erow>div:first-child{min-width:0;overflow-wrap:anywhere}
 .iob{display:flex;gap:6px}.inb{background:#EEEEDA;color:#4F5A1C}
 .kno{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.kno .chip{font-size:13px;padding:6px 14px;min-height:40px;border:0}.kno .chip.on{background:var(--red);color:#fff}
 .kan{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;margin:0 -16px;padding:2px 16px 14px;scroll-padding:16px;align-items:flex-start}
@@ -1662,7 +1662,7 @@ const typing = () => { const e=document.activeElement; return !!e && /^(INPUT|SE
 function expRows(){
   const D=S.exp; if (!D) return [];
   const w=[...(S.expJust||[]).map(x=>[x,1]), ...queue().filter(x=>x.action==='expAdd').map(x=>[x,0])].map(([x,sent],k)=>{ const p=x.payload, inn=p.dir==='In', am=Math.round(p.amt*100)/100, what=p.what||(inn?'Cash received':'');
-    return {i:1e6+k, d:p.date, p:what, c:inn?'Cash received':expCat(what+' '+(p.why||'')), a:inn?am:0, o:inn?0:am, r:p.why||'', k:'', wait:!sent}; });
+    return {i:1e6+k, d:p.date, p:what, c:inn?'Cash received':expCat(what+' '+(p.why||'')), a:inn?am:0, o:inn?0:am, r:p.why||'', k:'', by:S.home.user.name, wait:!sent}; });
   return D.rows.concat(w);
 }
 const expOpen = x => x.c==='Opening balance';
@@ -1699,7 +1699,7 @@ function expReport(R, m, now, t, P){
     ${P?`<div class="vr"><span class="vb"><span>Compared with last month</span>${P.upto?`<small>Only till ${P.upto}, the same number of days</small>`:''}</span><b class="va">${expDiff(t.out,P.s.out,P)}</b></div>`:''}
     <div class="vr"><span>Average of one expense</span><b>${rsx(Math.round(t.out/t.nout))}</b></div>
     <div class="vr"><span>Average on a day with expense</span><b>${rsx(Math.round(t.out/days))}</b></div>
-    <h4>Biggest expenses</h4><table class="tbl">${big.map(x=>`<tr><td><b>${esc(x.p||'No details')}</b><div class="muted sm2">${x.d?niceDate(x.d):''}${x.r?' · '+esc(x.r):''}</div></td><td class="n"><b>${rsx(x.o)}</b></td></tr>`).join('')}</table></div>`;
+    <h4>Biggest expenses</h4><table class="tbl">${big.map(x=>`<tr><td><b>${esc(x.p||'No details')}</b><div class="muted sm2">${x.d?niceDate(x.d):''}${x.r?' · '+esc(x.r):''}</div>${x.by?`<div class="eby"><span>Added by</span> <b>${esc(x.by)}</b></div>`:''}</td><td class="n"><b>${rsx(x.o)}</b></td></tr>`).join('')}</table></div>`;
 }
 function expCard(){
   if (!S.home.expense) return ''; if (!S.exp) { const c=LS.get(ck('exp')); if (c) S.exp=c.data; }
@@ -1727,12 +1727,12 @@ function vExpense(){
 }
 function expJump(){ const e=$('#expl'); if (e && S.expF) e.scrollIntoView({behavior:'smooth',block:'start'}); }
 function expList(R,m,F){
-  const q=(S.expQ||'').trim().toLowerCase(), L=R.filter(x=>(m==='all'||x.d.slice(0,7)===m) && (!F||(F==='In'?x.a>0&&!expOpen(x):F==='Out'?x.o>0&&!expOpen(x):F==='k'?!!x.k:x.c===F.slice(2)&&x.o>0)) && (!q||(x.p+' '+x.r+' '+x.c+' '+(x.a||x.o)).toLowerCase().includes(q))).sort((a,z)=>a.d<z.d?1:a.d>z.d?-1:z.i-a.i);
+  const q=(S.expQ||'').trim().toLowerCase(), L=R.filter(x=>(m==='all'||x.d.slice(0,7)===m) && (!F||(F==='In'?x.a>0&&!expOpen(x):F==='Out'?x.o>0&&!expOpen(x):F==='k'?!!x.k:x.c===F.slice(2)&&x.o>0)) && (!q||(x.p+' '+x.r+' '+x.c+' '+(x.by||'')+' '+(x.a||x.o)).toLowerCase().includes(q))).sort((a,z)=>a.d<z.d?1:a.d>z.d?-1:z.i-a.i);
   if (!L.length) return `<div class="card empty"><b>${q||F?'Nothing found':'No entries in this month'}</b></div>`;
   const n=S.expN||40; let day='', h='';
   L.slice(0,n).forEach(x=>{ if (x.d!==day) { h+=(day?'</div>':'')+`<div class="eday">${x.d?dayName(new Date(x.d+'T00:00').getTime()):'No date'}</div><div class="card elist">`; day=x.d; }
     const both=x.a>0&&x.o>0;
-    h+=`<div class="erow"><div><b>${esc(x.p||'No details')}</b>${x.r?`<div class="muted sm3">${esc(x.r)}</div>`:''}<div class="muted sm3"><span>${esc(x.c)}</span></div>${x.wait?'<span class="chip amber">Saving in the sheet…</span>':x.k?`<span class="chip amber">${esc(x.k)}</span>`:''}</div>
+    h+=`<div class="erow"><div><b>${esc(x.p||'No details')}</b>${x.r?`<div class="muted sm3">${esc(x.r)}</div>`:''}<div class="muted sm3"><span>${esc(x.c)}</span></div>${x.by?`<div class="eby"><span>Added by</span> <b>${esc(x.by)}</b></div>`:''}${x.wait?'<span class="chip amber">Saving in the sheet…</span>':x.k?`<span class="chip amber">${esc(x.k)}</span>`:''}</div>
       <div class="n">${x.a||!x.o?`<b class="pos">+${rsx(x.a)}</b>`:''}${both?'<br>':''}${x.o?`<b class="neg">−${rsx(x.o)}</b>`:''}</div></div>`; });
   return h+'</div>'+(L.length>n?`<button class="btn ghost" onclick="S.expN=${n+60};render()">Show more</button>`:'');
 }
@@ -2193,11 +2193,11 @@ const Demo = (()=>{
   const rooms={'yash@robust.demo':['Packing stock']}, mats=[['PM','Pouch 500 gm','','Pcs',1200,'Packing stock'],['PM','Packing Tape','','Roll',45,'Packing stock'],['RM','Rice Flour','RF-01','Kg',45,'RM-1'],['RM','Fish Oil','FO-02','Ltr',8,'RM-2']];
   let outs=[{id:'d1',at:Date.now()-26*36e5,t:'PM',r:'Packing stock',n:'Packing Tape',q:3,u:'Roll',as:'',why:'Dispatch',by:'Yash',e:'yash@robust.demo',m:true,c:false},{id:'d2',at:Date.now()-2*36e5,t:'RM',r:'RM-1',n:'Rice Flour',q:0.5,u:'Kg',as:'500 Gm',why:'',by:'Sonu',e:'sonu@robust.demo',m:false,c:false}];
   const eR=[['porter','Porter & local delivery'],['vrl','VRL & courier'],['fuel','Fuel'],['lunch','Food & refreshments']], eD=n=>ymd(new Date(now.getTime()-n*864e5));
-  const eX=[[70,'Opening Balance','Opening balance',0,1000,''],[45,'Cash Received','Cash received',9000,0,'Owner'],[44,'Porter','Porter & local delivery',0,450,'Pet Point'],[43,'VRL','VRL & courier',0,2300,''],[2,'Paytm Received','Cash received',5000,0,''],[2,'Lunch','Food & refreshments',0,600,'Saturday'],[1,'Fuel','Fuel',0,500,'Yash'],[1,'Porter','Porter & local delivery',0,1204,'Fat powder'],[0,'Machine part','Other',0,3750,'']].map((x,i)=>({i:i+6,d:eD(x[0]),p:x[1],c:x[2],a:x[3],o:x[4],r:x[5],k:i===3?'Date missing':''}));
+  const eX=[[70,'Opening Balance','Opening balance',0,1000,''],[45,'Cash Received','Cash received',9000,0,'Owner'],[44,'Porter','Porter & local delivery',0,450,'Pet Point'],[43,'VRL','VRL & courier',0,2300,''],[2,'Paytm Received','Cash received',5000,0,''],[2,'Lunch','Food & refreshments',0,600,'Saturday'],[1,'Fuel','Fuel',0,500,'Yash'],[1,'Porter','Porter & local delivery',0,1204,'Fat powder'],[0,'Machine part','Other',0,3750,'']].map((x,i)=>({i:i+6,d:eD(x[0]),p:x[1],c:x[2],a:x[3],o:x[4],r:x[5],k:i===3?'Date missing':'',by:i===6?'Preeti':i===7?'Ritika':''}));
   const sid=x=>x[0]+'|'+x[1]+'|'+x[5];
   const stock=u=>{ const adm=u.role==='admin', rs=rooms[u.email]||[]; return JSON.parse(JSON.stringify({rooms:rs,admin:adm,canIn:true,errors:[],all:adm?[{r:'Packing stock',name:'Yash',ok:true},{r:'RM-2',name:'Lakshman',ok:true},{r:'RM-1',name:'Sonu',ok:true},{r:'Finished Goods',name:'Babloo',ok:false}]:[],moves:[{at:Date.now()-5*36e5,h:true,t:'RM',n:'Fish Oil',d:'In',q:5,u:'Ltr',r:'RM-2',why:'Inward from supplier'},{at:Date.now()-30*36e5,h:true,t:'PM',n:'Pouch 500 gm',d:'Out',q:100,u:'Pcs',r:'Packing stock',why:'Dispatch'}].filter(x=>adm||rs.includes(x.r)),items:mats.filter(x=>adm||rs.includes(x[5])).map(x=>({k:sid(x),t:x[0],n:x[1],s:x[2],u:x[3],st:x[4],r:x[5],out:outs.filter(o=>!o.m&&!o.c&&o.d!=='In'&&o.n===x[1]).reduce((a,o)=>a+o.q,0),inn:outs.filter(o=>!o.m&&!o.c&&o.d==='In'&&o.n===x[1]).reduce((a,o)=>a+o.q,0)})),
     entries:outs.filter(o=>adm||rs.includes(o.r)).sort((a,z)=>z.at-a.at).map(o=>({...o,own:o.e===u.email}))})); };
-  const home=u=>({user:u,today:t,expense:u.email==='preeti@robust.demo'?{edit:true}:u.role==='admin'?{edit:false}:null,notes:[...(nts[u.email]||[])],stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'If Credit then Yes',options:['Yes','No'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead Time To Prepare Stock (days)',type:'number',on:'No'},{col:'G',label:'Product Name',on:'No'}]}},
+  const home=u=>({user:u,today:t,expense:/^(preeti|ritika)@/.test(u.email)?{edit:true}:u.role==='admin'?{edit:false}:null,notes:[...(nts[u.email]||[])],stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:'https://forms.gle/',stepFields:{S2:[{col:'D',label:'If Credit then Yes',options:['Yes','No'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead Time To Prepare Stock (days)',type:'number',on:'No'},{col:'G',label:'Product Name',on:'No'}]}},
     attendance:Object.assign({linked:true,state:'out',entries:[],firstIn:'',lastOut:'',hours:0},att[u.email]||{}),
     checklist:chk.filter(c=>c.email===u.email&&(c.day===t||!c.done||(c.doneOn||'').slice(0,10)===t)).map(c=>({...c,overdue:!c.done&&c.day<t})),
     delegations:dels.filter(d=>d.name===u.delName&&d.status!=='Completed').map(d=>({...d,overdue:d.due<t})),
@@ -2216,8 +2216,8 @@ const Demo = (()=>{
       case 'home': return ok(home(u));
       case 'logout': return ok(true);
       case 'stock': return ok(stock(u));
-      case 'exp': return u.email==='preeti@robust.demo'||u.role==='admin' ? ok(JSON.parse(JSON.stringify({edit:u.role!=='admin',rows:eX,rules:eR}))) : {ok:false,error:'The expense sheet is not open for your email'};
-      case 'expAdd': { const q=' '+(p.what+' '+(p.why||'')).toLowerCase()+' ', inn=p.dir==='In', f=eR.find(x=>q.includes(' '+x[0]+' ')); eX.push({i:eX.length+6,d:p.date,p:p.what||'Cash received',c:inn?'Cash received':f?f[1]:'Other',a:inn?p.amt:0,o:inn?0:p.amt,r:p.why||'',k:''}); return ok(home(u)); }
+      case 'exp': return /^(preeti|ritika)@/.test(u.email)||u.role==='admin' ? ok(JSON.parse(JSON.stringify({edit:u.role!=='admin',rows:eX,rules:eR}))) : {ok:false,error:'The expense sheet is not open for your email'};
+      case 'expAdd': { const q=' '+(p.what+' '+(p.why||'')).toLowerCase()+' ', inn=p.dir==='In', f=eR.find(x=>q.includes(' '+x[0]+' ')); eX.push({i:eX.length+6,d:p.date,p:p.what||'Cash received',c:inn?'Cash received':f?f[1]:'Other',a:inn?p.amt:0,o:inn?0:p.amt,r:p.why||'',k:'',by:u.name}); return ok(home(u)); }
       case 'stockFind': { const s=stock(u), old={at:new Date(now.getFullYear()-1,4,12,15,10).getTime(),h:true,t:'RM',n:'Fish Oil',d:'In',q:20,u:'Ltr',r:'RM-2',why:'Old inward'}, f=x=>x.n.toLowerCase().includes((p.q||'').toLowerCase())&&(!p.year||String(new Date(x.at).getFullYear())===p.year);
         return ok({more:false,moves:[...s.moves,...(u.role==='admin'?[old]:[])].filter(f),entries:s.entries.filter(f),years:[String(now.getFullYear()),String(now.getFullYear()-1)]}); }
       case 'person': return ok({name:p.name,from:p.from,to:p.to,late:'10:30',days:[t,at(-1,1).slice(0,10)],chk:[{t:'Update dispatch register',p:t+' 11:00',a:''},{t:'Attendance - LOG OUT',p:at(-1,18),a:at(-1,18,25)}],del:[{t:'Repair sealing machine',p:at(-1,1).slice(0,10),a:t+' 10:55',done:true,rev:1}],fms:[{t:'S4 Pack & Dispatch',s:'Pet Point · ORD-0061',p:at(-1,17,30),a:at(-1,16)}],att:[{d:at(-1,1).slice(0,10),i:'09:50',o:'18:30'},{d:t,i:'10:48',o:''}],stk:outs.filter(o=>o.by===p.name).map(o=>({at:o.at,d:o.d,n:o.n,q:o.q,u:o.u,r:o.r,why:o.why}))});
@@ -2260,7 +2260,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v51';                                          // same number as CACHE in sw.js
+const APP_V = 'v52';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;

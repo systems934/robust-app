@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-28a';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-28b';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -1772,15 +1772,27 @@ function expRole_(u) {
 function expState_() { try { expBase_(); return 'connected'; } catch (e) { return 'cannot open its sheet'; } }
 function expBase_() {
   return snap_('exp', () => {
-    const sh = tab_('expense', 'Expense Sheet'), last = sh.getLastRow(), rows = [], money = v => Math.round((Number(v) || 0) * 100) / 100;
+    const sh = tab_('expense', 'Expense Sheet'), last = sh.getLastRow(), by = expBy_(sh), rows = [], money = v => Math.round((Number(v) || 0) * 100) / 100;
     if (last > 8) sh.getRange(9, 1, last - 8, 9).getValues().forEach(x => {
       if (!(Number(x[0]) > 0)) return;
-      rows.push({ i: Number(x[0]), d: x[1] instanceof Date ? ymd_(x[1]) : '', p: str_(x[2]), c: str_(x[3]), a: money(x[4]), o: money(x[5]), r: str_(x[7]), k: str_(x[8]) });
+      rows.push({ i: Number(x[0]), d: x[1] instanceof Date ? ymd_(x[1]) : '', p: str_(x[2]), c: str_(x[3]), a: money(x[4]), o: money(x[5]), r: str_(x[7]), k: str_(x[8]), by: by[x[0]] || '' });
     });
     let rules = [];
     try { rules = tab_('expense', 'Expense Summary').getRange(10, 11, 100, 2).getValues().map(x => [low_(x[0]), str_(x[1])]).filter(x => x[0] && x[1]); } catch (e) {}
     return { rows: rows, rules: rules };
   });
+}
+/** The typed tab: the one the formulas of "Expense Sheet" read, so next year's tab works too */
+function expSrc_(view) { return (str_(view.getRange(9, 1).getFormula()).match(/'([^']+)'!/) || [])[1] || ''; }
+/** Who added it: column "Added By" (I) of the typed tab, by row number */
+function expBy_(view) {
+  const o = {};
+  try {
+    const src = expSrc_(view), sh = src && tab_('expense', src), n = sh ? sh.getLastRow() : 0; if (!n) return o;
+    const v = sh.getRange(1, 9, n, 1).getValues(), h = v.findIndex(x => low_(x[0]) === 'added by'); if (h < 0) return o;
+    v.forEach((x, i) => { if (i > h && str_(x[0])) o[i + 1] = str_(x[0]); });
+  } catch (e) {}
+  return o;
 }
 function exp_(u) {
   const role = expRole_(u); if (!role) throw new Error('The expense sheet is not open for your email');
@@ -1797,11 +1809,11 @@ function expAdd_(u, p) {
   const what = text(p.what, 80) || (inn ? 'Cash received' : ''); if (!what) throw new Error('Write what the money was for');
   if (/opening/i.test(what)) throw new Error('The word "opening" is only for the opening balance');
   const id = 'App ' + (str_(p.rid) || Utilities.getUuid()).slice(0, 40);
-  // the typed tab is the one the formulas read, so next year's tab works too
-  const view = tab_('expense', 'Expense Sheet'), src = (str_(view.getRange(9, 1).getFormula()).match(/'([^']+)'!/) || [])[1]; if (!src) throw new Error('The expense sheet has changed. Tell MIS.');
+  const view = tab_('expense', 'Expense Sheet'), src = expSrc_(view); if (!src) throw new Error('The expense sheet has changed. Tell MIS.');
   const sh = tab_('expense', src), n = sh.getLastRow(), v = sh.getRange(1, 3, n, 6).getValues();                          // C Date, D Particulars, E Cash IN, F Cash OUT, G Balance, H Remarks
   const h = v.findIndex(x => low_(x[0]) === 'date' && low_(x[1]) === 'particulars'); if (h < 0 || low_(v[h][2]) !== 'cash in' || low_(v[h][3]) !== 'cash out') throw new Error('The columns of the expense sheet have changed. Tell MIS.');
   let last = h + 1; v.forEach((x, i) => { if (i > h && [0, 1, 2, 3, 5].some(k => str_(x[k]))) last = i + 1; });
+  const top = str_(sh.getRange(h + 1, 9).getValue()); if (top && low_(top) !== 'added by') throw new Error('The columns of the expense sheet have changed. Tell MIS.');      // column I is for the name
   const from = Math.max(h + 2, last - 79);
   if (last >= from && sh.getRange(from, 4, last - from + 1, 1).getNotes().some(x => str_(x[0]).indexOf(id) >= 0)) return NO_HOME_ ? null : exp_(u);      // saved before, only the answer was lost
   const row = last + 1; if (row + 3 > view.getMaxRows()) throw new Error('The expense sheet is full. Tell MIS.');
@@ -1809,12 +1821,13 @@ function expAdd_(u, p) {
   try {
     sh.getRange(row, 3).setNumberFormat('@');                                                                             // the date as typed text, day first: the sheet reads 5/12 as 12 May otherwise
     sh.getRange(row, 3, 1, 4).setValues([[m[3] + '/' + m[2] + '/' + m[1], what, inn ? amt : '', inn ? '' : amt]]);
-    sh.getRange(row, 8).setValue(text(p.why, 120));
+    if (!top) sh.getRange(h + 1, 9).setValue('Added By');
+    sh.getRange(row, 8, 1, 2).setValues([[text(p.why, 120), text(u.name || u.email, 60)]]);
     if (!sh.getRange(row, 7).getFormula()) sh.getRange(row, 7).setFormula(last > h + 1 ? '=(G' + last + '+E' + row + ')-F' + row : '=E' + row + '-F' + row);
     sh.getRange(row, 4).setNote('Added in the app by ' + str_(u.name || u.email).slice(0, 60) + ', ' + dt_(new Date()) + ' · ' + id);
     SpreadsheetApp.flush();
   } catch (e) {
-    try { sh.getRange(row, 3, 1, 4).clearContent(); sh.getRange(row, 8).clearContent(); sh.getRange(row, 4).setNote(''); SpreadsheetApp.flush(); } catch (x) {}
+    try { sh.getRange(row, 3, 1, 4).clearContent(); sh.getRange(row, 8, 1, 2).clearContent(); sh.getRange(row, 4).setNote(''); SpreadsheetApp.flush(); } catch (x) {}
     throw new Error('The expense sheet did not accept the entry. Nothing was saved. ' + e.message);
   }
   snapSaved_('exp');
