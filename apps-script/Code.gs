@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-28b';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-28c';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -1796,7 +1796,8 @@ function expBy_(view) {
 }
 function exp_(u) {
   const role = expRole_(u); if (!role) throw new Error('The expense sheet is not open for your email');
-  const b = expBase_(); return { edit: role === 'edit', rows: b.rows, rules: b.rules };
+  const b = expBase_(); const names = (CONFIG.EXPENSE_EMAILS || []).map(e => { const p = profile_(e); return p ? str_(p.name) : ''; });
+  return { edit: role === 'edit', rows: b.rows, rules: b.rules, people: names.filter((n, i) => n && names.indexOf(n) === i) };
 }
 /** One new entry in the first empty row of the typed tab, written the same way as by hand */
 function expAdd_(u, p) {

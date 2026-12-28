@@ -292,7 +292,7 @@ details.room[open]>summary{background:#F6E6D6}
 .exp .lrange{margin-bottom:12px}.emon td,.emon th{padding-left:2px;padding-right:2px;font-size:13.5px}.emon tr[onclick]{cursor:pointer}.emon tr.on td{background:#FBF1E4}.emon .tt td{font-weight:700;border-top:2px solid var(--ink)}.exp .vr>b.va{font-weight:600;text-align:right}.exp .ecat small .neg,.exp .ecat small .pos{white-space:nowrap}.exp .bal{padding:16px;margin-bottom:14px}.exp .bal>span{font-size:13px;color:var(--muted);display:block}.exp .bal>b{font-size:32px;line-height:1.25;font-variant-numeric:tabular-nums}.exp .neg{color:var(--red)}.exp .pos{color:var(--green)}.exp .sm3{font-size:13px}.exp .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.exp .two .btn{margin:0;padding-left:8px;padding-right:8px}
 .exp .stot h3{font-size:16px;margin-bottom:10px}.exp .st2+.vr{margin-top:12px}.exp .st b{font-size:20px}.exp .sec{display:flex;align-items:center;justify-content:space-between;scroll-margin-top:12px}.exp .sec .chip{border:0;padding:8px 12px;font-size:13px}
 .ecat{display:block;width:100%;text-align:left;padding:10px 0;border-top:1px solid var(--line)}.ecat>div{display:flex;justify-content:space-between;gap:10px;font-size:14px}.ecat>i{display:block;height:6px;border-radius:4px;background:var(--line);margin:7px 0 5px}.ecat>i>u{display:block;height:6px;border-radius:4px;background:var(--accent)}.ecat small{font-size:12.5px;color:var(--muted)}.ecat.on>div span{font-weight:700}.ecat.on>i>u{background:var(--ink)}
-.eby{font-size:13px;margin-top:2px}.eby b{font-weight:600}.eday{font-size:13px;font-weight:600;color:var(--muted);margin:14px 2px 6px}.elist{padding:2px 14px;margin:0}.erow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.erow:first-child{border-top:0}.erow .n{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.erow .chip{display:inline-block;margin-top:6px}.erow>div:first-child{min-width:0;overflow-wrap:anywhere}
+.eby{font-size:13px;margin-top:2px}.eby b{font-weight:600}.ewho{margin-bottom:12px}.ewho>span{display:block;font-size:13px;color:var(--muted);margin:0 2px 6px}.exp .ewho .lrange{margin:0}.etot{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 14px;margin:10px 0 0}.etot span,.etot small{display:block;font-size:12.5px;color:var(--muted)}.etot b{font-size:18px}.eday{font-size:13px;font-weight:600;color:var(--muted);margin:14px 2px 6px}.elist{padding:2px 14px;margin:0}.erow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.erow:first-child{border-top:0}.erow .n{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.erow .chip{display:inline-block;margin-top:6px}.erow>div:first-child{min-width:0;overflow-wrap:anywhere}
 .iob{display:flex;gap:6px}.inb{background:#EEEEDA;color:#4F5A1C}
 .kno{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.kno .chip{font-size:13px;padding:6px 14px;min-height:40px;border:0}.kno .chip.on{background:var(--red);color:#fff}
 .kan{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;margin:0 -16px;padding:2px 16px 14px;scroll-padding:16px;align-items:flex-start}
@@ -859,7 +859,7 @@ async function logout(force){
   if (S.auth) LS.del('robust_pin_'+S.auth.email);
   LS.del('robust_auth'); LS.set('robust_pintries',0);
   const last = S.auth && S.auth.email;
-  Object.assign(S,{auth:null,tab:'home',home:null,dash:null,board:null,stock:null,exp:null,expJust:[],expM:'',expQ:'',expF:'',stkQ:'',hq:'',hy:'',hres:null,who:'',per:null,empQ:'',ea:null,eaWork:null,stkFull:null,taskTab:'',eaF:'',eaQ:'',eaP:'',locked:false});
+  Object.assign(S,{auth:null,tab:'home',home:null,dash:null,board:null,stock:null,exp:null,expJust:[],expM:'',expQ:'',expF:'',expWho:'',stkQ:'',hq:'',hy:'',hres:null,who:'',per:null,empQ:'',ea:null,eaWork:null,stkFull:null,taskTab:'',eaF:'',eaQ:'',eaP:'',locked:false});
   showLogin('email', last);
 }
 
@@ -1723,12 +1723,20 @@ function vExpense(){
     <div class="sec" id="expl"><h3>Entries</h3>${F.slice(0,2)==='c:'?`<button class="chip" onclick="S.expF='';render()"><span>${esc(F.slice(2))}</span> ✕</button>`:''}</div>
     <div class="lrange">${[['','All'],['In','Money in'],['Out','Money out'],...(chk?[['k','To check '+chk]]:[])].map(x=>`<button class="${F===x[0]?'on':''}" onclick="S.expF='${x[0]}';S.expN=0;render()">${x[1]}</button>`).join('')}</div>
     <div class="field"><input id="expq" type="search" placeholder="Search expense, name or remark" value="${esc(S.expQ||'')}" oninput="S.expQ=this.value;S.expN=0;render()"></div>
-    ${expList(R,m,F)}</main>`;
+    ${expPeople(R,m)}${expList(R,m,F)}</main>`;
+}
+/* Who added it: one button for each person, with that person's total for the chosen month */
+const expBy = x => (x.by||'').trim().toLowerCase();
+function expPeople(R, m){
+  const N={}; [...(S.exp.people||[]),...R.map(x=>x.by||'')].forEach(n=>{ n=n.trim(); if (n && !N[n.toLowerCase()]) N[n.toLowerCase()]=n; });
+  const L=Object.entries(N); if (!L.length) return ''; const w=S.expWho&&N[S.expWho]?S.expWho:'', t=w&&expSum(R.filter(x=>expBy(x)===w&&(m==='all'||x.d.slice(0,7)===m)),'all');
+  return `<div class="ewho"><span>Added by</span><div class="lrange">${[['','Everyone'],...L].map(x=>`<button class="${w===x[0]?'on':''}" data-v="${esc(x[0])}" onclick="S.expWho=this.dataset.v;S.expN=0;render()">${esc(x[1])}</button>`).join('')}</div>
+    ${t?`<div class="card etot"><div><span>Total money in</span><b class="pos">${rsx(t.in)}</b><small>${t.nin} ${t.nin===1?'entry':'entries'}</small></div><div><span>Total money out</span><b class="neg">${rsx(t.out)}</b><small>${t.nout} ${t.nout===1?'entry':'entries'}</small></div></div>`:''}</div>`;
 }
 function expJump(){ const e=$('#expl'); if (e && S.expF) e.scrollIntoView({behavior:'smooth',block:'start'}); }
 function expList(R,m,F){
-  const q=(S.expQ||'').trim().toLowerCase(), L=R.filter(x=>(m==='all'||x.d.slice(0,7)===m) && (!F||(F==='In'?x.a>0&&!expOpen(x):F==='Out'?x.o>0&&!expOpen(x):F==='k'?!!x.k:x.c===F.slice(2)&&x.o>0)) && (!q||(x.p+' '+x.r+' '+x.c+' '+(x.by||'')+' '+(x.a||x.o)).toLowerCase().includes(q))).sort((a,z)=>a.d<z.d?1:a.d>z.d?-1:z.i-a.i);
-  if (!L.length) return `<div class="card empty"><b>${q||F?'Nothing found':'No entries in this month'}</b></div>`;
+  const q=(S.expQ||'').trim().toLowerCase(), who=S.expWho&&(R.some(x=>expBy(x)===S.expWho)||(S.exp.people||[]).some(n=>n.trim().toLowerCase()===S.expWho))?S.expWho:'', L=R.filter(x=>(!who||expBy(x)===who) && (m==='all'||x.d.slice(0,7)===m) && (!F||(F==='In'?x.a>0&&!expOpen(x):F==='Out'?x.o>0&&!expOpen(x):F==='k'?!!x.k:x.c===F.slice(2)&&x.o>0)) && (!q||(x.p+' '+x.r+' '+x.c+' '+(x.by||'')+' '+(x.a||x.o)).toLowerCase().includes(q))).sort((a,z)=>a.d<z.d?1:a.d>z.d?-1:z.i-a.i);
+  if (!L.length) return `<div class="card empty"><b>${q||F||who?'Nothing found':'No entries in this month'}</b></div>`;
   const n=S.expN||40; let day='', h='';
   L.slice(0,n).forEach(x=>{ if (x.d!==day) { h+=(day?'</div>':'')+`<div class="eday">${x.d?dayName(new Date(x.d+'T00:00').getTime()):'No date'}</div><div class="card elist">`; day=x.d; }
     const both=x.a>0&&x.o>0;
@@ -1762,7 +1770,7 @@ function expForm(dir){
     const key=[amt,what,why,date].join('|').toLowerCase();
     if (sure!==key && expRows().some(x=>x.d===date && (inn?x.a:x.o)===amt && x.p.trim().toLowerCase()===(what||'Cash received').toLowerCase() && x.r.trim().toLowerCase()===why.toLowerCase())) { sure=key; w('The same entry is already there for this date.'); btn.textContent='Save anyway'; return; }
     btn.disabled=true;
-    try { await call('expAdd',{dir,amt,what,why,date}); S.expM = date.slice(0,7)===today.slice(0,7)?'':date.slice(0,7); S.expF=''; S.expQ=''; closeSheet(); vib(25); okToast(inn?'Money in saved ✔':'Expense saved ✔'); render(); }
+    try { await call('expAdd',{dir,amt,what,why,date}); S.expM = date.slice(0,7)===today.slice(0,7)?'':date.slice(0,7); S.expF=''; S.expQ=''; S.expWho=''; closeSheet(); vib(25); okToast(inn?'Money in saved ✔':'Expense saved ✔'); render(); }
     catch(e){ btn.disabled=false; }
   };
 }
@@ -2216,7 +2224,7 @@ const Demo = (()=>{
       case 'home': return ok(home(u));
       case 'logout': return ok(true);
       case 'stock': return ok(stock(u));
-      case 'exp': return /^(preeti|ritika)@/.test(u.email)||u.role==='admin' ? ok(JSON.parse(JSON.stringify({edit:u.role!=='admin',rows:eX,rules:eR}))) : {ok:false,error:'The expense sheet is not open for your email'};
+      case 'exp': return /^(preeti|ritika)@/.test(u.email)||u.role==='admin' ? ok(JSON.parse(JSON.stringify({edit:u.role!=='admin',people:['Preeti','Ritika'],rows:eX,rules:eR}))) : {ok:false,error:'The expense sheet is not open for your email'};
       case 'expAdd': { const q=' '+(p.what+' '+(p.why||'')).toLowerCase()+' ', inn=p.dir==='In', f=eR.find(x=>q.includes(' '+x[0]+' ')); eX.push({i:eX.length+6,d:p.date,p:p.what||'Cash received',c:inn?'Cash received':f?f[1]:'Other',a:inn?p.amt:0,o:inn?0:p.amt,r:p.why||'',k:'',by:u.name}); return ok(home(u)); }
       case 'stockFind': { const s=stock(u), old={at:new Date(now.getFullYear()-1,4,12,15,10).getTime(),h:true,t:'RM',n:'Fish Oil',d:'In',q:20,u:'Ltr',r:'RM-2',why:'Old inward'}, f=x=>x.n.toLowerCase().includes((p.q||'').toLowerCase())&&(!p.year||String(new Date(x.at).getFullYear())===p.year);
         return ok({more:false,moves:[...s.moves,...(u.role==='admin'?[old]:[])].filter(f),entries:s.entries.filter(f),years:[String(now.getFullYear()),String(now.getFullYear()-1)]}); }
@@ -2260,7 +2268,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v52';                                          // same number as CACHE in sw.js
+const APP_V = 'v53';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
