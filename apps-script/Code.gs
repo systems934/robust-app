@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-29c';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-29d';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -118,6 +118,7 @@ const ACTIONS = {
   addDelegation: addDelegation_,
   eaTasks: eaTasks_, eaWork: eaWork_, eaAdd: eaAdd_, eaRevise: eaRevise_, eaDoer: eaDoer_, eaRemark: eaRemark_, eaDone: eaDone_, eaDelete: eaDelete_, eaRestore: eaRestore_,
   fmsDone: fmsDone_,
+  purItems: purItems_,
   custIssue: custIssue_,
   stock: (u, p) => { FRESH_ = !!p.fresh; return stock_(u); },
   stockFind: stockFind2_,
@@ -528,7 +529,7 @@ function home_(u) {
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
   // The company's own attendance page: a different one for admin and staff (empty = no button)
   const pages = CONFIG.ATTENDANCE_PAGES || {}, attUrl = str_(u.role === 'admin' ? pages.admin : pages.staff);
-  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: orderForm_(u, CONFIG.ORDER_FORM_URL, CONFIG.ORDER_FORM_BY), stepFields: stepFields_(), ...(purOn_() ? { pur: 1, purFields: PUR_FIELDS_, purFormUrl: orderForm_(u, CONFIG.PURCHASE_FORM_URL, CONFIG.PURCHASE_FORM_BY) } : {}), ci: 1, pushKey: props_().getProperty('push_pub') || '' };
+  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: orderForm_(u, CONFIG.ORDER_FORM_URL, CONFIG.ORDER_FORM_BY), stepFields: stepFields_(), ...(purOn_() ? { pur: 1, ...(stockOn_() ? { purStk: 1 } : {}), purFields: PUR_FIELDS_, purFormUrl: orderForm_(u, CONFIG.PURCHASE_FORM_URL, CONFIG.PURCHASE_FORM_BY) } : {}), ci: 1, pushKey: props_().getProperty('push_pub') || '' };
   // New email: ask the name first
   if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
@@ -1244,6 +1245,27 @@ function purEach_(cb) {
   if (!purOn_()) return;
   try { const m = purModel_(); m.orders.forEach(r => r._st.forEach(s => cb(s, r, m))); } catch (e) { Logger.log('Purchase: ' + e.message); }
 }
+/** Names of all materials, for the Incharge who has an Inward step now (goods can belong to any room; no quantities are sent) */
+function purItems_(u) {
+  if (!purOn_() || !stockOn_()) throw new Error('Stock Out is not set up yet');
+  if (u.role !== 'admin' && !purSnap_().open.some(x => x.stepCode === 'S4' && x.doerEmail === u.email)) throw new Error('This step is not assigned to you');
+  const b = stockBase_(); if (b.error) throw new Error('The Stock Out sheet did not open. Tell MIS.');
+  return { items: b.items.map(x => ({ k: stockId_(x), n: x.n, t: x.t, u: x.u, r: x.r })) };
+}
+/** Inward: checks everything typed before anything is written. null = an older app that did not ask */
+function purStock_(p, item) {
+  if (item.stepCode !== 'S4' || !stockOn_() || (!Array.isArray(p.stock) && p.noStock === undefined)) return null;
+  const list = Array.isArray(p.stock) ? p.stock : [], why = str_(p.noStock);
+  if (!list.length) { if (!why) throw new Error('Choose the material, or write why there is no stock to add'); return { list: [], note: 'No stock added: ' + why }; }
+  if (list.length > 20) throw new Error('Not more than 20 materials at one time');
+  const b = stockBase_(); if (b.error) throw new Error('The Stock Out sheet did not open. Tell MIS.');
+  const seen = {}, out = list.map(z => {
+    const x = b.items.find(i => stockId_(i) === str_(z.k)); if (!x) throw new Error('Material not found. Refresh and try again.');
+    if (seen[z.k]) throw new Error(x.n + ' is there two times'); seen[z.k] = 1;
+    try { return { x: x, t: stockQty_(x, z) }; } catch (e) { throw new Error(x.n + ': ' + e.message); }
+  });
+  return { list: out, note: 'Stock in sent: ' + out.map(z => z.x.n + ' ' + z.t.typed + ' ' + z.t.as).join(', ') };
+}
 function purDone_(u, p) {
   if (!purOn_()) throw new Error('Purchase FMS is not set up yet');
   const find = () => purSnap_().open.find(x => x.orderId === str_(p.orderId) && x.stepCode === str_(p.stepCode)); let line = null;
@@ -1263,6 +1285,17 @@ function purDone_(u, p) {
     const at_ = head.findIndex(x => x.indexOf(f.h) >= 0);
     row[at_ >= 0 ? at_ : f.col.charCodeAt(0) - 65] = f.type === 'rate' && val ? Number(val) : text_(val, 200);
   });
+  const stk = purStock_(p, item);
+  if (stk) {
+    const c = head.findIndex(x => x.indexOf('remark') >= 0); row[c >= 0 ? c : 6] = plain_(stk.note, 400);
+    // The entry number comes from the order: if the step is sent again after an error, the same goods are not added twice
+    const log = stockLog_();
+    stk.list.forEach((z, i) => {
+      const id = 'S' + item.orderId + '-' + (i + 1), old = log.filter(x => x.id === id || x.id.indexOf(id + '.') === 0);
+      if (old.some(x => !x.c && x.n === z.x.n && Math.abs(x.q - z.t.q) < 1e-6)) return;
+      stockPut_(u, z.x, z.t, ['Inward ' + item.orderId, item.po, item.customer].filter(String).join(' · '), 'In', at, old.length ? id + '.' + old.length : id);
+    });
+  }
   const cell = bill ? null : tab_('purchase', 'FMS').getRange(item._row, item._ac + 1), typed = cell && !cell.getFormula();
   sh.appendRow(row);
   if (typed) cell.setValue(at);
@@ -1923,21 +1956,30 @@ function stockOut_(u, p, dir) {
   const b = stockBase_(); if (b.error) throw new Error('The Stock Out sheet did not open. Tell MIS.');
   const x = b.items.find(i => stockId_(i) === str_(p.k)); if (!x) throw new Error('Material not found. Refresh and try again.');
   if (u.role !== 'admin' && !stockRooms_(u).some(r => key_(r) === key_(x.r))) throw new Error('This material is not in your room');
-  const typed = Number(p.qty), as = str_(p.unit) || x.u;
-  if (!(typed > 0) || typed > 1e7) throw new Error('Enter the quantity');
-  const q = Math.round(toUnit_(typed, as, x.u) * 1e6) / 1e6;
-  if (/^(pcs|pc|pieces?|box|boxes)$/i.test(x.u) && q % 1) throw new Error(x.u + ' must be a whole number');
+  const t = stockQty_(x, p), q = t.q;
   if (dir !== 'In') {
     let L = stockLeft_(stockId_(x));
     if (L && q > L.left + 1e-6) { snapSaved_('stk'); snapSaved_('stl'); L = stockLeft_(stockId_(x)); }      // looks too little: read the sheets again before saying no
     if (L && q > L.left + 1e-6) throw new Error('Not enough stock: only ' + Math.max(0, L.left) + ' ' + x.u + ' of ' + x.n + ' is left. Stock out is not saved.');
   }
-  const me = b.admins.find(a => a.e === u.email), sh = stockTab_();
+  stockPut_(u, x, t, p.why, dir === 'In' ? 'In' : 'Out', when_(p));
+  return NO_HOME_ ? null : stock_(u);
+}
+/** The typed quantity in the unit of the master sheet */
+function stockQty_(x, p) {
+  const typed = Number(p.qty), as = str_(p.unit) || x.u;
+  if (!(typed > 0) || typed > 1e7) throw new Error('Enter the quantity');
+  const q = Math.round(toUnit_(typed, as, x.u) * 1e6) / 1e6;
+  if (/^(pcs|pc|pieces?|box|boxes)$/i.test(x.u) && q % 1) throw new Error(x.u + ' must be a whole number');
+  return { q: q, typed: typed, as: as };
+}
+/** Writes one entry that waits for admin */
+function stockPut_(u, x, t, why, dir, at, id) {
+  const me = stockBase_().admins.find(a => a.e === u.email), sh = stockTab_(), q = t.q, typed = t.typed, as = t.as;
   if (sh.getMaxColumns() < 17) sh.insertColumnsAfter(sh.getMaxColumns(), 17 - sh.getMaxColumns());
   if (!str_(sh.getRange(1, 17).getValue())) sh.getRange(1, 17).setValue('In / Out');
-  sh.appendRow(['S' + Utilities.getUuid().slice(0, 8), when_(p), x.t, x.r, plain_(x.n, 200), plain_(x.s, 60), q, x.u, low_(as) === low_(x.u) ? '' : typed + ' ' + as, plain_(p.why, 200), plain_((me && me.name) || u.name, 60), u.email, '', '', '', '', dir === 'In' ? 'In' : 'Out']);
+  sh.appendRow([id || 'S' + Utilities.getUuid().slice(0, 8), at, x.t, x.r, plain_(x.n, 200), plain_(x.s, 60), q, x.u, low_(as) === low_(x.u) ? '' : typed + ' ' + as, plain_(why, 200), plain_((me && me.name) || u.name, 60), u.email, '', '', '', '', dir]);
   snapSaved_('stl'); snapSaved_('sth');
-  return NO_HOME_ ? null : stock_(u);
 }
 function stockFind_(ids) {
   const want = {}; (ids || []).slice(0, 300).forEach(i => want[str_(i)] = 1);
