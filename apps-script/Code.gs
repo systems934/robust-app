@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-29a';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-29b';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -1137,10 +1137,11 @@ function fmsDone_(u, p) {
    GRN (S3) has three points: when one is not "Yes" the whole order is red, but the order goes on. */
 const PUR_WHO_ = { S1: 'Owner', S2: 'Owner', S4: 'Incharge' }, PUR_POINTS_ = ['Packaging', 'Bill Received', 'Counting'];
 const PUR_YN_ = ['Yes', 'No'];
+/* h = word in the column heading: the same questions can come from a Google Form, which puts its columns where it likes. No such heading: the column in col */
 const PUR_FIELDS_ = {
-  S3: [{ col: 'D', label: 'Damage checked, no damage?', options: PUR_YN_, required: true }, { col: 'F', label: 'Bill received?', options: PUR_YN_, required: true },
-       { col: 'E', label: 'Counting completed?', options: PUR_YN_, required: true }, { col: 'G', label: 'Remark' }],
-  S5: [{ col: 'C', label: 'Bill No', required: true }, { col: 'E', label: 'Payment' }, { col: 'F', label: 'Old Rate', type: 'rate' }, { col: 'G', label: 'New Rate', type: 'rate' }]      // goes to the tab "Bill Form"
+  S3: [{ col: 'D', h: 'damage', label: 'Damage checked, no damage?', options: PUR_YN_, required: true }, { col: 'E', h: 'bill', label: 'Bill received?', options: PUR_YN_, required: true },
+       { col: 'F', h: 'counting', label: 'Counting completed?', options: PUR_YN_, required: true }, { col: 'G', h: 'remark', label: 'Remark' }],
+  S5: [{ col: 'C', h: 'bill no', label: 'Bill No', required: true }, { col: 'E', h: 'payment', label: 'Payment' }, { col: 'F', h: 'old rate', label: 'Old Rate', type: 'rate' }, { col: 'G', h: 'new rate', label: 'New Rate', type: 'rate' }]      // goes to the tab "Bill Form"
 };
 let PUR_LIVE_ = null, PUR_NEW_ = null;
 function purOn_() { return !!(CONFIG.SHEETS || {}).purchase; }
@@ -1242,7 +1243,7 @@ function purDone_(u, p) {
   if (!open(item)) { snapSaved_('pur'); delete TABLES_._pur; PUR_LIVE_ = null; item = find(); if (item && !open(item)) item = null; }
   if (!item) throw new Error('This step is already done or not open yet');
   if (item.doerEmail !== u.email && u.role !== 'admin') throw new Error('This step is not assigned to you');
-  const at = when_(p), bill = item.stepCode === 'S5', sh = tab_('purchase', bill ? 'Bill Form' : 'Data'), row = new Array(bill ? 7 : 3).fill('');
+  const at = when_(p), bill = item.stepCode === 'S5', sh = tab_('purchase', bill ? 'Bill Form' : 'Data'), head = sh.getRange(1, 1, 1, Math.max(7, sh.getLastColumn())).getValues()[0].map(low_), row = new Array(head.length).fill('');
   if (bill) { if (!str_(line[item._po])) throw new Error('PO Number is empty in the Purchase sheet'); row[0] = at; row[1] = line[item._po]; }
   else { row[0] = item.orderId; row[1] = item.stepCode; row[2] = at; }
   (PUR_FIELDS_[item.stepCode] || []).forEach(f => {
@@ -1250,7 +1251,8 @@ function purDone_(u, p) {
     if (f.required && !val) throw new Error('Fill: ' + f.label);
     if (f.options && f.options.indexOf(val) < 0) throw new Error('Choose: ' + f.label);
     if (f.type === 'rate' && val && !(Number(val) >= 0)) throw new Error('Write a number: ' + f.label);
-    row[f.col.charCodeAt(0) - 65] = f.type === 'rate' && val ? Number(val) : text_(val, 200);
+    const at_ = head.findIndex(x => x.indexOf(f.h) >= 0);
+    row[at_ >= 0 ? at_ : f.col.charCodeAt(0) - 65] = f.type === 'rate' && val ? Number(val) : text_(val, 200);
   });
   const cell = bill ? null : tab_('purchase', 'FMS').getRange(item._row, item._ac + 1), typed = cell && !cell.getFormula();
   sh.appendRow(row);
