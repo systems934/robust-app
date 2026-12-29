@@ -36,6 +36,7 @@ Push straight to `main`, no pull request. `SETUP.md` has the setup and the featu
 - Rupee totals of stock only in Stock Analysis, for this month only.
 - Only admin sees scores. Employees see only tasks given by admin; tasks from the assistant or the sheet are not shown or notified to them. Admin may delete only tasks given by admin.
 - FMS: an order shows only at the step where it is waiting. The next doer is told only after the step before is done. Payment "No" stops the order; stock "No" asks product and lead time. Tapping an order shows every step with planned and actual time.
+- New-order forms (the "+" button): `ORDER_FORM_URL` / `PURCHASE_FORM_URL`, shown only to the emails in `ORDER_FORM_BY` / `PURCHASE_FORM_BY` and admin. The bill step opens the Google Form pasted in Steps Directory column H (PO_NUMBER becomes the PO), or can be filled in the app without a photo.
 - Purchase FMS (second tab, sheet key `purchase`, functions `pur...`): S1 and S2 go to the Owner chosen in the form, S4 to the Incharge (names and emails in the sheet's tab "People", matched by first name). S3 is the GRN form in the app: damage, bill, counting, each Yes / No. Any No keeps the order moving but makes the whole order red in the app and in the sheet. S5 writes to the tab "Bill Form".
 - Weekly and monthly work shows with its day, and is reminded on its day.
 - Reminders about 7:00 on working days; each phone can turn notifications off.

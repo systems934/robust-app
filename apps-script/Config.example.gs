@@ -44,8 +44,10 @@ const CONFIG = {
   ],
   // New-order Google Form link (the "+" button on the FMS screen)
   ORDER_FORM_URL: '',
+  ORDER_FORM_BY: [],          // only these emails (and admin) can open it; empty = everyone
   // Purchase order Google Form link (the "+" button on the Purchase FMS tab)
   PURCHASE_FORM_URL: '',
+  PURCHASE_FORM_BY: [],
 
   // Anyone can log in with their own email (the emailed code proves it is theirs).
   // Emails found in the sheets see their tasks straight away; a new email gives its name once

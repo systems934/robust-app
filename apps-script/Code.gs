@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-29b';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-29c';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -512,6 +512,8 @@ function clearCaches_() { try { cache_().removeAll([DIR_CACHE_, 'mp_v2']); } cat
 function clearAppCache() { clearCaches_(); ['chk', 'att', 'attset', 'del', 'fms', 'dash', 'stk', 'stl'].forEach(n => snapSaved_(n)); Logger.log('App cache cleared'); }
 
 // ---------------- Home ----------------
+/** The new-order form: only for the emails in the list and admin (no list = everyone) */
+function orderForm_(u, url, by) { return url && (u.role === 'admin' || !by || !by.length || by.some(e => main_(e) === u.email)) ? url : ''; }
 function home_(u) {
   if (NO_HOME_ || EA_) return null;                                  // inside a batch: the screen data is made once at the end
   snapPreload_(['att', 'attset', 'chk', 'del', 'fms', 'stk', 'stl'].concat(purOn_() ? ['pur'] : []));
@@ -526,7 +528,7 @@ function home_(u) {
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
   // The company's own attendance page: a different one for admin and staff (empty = no button)
   const pages = CONFIG.ATTENDANCE_PAGES || {}, attUrl = str_(u.role === 'admin' ? pages.admin : pages.staff);
-  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: stepFields_(), ...(purOn_() ? { pur: 1, purFields: PUR_FIELDS_, purFormUrl: CONFIG.PURCHASE_FORM_URL || '' } : {}), ci: 1, pushKey: props_().getProperty('push_pub') || '' };
+  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: orderForm_(u, CONFIG.ORDER_FORM_URL, CONFIG.ORDER_FORM_BY), stepFields: stepFields_(), ...(purOn_() ? { pur: 1, purFields: PUR_FIELDS_, purFormUrl: orderForm_(u, CONFIG.PURCHASE_FORM_URL, CONFIG.PURCHASE_FORM_BY) } : {}), ci: 1, pushKey: props_().getProperty('push_pub') || '' };
   // New email: ask the name first
   if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
@@ -1181,7 +1183,7 @@ function purGrn_(r, C) {
 function purSnap_() {
   if (PUR_LIVE_) return PUR_LIVE_;
   let sig = '';
-  const count = () => { sig = ['Data', 'Form responses 1', 'Bill Form', 'People'].map(n => { const t = book_('purchase').getSheetByName(n); return t ? t.getLastRow() : 0; }).join('/') + '/1'; };
+  const count = () => { sig = ['Data', 'Form responses 1', 'Bill Form', 'People'].map(n => { const t = book_('purchase').getSheetByName(n); return t ? t.getLastRow() : 0; }).join('/') + '/2'; };
   const build = () => { if (!sig) count(); return purRead_(sig); };
   let s = snap_('pur', build);
   if (!sig && !QUICK_ && (FRESH_ || !looked_('pur'))) {
@@ -1191,8 +1193,14 @@ function purSnap_() {
   }
   return PUR_LIVE_ = s;
 }
+/** Google Form of a step, pasted in Steps Directory column H (the bill form, where the bill photo goes): {S5: link} */
+function purLinks_() {
+  const out = {}, t = book_('purchase').getSheetByName('Steps Directory');
+  if (t && t.getLastRow() > 1) t.getRange(2, 1, t.getLastRow() - 1, 8).getValues().forEach(r => { const l = str_(r[7]); if (/^https:\/\/(docs\.google\.com\/forms|forms\.gle)\//.test(l)) out[str_(r[2]).toUpperCase()] = l; });
+  return out;
+}
 function purRead_(sig) {
-  const m = purModel_(), C = m.C, out = [], id = r => str_(r[C.id]);
+  const m = purModel_(), C = m.C, out = [], id = r => str_(r[C.id]), links = purLinks_();
   m.orders.forEach(r => {
     const t = turn_(r, m.steps); if (t.end || t.wait) return;
     const s = r._st[t.i], pl = asDate_(r[s.planned]), red = purGrn_(r, C);
@@ -1202,6 +1210,7 @@ function purRead_(sig) {
     x.h = r._st.map(k => ({ c: k.code, n: k.name, w: k.doerName, p: dt_(asDate_(r[k.planned]) || ''), a: dt_(asDate_(r[k.actual]) || r[k.actual]), y: '' }));
     if (s.noMail) x.nm = 1;
     if (red) x.red = red;
+    if (s.code === 'S5' && links.S5) x.link = links.S5.replace('PO_NUMBER', () => encodeURIComponent(x.po));
     out.push(x);
   });
   out.sort((a, b) => a.planned < b.planned ? -1 : 1);
