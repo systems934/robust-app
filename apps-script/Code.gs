@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-28h';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-29a';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -131,7 +131,7 @@ const ACTIONS = {
   stockCancel: stockCancel_,
   stockMaster: stockMaster_,
   stockApprove: stockApprove_,
-  fmsBoard: (u, p) => { FRESH_ = !!p.fresh; return fmsBoard_(); },
+  fmsBoard: (u, p) => { FRESH_ = !!p.fresh; return Object.assign(fmsBoard_(), purOn_() ? { pur: purBoard_() } : {}); },
   dashboard: (u, p) => { FRESH_ = !!p.fresh; return p.ranges ? snap_('dash', () => dashAll_(u, p.ranges)) : dashboard_(u, p); }
 };
 
@@ -277,7 +277,7 @@ function warmUp() {
   const h = new Date().getHours(); if (h < 7 || h > 21) return;
   cache_().put('warm_at', String(Date.now()), 1200);
   FRESH_ = true;
-  directory_(); chkSnap_(); fmsSnap_(); delOpen_(); attSettings_(); attToday_();
+  directory_(); chkSnap_(); fmsSnap_(); purOpen_(); delOpen_(); attSettings_(); attToday_();
   if (stockOn_()) { stockBase_(); stockLog_(); }
   try { pushKeys_(); noteScan_(); noteDay_(); pushSend_(); } catch (e) { Logger.log('Notifications: ' + e.message); }
   snap_('dash', () => dashAll_(null, dashRanges_()));
@@ -295,8 +295,8 @@ function speedText_() {
   QUICK_ = false;
   step('Look for new checklist ticks', () => tab_('checklist', 'Consolidated').getLastRow());
   step('Look for new FMS steps', () => tab_('o2d', 'Data').getLastRow());
-  FRESH_ = true; Object.keys(MEM_).forEach(k => delete MEM_[k]); CHK_LIVE_ = null; FMS_LIVE_ = null; DIR_ = null;
-  step('Read people', directory_); cache_().remove('mp_v2'); step('Read names in the checklist (once an hour)', masterPeople_); step('Read checklist', chkSnap_); step('Read FMS', fmsSnap_); step('Read delegation', delOpen_); step('Read attendance', attToday_);
+  FRESH_ = true; Object.keys(MEM_).forEach(k => delete MEM_[k]); CHK_LIVE_ = null; FMS_LIVE_ = null; PUR_LIVE_ = null; DIR_ = null;
+  step('Read people', directory_); cache_().remove('mp_v2'); step('Read names in the checklist (once an hour)', masterPeople_); step('Read checklist', chkSnap_); step('Read FMS', fmsSnap_); if (purOn_()) step('Read Purchase FMS', purSnap_); step('Read delegation', delOpen_); step('Read attendance', attToday_);
   if (stockOn_()) { step('Read materials', stockBase_); step('Read stock out list', stockLog_); }
   step('Read admin scores', () => snap_('dash', () => dashAll_(null, dashRanges_())));
   const t = out.join('\n'); cache_().put('speed_v1', t, 60); return t;
@@ -514,7 +514,7 @@ function clearAppCache() { clearCaches_(); ['chk', 'att', 'attset', 'del', 'fms'
 // ---------------- Home ----------------
 function home_(u) {
   if (NO_HOME_ || EA_) return null;                                  // inside a batch: the screen data is made once at the end
-  snapPreload_(['att', 'attset', 'chk', 'del', 'fms', 'stk', 'stl']);
+  snapPreload_(['att', 'attset', 'chk', 'del', 'fms', 'stk', 'stl'].concat(purOn_() ? ['pur'] : []));
   const now = new Date();
   // {email} / {name} in a report link = this person's email / checklist name (pre-sets the report's filter)
   const fill = x => String(x || '').replace(/\{email\}/g, encodeURIComponent(u.email)).replace(/\{name\}/g, encodeURIComponent(u.chkName || u.name));
@@ -526,7 +526,7 @@ function home_(u) {
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
   // The company's own attendance page: a different one for admin and staff (empty = no button)
   const pages = CONFIG.ATTENDANCE_PAGES || {}, attUrl = str_(u.role === 'admin' ? pages.admin : pages.staff);
-  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: stepFields_(), ci: 1, pushKey: props_().getProperty('push_pub') || '' };
+  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: CONFIG.ORDER_FORM_URL || '', stepFields: stepFields_(), ...(purOn_() ? { pur: 1, purFields: PUR_FIELDS_, purFormUrl: CONFIG.PURCHASE_FORM_URL || '' } : {}), ci: 1, pushKey: props_().getProperty('push_pub') || '' };
   // New email: ask the name first
   if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
@@ -537,7 +537,7 @@ function home_(u) {
     checklist: checklistFor_(u, now),
     week: weekFor_(u),
     delegations: delegationsFor_(u),
-    fms: fmsPending_().filter(x => low_(x.doerEmail) === u.email),
+    fms: allPending_().filter(x => low_(x.doerEmail) === u.email),
     stock: stockInfo_(u),
     ...(expRole_(u) ? { expense: { edit: expRole_(u) === 'edit' } } : {}),
     notes: notes_(u.email),
@@ -1087,20 +1087,13 @@ function fmsRead_(sig) {
     return { sig: sig, steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: s.doerName, doerEmail: s.doerEmail, planned: s.planned, actual: s.actual, stk: s.stk })), orders: m.orders.length, open: out,
       otd: m.orders.map(r => { const o = { i: str_(r[m.C.id]), c: str_(r[m.C.cust]), d: day_(r[m.C.cdd]), a: day_(r[m.steps[m.steps.length - 1].actual]) }; if (r._ci) o.x = r._ci; return o; }).filter(o => o.d) };
 }
-function fmsPending_() {
-  const now = Date.now();
-  return fmsSnap_().open.map(x => {
-    const o = {}, late = now > x._pl && !x.ci;
-    Object.keys(x).forEach(k => { if (k[0] !== '_') o[k] = x[k]; });
-    o.delayed = late; o.delayHrs = late ? Math.round((now - x._pl) / 36e5 * 10) / 10 : 0;
-    return o;
-  });
-}
+function fmsPending_() { return lateList_(fmsSnap_().open); }
 function fmsAgain_() { snapSaved_('fms'); delete TABLES_._fms; FMS_LIVE_ = null; }      // the sheet changed: read it again
 function text_(v, n) { return str_(v).replace(/\s+/g, ' ').slice(0, n).replace(/^[=+\-@]+/, ''); }      // never a formula
 /** An answer cell where somebody typed over the formula gets the answer too */
 function answer_(item, val) { if (!item._yn || !item._row) return; const c = tab_('o2d', 'FMS').getRange(item._row, item._yn + 1); if (!c.getFormula()) c.setValue(val); }
 function fmsDone_(u, p) {
+  if (str_(p.f) === 'P') return purDone_(u, p);
   const find = () => fmsSnap_().open.find(x => x.orderId === str_(p.orderId) && x.stepCode === str_(p.stepCode));
   let item = find(), line = null;
   const stillOpen = x => { if (!x) return false; line = tab_('o2d', 'FMS').getRange(x._row, 1, 1, Math.max(x._id, x._ac) + 2).getValues()[0];
@@ -1139,6 +1132,143 @@ function fmsDone_(u, p) {
   // the Data tab now has one more row, so the next person's request reads the FMS tab again and sees the next step
   return home_(u);
 }
+// ---------------- Purchase FMS ----------------
+/* The second FMS (CONFIG.SHEETS.purchase). Steps S1 and S2 go to the "Owner" of the form, S4 to its "Incharge", the others to the doer in "Doer Emails".
+   GRN (S3) has three points: when one is not "Yes" the whole order is red, but the order goes on. */
+const PUR_WHO_ = { S1: 'Owner', S2: 'Owner', S4: 'Incharge' }, PUR_POINTS_ = ['Packaging', 'Bill Received', 'Counting'];
+const PUR_YN_ = ['Yes', 'No'];
+const PUR_FIELDS_ = {
+  S3: [{ col: 'D', label: 'Damage checked, no damage?', options: PUR_YN_, required: true }, { col: 'F', label: 'Bill received?', options: PUR_YN_, required: true },
+       { col: 'E', label: 'Counting completed?', options: PUR_YN_, required: true }, { col: 'G', label: 'Remark' }],
+  S5: [{ col: 'C', label: 'Bill No', required: true }, { col: 'E', label: 'Payment' }, { col: 'F', label: 'Old Rate', type: 'rate' }, { col: 'G', label: 'New Rate', type: 'rate' }]      // goes to the tab "Bill Form"
+};
+let PUR_LIVE_ = null, PUR_NEW_ = null;
+function purOn_() { return !!(CONFIG.SHEETS || {}).purchase; }
+const purKey_ = n => low_(n).split(/\s+/)[0] || '';
+function purPeople_() {
+  const o = {}, add = (n, e) => { const k = purKey_(n); if (k && str_(e).indexOf('@') > 0 && !o[k]) o[k] = main_(e); };
+  try { const t = table_('purchase', 'People'); t.rows.forEach(r => add(r[0], r[1])); } catch (e) {}
+  const d = table_('purchase', 'Doer Emails'); d.rows.forEach(r => add(r[d.c('Doer Name')], r[d.c('Doer Email')]));
+  return o;
+}
+function purModel_() {
+  if (TABLES_._pur) return TABLES_._pur;
+  const sh = tab_('purchase', 'FMS'), w = sh.getLastColumn(), v = sh.getRange(1, 1, 6, w).getValues(), head = v[5].map(str_);
+  const col = n => head.findIndex(h => low_(h).indexOf(low_(n)) === 0), doers = table_('purchase', 'Doer Emails'), steps = [];
+  v[0].forEach((x, c) => {
+    const code = str_(x).toUpperCase(); if (!/^S\d+$/.test(code) || c < 1) return;
+    const name = str_(v[1][c - 1]) || code, d = doers.rows.find(r => same_(r[doers.c('Step Name')], name)) || [];
+    steps.push({ code: code, name: name, how: str_(v[3][c - 1]), planned: c - 1, actual: c, stk: true, who: PUR_WHO_[code] ? col(PUR_WHO_[code]) : -1,
+      doerEmail: main_(d[doers.c('Doer Email')]), doerName: str_(d[doers.c('Doer Name')]) });
+  });
+  const C = { ts: 0, id: col('Unique'), po: col('PO Number'), cust: col('Vendor'), qty: col('Quantity'), exp: col('Expected'), owner: col('Owner'), inc: col('Incharge'), grn: col('GRN Status'), rem: col('GRN Remark'), pts: PUR_POINTS_.map(col) };
+  const last = sh.getLastRow(); let end = 0;
+  if (last > 6) sh.getRange(7, C.id + 1, last - 6, 1).getValues().forEach((r, i) => { if (str_(r[0])) end = i + 1; });
+  const all = end ? sh.getRange(7, 1, end, w).getValues() : [], who = purPeople_();
+  all.forEach((r, i) => { r._row = i + 7; });
+  const orders = all.filter(r => str_(r[C.id]));
+  // Every order has its own doers: the name in the form decides. A name without an email stays visible for the admin.
+  orders.forEach(r => { r._st = steps.map(s => { const n = s.who >= 0 ? str_(r[s.who]) : ''; return n ? Object.assign({}, s, { doerName: n, doerEmail: who[purKey_(n)] || '', noMail: !who[purKey_(n)] }) : s; }); });
+  TABLES_._pur = { steps: steps, orders: orders, C: C };
+  return TABLES_._pur;
+}
+/** GRN result of one order: which points are not "Yes" */
+function purGrn_(r, C) {
+  if (C.grn < 0 || low_(r[C.grn]) !== 'not ok') return null;
+  return { no: PUR_POINTS_.filter((n, i) => C.pts[i] >= 0 && low_(r[C.pts[i]]) !== 'yes').map(n => ({ Packaging: 'Damage check', 'Bill Received': 'Bill' })[n] || n), rem: C.rem >= 0 ? str_(r[C.rem]) : '' };
+}
+function purSnap_() {
+  if (PUR_LIVE_) return PUR_LIVE_;
+  let sig = '';
+  const count = () => { sig = ['Data', 'Form responses 1', 'Bill Form', 'People'].map(n => { const t = book_('purchase').getSheetByName(n); return t ? t.getLastRow() : 0; }).join('/') + '/1'; };
+  const build = () => { if (!sig) count(); return purRead_(sig); };
+  let s = snap_('pur', build);
+  if (!sig && !QUICK_ && (FRESH_ || !looked_('pur'))) {
+    count();
+    if (s.sig !== sig) { delete TABLES_._pur; s = snap_('pur', build, true); }
+    if (s.sig === sig) look_('pur');
+  }
+  return PUR_LIVE_ = s;
+}
+function purRead_(sig) {
+  const m = purModel_(), C = m.C, out = [], id = r => str_(r[C.id]);
+  m.orders.forEach(r => {
+    const t = turn_(r, m.steps); if (t.end || t.wait) return;
+    const s = r._st[t.i], pl = asDate_(r[s.planned]), red = purGrn_(r, C);
+    const x = { f: 'P', orderId: id(r), customer: str_(r[C.cust]), po: str_(r[C.po]), qty: str_(r[C.qty]), cdd: day_(r[C.exp]), owner: str_(r[C.owner]), inc: str_(r[C.inc]), terms: '', zone: '', mode: '',
+      stepCode: s.code, step: s.name, how: s.how, doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: C.id, _ac: s.actual, _po: C.po };
+    x.ts = dt_(asDate_(r[C.ts]) || '');
+    x.h = r._st.map(k => ({ c: k.code, n: k.name, w: k.doerName, p: dt_(asDate_(r[k.planned]) || ''), a: dt_(asDate_(r[k.actual]) || r[k.actual]), y: '' }));
+    if (s.noMail) x.nm = 1;
+    if (red) x.red = red;
+    out.push(x);
+  });
+  out.sort((a, b) => a.planned < b.planned ? -1 : 1);
+  PUR_NEW_ = { steps: m.steps, orders: m.orders.map(r => ({ id: id(r), cust: str_(r[C.cust]), t: turn_(r, m.steps), steps: r._st })) };
+  return { sig: sig, orders: m.orders.length, open: out, steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: PUR_WHO_[s.code] || s.doerName })) };
+}
+/** Never stops the rest of the app: when this sheet does not open, only the purchase part is empty */
+function purOpen_() {
+  if (!purOn_()) return null;
+  try { return purSnap_(); } catch (e) { Logger.log('Purchase: ' + e.message); return { orders: 0, open: [], steps: [], error: 'The Purchase FMS sheet did not open' }; }
+}
+function lateList_(open) {
+  const now = Date.now();
+  return open.map(x => {
+    const o = {}, late = now > x._pl && !x.ci;
+    Object.keys(x).forEach(k => { if (k[0] !== '_') o[k] = x[k]; });
+    o.delayed = late; o.delayHrs = late ? Math.round((now - x._pl) / 36e5 * 10) / 10 : 0;
+    return o;
+  });
+}
+function purPending_() { const s = purOpen_(); return s ? lateList_(s.open) : []; }
+function allPending_() { return fmsPending_().concat(purPending_()); }
+function purBoard_() {
+  const s = purOpen_(); if (!s) return null;
+  const pending = lateList_(s.open).sort((a, b) => b.delayHrs - a.delayHrs);
+  return { steps: s.steps.map(k => { const l = pending.filter(x => x.stepCode === k.code); return { code: k.code, name: k.name, doer: k.doerName, pending: l.length, delayed: l.filter(x => x.delayed).length }; }),
+    pending: pending, totals: { open: pending.length, orders: s.orders }, error: s.error || '' };
+}
+/** For the scores: every planned step of every purchase order with its own doer. cb(step, row, model) */
+function purEach_(cb) {
+  if (!purOn_()) return;
+  try { const m = purModel_(); m.orders.forEach(r => r._st.forEach(s => cb(s, r, m))); } catch (e) { Logger.log('Purchase: ' + e.message); }
+}
+function purDone_(u, p) {
+  if (!purOn_()) throw new Error('Purchase FMS is not set up yet');
+  const find = () => purSnap_().open.find(x => x.orderId === str_(p.orderId) && x.stepCode === str_(p.stepCode)); let line = null;
+  const open = x => { if (!x) return false; line = tab_('purchase', 'FMS').getRange(x._row, 1, 1, Math.max(x._id, x._ac) + 1).getValues()[0]; return str_(line[x._id]) === x.orderId && !str_(line[x._ac]); };
+  let item = find();
+  if (!open(item)) { snapSaved_('pur'); delete TABLES_._pur; PUR_LIVE_ = null; item = find(); if (item && !open(item)) item = null; }
+  if (!item) throw new Error('This step is already done or not open yet');
+  if (item.doerEmail !== u.email && u.role !== 'admin') throw new Error('This step is not assigned to you');
+  const at = when_(p), bill = item.stepCode === 'S5', sh = tab_('purchase', bill ? 'Bill Form' : 'Data'), row = new Array(bill ? 7 : 3).fill('');
+  if (bill) { if (!str_(line[item._po])) throw new Error('PO Number is empty in the Purchase sheet'); row[0] = at; row[1] = line[item._po]; }
+  else { row[0] = item.orderId; row[1] = item.stepCode; row[2] = at; }
+  (PUR_FIELDS_[item.stepCode] || []).forEach(f => {
+    const val = str_((p.fields || {})[f.col]);
+    if (f.required && !val) throw new Error('Fill: ' + f.label);
+    if (f.options && f.options.indexOf(val) < 0) throw new Error('Choose: ' + f.label);
+    if (f.type === 'rate' && val && !(Number(val) >= 0)) throw new Error('Write a number: ' + f.label);
+    row[f.col.charCodeAt(0) - 65] = f.type === 'rate' && val ? Number(val) : text_(val, 200);
+  });
+  const cell = bill ? null : tab_('purchase', 'FMS').getRange(item._row, item._ac + 1), typed = cell && !cell.getFormula();
+  sh.appendRow(row);
+  if (typed) cell.setValue(at);
+  const s = purSnap_(); s.open = s.open.filter(x => x !== item);
+  snapSaved_('pur', true);
+  // Tell the next person now
+  try {
+    SpreadsheetApp.flush(); delete TABLES_._pur;
+    const m = purModel_(), r = m.orders.find(o => str_(o[m.C.id]) === item.orderId), t = r && turn_(r, m.steps), told = bigGet_('fp');
+    if (t && !t.end && !t.wait && told && !(told[item.orderId] >= t.i)) {
+      told[item.orderId] = t.i; bigPut_('fp', told);
+      noteTurn_(r._st, t, item.orderId, item.customer, (r._st[t.last] || {}).code !== item.stepCode ? null : { email: u.email, name: u.role === 'admin' ? giver_(u) : u.name }, null);
+    }
+  } catch (e) { Logger.log('note: ' + e.message); }
+  return home_(u);
+}
+
 function fmsBoard_() {
   const m = fmsSnap_(), pending = fmsPending_();
   const open = {}; pending.forEach(x => open[x.orderId] = 1);
@@ -1217,7 +1347,7 @@ function noteTask_(u, name, task, due, by) {
 function noteDay_() {
   const h = new Date().getHours(), day = today_(), p = props_();
   if (h < 7 || h > 18 || p.getProperty('day_note') === day) return;
-  const chk = chkSnap_(), fms = fmsPending_(), del = delOpen_(); if (!chk.some(x => x.d === day)) return;      // holiday: nothing is planned
+  const chk = chkSnap_(), fms = allPending_(), del = delOpen_(); if (!chk.some(x => x.d === day)) return;      // holiday: nothing is planned
   p.setProperty('day_note', day);
   const by = {}, of = e => by[e] = by[e] || { t: [], o: 0, f: [], l: 0, d: [], dl: 0 }, who = directory_().byEmail;
   chk.forEach(x => { if (x.a || !x.e) return; if (x.d === day) of(x.e).t.push(x.t); else if (!isAttTask_(x.t) || !CONFIG.ATTENDANCE_TICKS_CHECKLIST || !(who[x.e] || {}).attId) of(x.e).o++; });
@@ -1239,19 +1369,22 @@ function noteDay_() {
 }
 /** After the sheets were read again: what is new since the last look? The first look only remembers, it tells nobody. */
 function noteScan_() {
-  const f = FMS_NEW_; FMS_NEW_ = null;
+  const o2d = FMS_NEW_, pur = PUR_NEW_; FMS_NEW_ = PUR_NEW_ = null;
+  noteScanOne_(o2d, 'ft'); noteScanOne_(pur, 'fp');
+}
+function noteScanOne_(f, key) {
   if (!f) return;
   const lock = LockService.getScriptLock(); if (!lock.tryLock(4000)) return;
   try {
-    const old = bigGet_('ft'), m = {}, tell = [];
+    const old = bigGet_(key), m = {}, tell = [];
     f.orders.forEach(o => {
       if (o.t.end) return;
       const was = old && old[o.id] !== undefined ? old[o.id] : -1;
       m[o.id] = Math.max(was, o.t.wait ? o.t.last : o.t.i);                // never back: an older picture must not tell twice
       if (old && !o.t.wait && o.t.i > was) tell.push(o);
     });
-    if (JSON.stringify(m) !== JSON.stringify(old)) bigPut_('ft', m);
-    tell.forEach(o => noteTurn_(f.steps, o.t, o.id, o.cust, null, o.need));
+    if (JSON.stringify(m) !== JSON.stringify(old)) bigPut_(key, m);
+    tell.forEach(o => noteTurn_(o.steps || f.steps, o.t, o.id, o.cust, null, o.need));
   } finally { lock.releaseLock(); }
 }
 
@@ -1416,7 +1549,7 @@ function workPeople_() {
   const add = (name, item) => { const n = str_(name) || 'No name', k = low_(n); (people[k] || (people[k] = { name: n, items: [] })).items.push(item); };
   chkSnap_().forEach(x => { if (!x.a) add(nameOf(x.e), { k: 'c', t: x.t, p: x.p || x.d }); });
   delOpen_().forEach(x => add(delName(x.name), { k: 'd', t: x.task.slice(0, 200), p: x.due }));
-  fmsPending_().filter(x => !x.ci).forEach(x => add(x.doerEmail && D.byEmail[x.doerEmail] ? nameOf(x.doerEmail) : x.doerName, { k: 'f', t: x.step, s: x.customer + ' · ' + x.orderId, p: x.planned }));
+  allPending_().filter(x => !x.ci).forEach(x => add(x.doerEmail && D.byEmail[x.doerEmail] ? nameOf(x.doerEmail) : x.doerName, { k: 'f', t: x.step, s: x.customer + ' · ' + x.orderId, p: x.planned }));
   return people;
 }
 function overview_() {
@@ -1442,6 +1575,10 @@ function overview_() {
     const ac = asDate_(r[s.actual]); if (!ac || day_(ac) !== t) return;
     fms++; feed.push({ p: dt_(asDate_(r[s.planned])), a: dt_(ac), h: hm_(ac), n: s.doerEmail && D.byEmail[s.doerEmail] ? nameOf(s.doerEmail) : s.doerName, k: 'f', t: s.name + ' · ' + str_(r[fm.C.cust]) });
   }));
+  purEach_((s, r, m) => {
+    const ac = asDate_(r[s.actual]); if (!ac || day_(ac) !== t) return;
+    fms++; feed.push({ p: dt_(asDate_(r[s.planned])), a: dt_(ac), h: hm_(ac), n: s.doerEmail && D.byEmail[s.doerEmail] ? nameOf(s.doerEmail) : s.doerName, k: 'f', t: s.name + ' · ' + str_(r[m.C.cust]) });
+  });
   const dt = table_('delegation', 'Master'), cOn = dt.c('Completed On');
   if (cOn >= 0) dt.rows.forEach(r => {
     if (low_(r[dt.c('Status')]) !== 'completed' || day_(r[cOn]) !== t) return;
@@ -1506,6 +1643,13 @@ function dashboard_(u, p) {
     const m = P(keyOfEmail(s.doerEmail), nameOfEmail(s.doerEmail)); m.fms.p++;
     const ac = asDate_(r[s.actual]); if (ac) { m.fms.d++; if (ac <= pl) m.fms.ot++; }
   }));
+  // Purchase steps count in the person's FMS score, and are kept apart too for the score of the Purchase FMS
+  purEach_((s, r) => {
+    const pl = asDate_(r[s.planned]); if (!pl || !s.doerEmail) return;
+    const pd = day_(pl); if (pd < from || pd > to) return;
+    const m = P(keyOfEmail(s.doerEmail), nameOfEmail(s.doerEmail)), q = m.pur || (m.pur = { p: 0, d: 0, ot: 0 }), ac = asDate_(r[s.actual]);
+    m.fms.p++; q.p++; if (ac) { m.fms.d++; q.d++; if (ac <= pl) { m.fms.ot++; q.ot++; } }
+  });
   const at = table_('attendance', 'Attendance');
   const firstIns = {};
   at.rows.forEach(r => {
@@ -1523,6 +1667,7 @@ function dashboard_(u, p) {
     checklist: { due: due, done: done },
     delegation: { pending: open.length, overdue: open.filter(x => x.overdue).length, list: open.sort((a, b) => a.due < b.due ? -1 : 1).slice(0, 40) },
     fms: fmsBoard_(),
+    ...(purOn_() ? { pur: purBoard_() } : {}),
     mis: Object.keys(mis).map(k => mis[k]).filter(m => m.name)
   };
 }
@@ -1532,6 +1677,7 @@ function dashboard_(u, p) {
 function testSetup() {
   const checks = [['attendance', 'Attendance'], ['attendance', 'Employees'], ['attendance', 'Settings'], ['checklist', 'Master'], ['checklist', 'Consolidated'],
     ['checklist', 'Doer List'], ['delegation', 'Master'], ['delegation', 'Doer List'], ['o2d', 'FMS'], ['o2d', 'Data'], ['o2d', 'Doer Emails']];
+  if (purOn_()) ['FMS', 'Data', 'Doer Emails', 'People', 'Bill Form'].forEach(n => checks.push(['purchase', n]));
   checks.forEach(c => { tab_(c[0], c[1]); Logger.log('OK  ' + c[0] + ' → ' + c[1]); });
   const d = directory_();
   const people = Object.keys(d.byEmail).map(e => profile_(e));
@@ -1694,6 +1840,10 @@ function person_(u, p) {
     const pl = asDate_(r[s.planned]); if (!pl || !s.doerEmail || (r._ci && s === fm.steps[fm.steps.length - 1]) || !inn(day_(pl)) || !isMe(nameOf(s.doerEmail))) return;
     const ac = asDate_(r[s.actual]); fms.push({ t: s.code + ' ' + s.name, s: str_(r[fm.C.cust]) + ' · ' + str_(r[fm.C.id]), p: dt_(pl), a: ac ? dt_(ac) : '' });
   }));
+  purEach_((s, r, m) => {
+    const pl = asDate_(r[s.planned]); if (!pl || !s.doerEmail || !inn(day_(pl)) || !isMe(nameOf(s.doerEmail))) return;
+    const ac = asDate_(r[s.actual]); fms.push({ t: s.code + ' ' + s.name, s: str_(r[m.C.cust]) + ' · ' + str_(r[m.C.id]), p: dt_(pl), a: ac ? dt_(ac) : '' });
+  });
   const at = table_('attendance', 'Attendance'), ids = {}, days = {}, my = {}, late = attSettings_().lateAfter;
   D.attList.forEach(x => { if (isMe(x.name)) ids[str_(x.id)] = 1; });
   at.rows.forEach(r => {

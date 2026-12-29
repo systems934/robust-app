@@ -12,6 +12,7 @@ const CONFIG = {
     checklist:  'PASTE_Checklist_Running_ID',
     delegation: 'PASTE_Delegation_Sheet_ID',
     o2d:        'PASTE_Final_O2D_ID',
+    purchase:   '',                       // sheet "Purchase FMS" ('' = no Purchase FMS in the app)
     stock:      '',                       // sheet "ROBUST App - Stock Out" ('' = no Stock Out in the app)
     expense:    ''                       // sheet "Office Expense" ('' = no expense page in the app)
   },
@@ -43,6 +44,8 @@ const CONFIG = {
   ],
   // New-order Google Form link (the "+" button on the FMS screen)
   ORDER_FORM_URL: '',
+  // Purchase order Google Form link (the "+" button on the Purchase FMS tab)
+  PURCHASE_FORM_URL: '',
 
   // Anyone can log in with their own email (the emailed code proves it is theirs).
   // Emails found in the sheets see their tasks straight away; a new email gives its name once
