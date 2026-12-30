@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-30a';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-30b';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -1181,10 +1181,16 @@ function purGrn_(r, C) {
   if (C.grn < 0 || low_(r[C.grn]) !== 'not ok') return null;
   return { no: PUR_POINTS_.filter((n, i) => C.pts[i] >= 0 && low_(r[C.pts[i]]) !== 'yes').map(n => ({ Packaging: 'Damage check', 'Bill Received': 'Bill' })[n] || n), rem: C.rem >= 0 ? str_(r[C.rem]) : '' };
 }
+/** Answers of the GRN form, newest first, also of finished orders. p = damage check, bill, counting */
+function purGrnList_(m) {
+  const C = m.C, k = m.steps.findIndex(s => s.code === 'S3'); if (k < 0) return [];
+  return m.orders.filter(r => str_(r[m.steps[k].actual])).map(r => ({ i: str_(r[C.id]), c: str_(r[C.cust]), po: str_(r[C.po]), q: str_(r[C.qty]), a: dt_(asDate_(r[m.steps[k].actual]) || ''), w: r._st[k].doerName,
+    p: C.pts.map(c => c < 0 ? '' : str_(r[c])), rem: C.rem < 0 ? '' : str_(r[C.rem]) })).sort((a, b) => a.a < b.a ? 1 : a.a > b.a ? -1 : 0).slice(0, 80);
+}
 function purSnap_() {
   if (PUR_LIVE_) return PUR_LIVE_;
   let sig = '';
-  const count = () => { sig = ['Data', 'Form responses 1', 'Bill Form', 'People'].map(n => { const t = book_('purchase').getSheetByName(n); return t ? t.getLastRow() : 0; }).join('/') + '/2'; };
+  const count = () => { sig = ['Data', 'Form responses 1', 'Bill Form', 'People'].map(n => { const t = book_('purchase').getSheetByName(n); return t ? t.getLastRow() : 0; }).join('/') + '/3'; };
   const build = () => { if (!sig) count(); return purRead_(sig); };
   let s = snap_('pur', build);
   if (!sig && !QUICK_ && (FRESH_ || !looked_('pur'))) {
@@ -1216,7 +1222,7 @@ function purRead_(sig) {
   });
   out.sort((a, b) => a.planned < b.planned ? -1 : 1);
   PUR_NEW_ = { steps: m.steps, orders: m.orders.map(r => ({ id: id(r), cust: str_(r[C.cust]), t: turn_(r, m.steps), steps: r._st })) };
-  return { sig: sig, orders: m.orders.length, open: out, steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: PUR_WHO_[s.code] || s.doerName })) };
+  return { sig: sig, orders: m.orders.length, open: out, grn: purGrnList_(m), steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: PUR_WHO_[s.code] || s.doerName })) };
 }
 /** Never stops the rest of the app: when this sheet does not open, only the purchase part is empty */
 function purOpen_() {
@@ -1238,7 +1244,7 @@ function purBoard_() {
   const s = purOpen_(); if (!s) return null;
   const pending = lateList_(s.open).sort((a, b) => b.delayHrs - a.delayHrs);
   return { steps: s.steps.map(k => { const l = pending.filter(x => x.stepCode === k.code); return { code: k.code, name: k.name, doer: k.doerName, pending: l.length, delayed: l.filter(x => x.delayed).length }; }),
-    pending: pending, totals: { open: pending.length, orders: s.orders }, error: s.error || '' };
+    pending: pending, grn: s.grn || [], totals: { open: pending.length, orders: s.orders }, error: s.error || '' };
 }
 /** For the scores: every planned step of every purchase order with its own doer. cb(step, row, model) */
 function purEach_(cb) {
@@ -1256,7 +1262,7 @@ function purItems_(u) {
 function purStock_(p, item) {
   if (item.stepCode !== 'S4' || !stockOn_() || (!Array.isArray(p.stock) && p.noStock === undefined)) return null;
   const list = Array.isArray(p.stock) ? p.stock : [], why = str_(p.noStock);
-  if (!list.length) { if (!why) throw new Error('Choose the material, or write why there is no stock to add'); return { list: [], note: 'No stock added: ' + why }; }
+  if (!list.length) { if (!why) throw new Error('Choose the material, or write what came in'); return { list: [], note: 'Not in master sheet: ' + why }; }
   if (list.length > 20) throw new Error('Not more than 20 materials at one time');
   const b = stockBase_(); if (b.error) throw new Error('The Stock Out sheet did not open. Tell MIS.');
   const seen = {}, out = list.map(z => {
