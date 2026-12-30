@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-30b';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-30c';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -42,7 +42,7 @@ function doPost(e) {
 
 const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'custIssue', 'stockOut', 'stockIn', 'stockCancel', 'stockMaster', 'stockApprove', 'expAdd',
   'eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
-const ADMIN_ACTIONS = ['dashboard', 'person', 'fmsBoard', 'stockMaster', 'stockApprove'];  // the Data Studio report itself is for everyone
+const ADMIN_ACTIONS = ['dashboard', 'person', 'fmsBoard', 'purPdf', 'stockMaster', 'stockApprove'];  // the Data Studio report itself is for everyone
 
 function api(action, payload, auth) {
   try {
@@ -133,6 +133,7 @@ const ACTIONS = {
   stockMaster: stockMaster_,
   stockApprove: stockApprove_,
   fmsBoard: (u, p) => { FRESH_ = !!p.fresh; return Object.assign(fmsBoard_(), purOn_() ? { pur: purBoard_() } : {}); },
+  purPdf: purPdf_,
   dashboard: (u, p) => { FRESH_ = !!p.fresh; return p.ranges ? snap_('dash', () => dashAll_(u, p.ranges)) : dashboard_(u, p); }
 };
 
@@ -1187,10 +1188,53 @@ function purGrnList_(m) {
   return m.orders.filter(r => str_(r[m.steps[k].actual])).map(r => ({ i: str_(r[C.id]), c: str_(r[C.cust]), po: str_(r[C.po]), q: str_(r[C.qty]), a: dt_(asDate_(r[m.steps[k].actual]) || ''), w: r._st[k].doerName,
     p: C.pts.map(c => c < 0 ? '' : str_(r[c])), rem: C.rem < 0 ? '' : str_(r[C.rem]) })).sort((a, b) => a.a < b.a ? 1 : a.a > b.a ? -1 : 0).slice(0, 80);
 }
+/** Every form of every purchase order, newest order first, and the bills whose PO number is in no order.
+ *  s = purchase form, g = GRN form, w = inward, b = bill form (l = links of the uploaded bill). Empty = not filled yet. */
+function purForms_(m) {
+  const C = m.C, k = c => m.steps.findIndex(s => s.code === c), kg = k('S3'), kw = k('S4'), rem = {}, bills = [], by = {};
+  const say = d => dt_(asDate_(d) || '');
+  try {
+    const t = table_('purchase', 'Data'), cr = t.head.findIndex(h => low_(h).indexOf('remark') >= 0);
+    t.rows.forEach(r => { if (str_(r[1]).toUpperCase() === 'S4') rem[low_(r[0])] = str_(r[cr >= 0 ? cr : 6]); });
+  } catch (e) { Logger.log('Purchase forms: ' + e.message); }
+  try {
+    const t = table_('purchase', 'Bill Form'), c = (n, d) => { const i = t.head.findIndex(h => low_(h).indexOf(n) >= 0); return i >= 0 ? i : d; };
+    const cN = c('bill no', 2), cL = c('upload', 3), cP = c('payment', 4), cO = c('old rate', 5), cR = c('new rate', 6);
+    t.rows.forEach(r => {
+      if (!str_(r[1]) && !str_(r[cN])) return;
+      const b = { po: str_(r[1]), a: say(r[0]), no: str_(r[cN]), pay: str_(r[cP]), o: str_(r[cO]), n: str_(r[cR]), l: str_(r[cL]).split(/[\s,]+/).filter(x => /^https:\/\//.test(x)).slice(0, 5) };
+      bills.push(b); const q = low_(b.po); if (q && !by[q]) by[q] = b;
+    });
+  } catch (e) { Logger.log('Purchase bills: ' + e.message); }
+  const used = {}, list = m.orders.map(r => {
+    const id = str_(r[C.id]), po = low_(r[C.po]), g = kg >= 0 && str_(r[m.steps[kg].actual]), w = kw >= 0 && str_(r[m.steps[kw].actual]); if (po) used[po] = 1;
+    return { i: id, c: str_(r[C.cust]), s: { a: say(r[C.ts]), po: str_(r[C.po]), q: str_(r[C.qty]), e: day_(r[C.exp]), o: str_(r[C.owner]), n: str_(r[C.inc]) },
+      g: g ? { a: say(r[m.steps[kg].actual]), w: r._st[kg].doerName, p: C.pts.map(c => c < 0 ? '' : str_(r[c])), rem: C.rem < 0 ? '' : str_(r[C.rem]) } : null,
+      w: w ? { a: say(r[m.steps[kw].actual]), w: r._st[kw].doerName, rem: rem[low_(id)] || '' } : null, b: po && by[po] || null };
+  });
+  return { list: list.reverse().slice(0, 100), lost: bills.filter(b => !used[low_(b.po)]).reverse().slice(0, 20) };
+}
+/** Admin: the forms of one order as a PDF. p.form = s, g, w or b for one form, empty for all */
+function purPdf_(u, p) {
+  if (!purOn_()) throw new Error('Purchase FMS is not set up yet');
+  const x = ((purSnap_().forms || {}).list || []).find(y => y.i === str_(p.id)); if (!x) throw new Error('Order not found. Refresh and try again.');
+  const h = v => str_(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const d = v => { const q = str_(v).match(/^(\d{4})-(\d\d)-(\d\d)(.*)$/); return q ? q[3] + '/' + q[2] + '/' + q[1] + q[4] : str_(v); };
+  const part = (name, rows) => '<h2>' + name + '</h2>' + (rows ? '<table>' + rows.map(r => '<tr><th>' + r[0] + '</th><td>' + (r[2] || h(r[1]) || '-') + '</td></tr>').join('') + '</table>' : '<p>Not filled yet</p>');
+  const s = x.s, g = x.g, w = x.w, b = x.b, all = {
+    s: () => part('Purchase form', [['Filled on', d(s.a)], ['PO Number', s.po], ['Vendor', x.c], ['Quantity', s.q], ['Expected date', d(s.e)], ['Owner', s.o], ['Incharge', s.n]]),
+    g: () => part('GRN form', g && [['Filled on', d(g.a)], ['Filled by', g.w], ['No damage', g.p[0]], ['Bill received', g.p[1]], ['Counting done', g.p[2]], ['Remark', g.rem]]),
+    w: () => part('Inward', w && [['Done on', d(w.a)], ['Incharge', w.w], ['What came in', w.rem]]),
+    b: () => part('Bill form', b && [['Filled on', d(b.a)], ['Bill No', b.no], ['Payment', b.pay], ['Old Rate', b.o], ['New Rate', b.n], ['Uploaded bill', '', b.l.map(l => '<a href="' + h(l) + '">Open bill</a>').join(' ')]]) };
+  const form = all[p.form] ? p.form : '', name = { s: 'Purchase', g: 'GRN', w: 'Inward', b: 'Bill' }[form] || 'Forms';
+  const html = '<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;color:#222;font-size:12pt}h1{font-size:18pt;margin:0}h2{font-size:13pt;margin:22px 0 6px;color:#C83C0A}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:7px 9px;text-align:left;vertical-align:top}th{width:32%;background:#f6f1ea}</style></head><body><h1>ROBUST</h1><p>Purchase FMS &middot; ' + h(x.i) + ' &middot; ' + h(x.c) + '</p>'
+    + (form ? [form] : ['s', 'g', 'w', 'b']).map(k => all[k]()).join('') + '</body></html>';
+  return { name: x.i + ' ' + name + '.pdf', pdf: Utilities.base64Encode(Utilities.newBlob(html, 'text/html', 'form.html').getAs('application/pdf').getBytes()) };
+}
 function purSnap_() {
   if (PUR_LIVE_) return PUR_LIVE_;
   let sig = '';
-  const count = () => { sig = ['Data', 'Form responses 1', 'Bill Form', 'People'].map(n => { const t = book_('purchase').getSheetByName(n); return t ? t.getLastRow() : 0; }).join('/') + '/3'; };
+  const count = () => { sig = ['Data', 'Form responses 1', 'Bill Form', 'People'].map(n => { const t = book_('purchase').getSheetByName(n); return t ? t.getLastRow() : 0; }).join('/') + '/4'; };
   const build = () => { if (!sig) count(); return purRead_(sig); };
   let s = snap_('pur', build);
   if (!sig && !QUICK_ && (FRESH_ || !looked_('pur'))) {
@@ -1222,7 +1266,7 @@ function purRead_(sig) {
   });
   out.sort((a, b) => a.planned < b.planned ? -1 : 1);
   PUR_NEW_ = { steps: m.steps, orders: m.orders.map(r => ({ id: id(r), cust: str_(r[C.cust]), t: turn_(r, m.steps), steps: r._st })) };
-  return { sig: sig, orders: m.orders.length, open: out, grn: purGrnList_(m), steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: PUR_WHO_[s.code] || s.doerName })) };
+  return { sig: sig, orders: m.orders.length, open: out, grn: purGrnList_(m), forms: purForms_(m), steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: PUR_WHO_[s.code] || s.doerName })) };
 }
 /** Never stops the rest of the app: when this sheet does not open, only the purchase part is empty */
 function purOpen_() {
@@ -1244,7 +1288,7 @@ function purBoard_() {
   const s = purOpen_(); if (!s) return null;
   const pending = lateList_(s.open).sort((a, b) => b.delayHrs - a.delayHrs);
   return { steps: s.steps.map(k => { const l = pending.filter(x => x.stepCode === k.code); return { code: k.code, name: k.name, doer: k.doerName, pending: l.length, delayed: l.filter(x => x.delayed).length }; }),
-    pending: pending, grn: s.grn || [], totals: { open: pending.length, orders: s.orders }, error: s.error || '' };
+    pending: pending, grn: s.grn || [], forms: s.forms || null, totals: { open: pending.length, orders: s.orders }, error: s.error || '' };
 }
 /** For the scores: every planned step of every purchase order with its own doer. cb(step, row, model) */
 function purEach_(cb) {
