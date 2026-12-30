@@ -1207,10 +1207,10 @@ function purForms_(m) {
     });
   } catch (e) { Logger.log('Purchase bills: ' + e.message); }
   const used = {}, list = m.orders.map(r => {
-    const id = str_(r[C.id]), po = low_(r[C.po]), g = kg >= 0 && str_(r[m.steps[kg].actual]), w = kw >= 0 && str_(r[m.steps[kw].actual]); if (po) used[po] = 1;
+    const id = str_(r[C.id]), po = low_(r[C.po]), g = kg >= 0 && str_(r[m.steps[kg].actual]), w = kw >= 0 && str_(r[m.steps[kw].actual]); used[low_(id)] = 1; if (po) used[po] = 1;
     return { i: id, c: str_(r[C.cust]), s: { a: say(r[C.ts]), po: str_(r[C.po]), q: str_(r[C.qty]), e: day_(r[C.exp]), o: str_(r[C.owner]), n: str_(r[C.inc]) },
       g: g ? { a: say(r[m.steps[kg].actual]), w: r._st[kg].doerName, p: C.pts.map(c => c < 0 ? '' : str_(r[c])), rem: C.rem < 0 ? '' : str_(r[C.rem]) } : null,
-      w: w ? { a: say(r[m.steps[kw].actual]), w: r._st[kw].doerName, rem: rem[low_(id)] || '' } : null, b: po && by[po] || null };
+      w: w ? { a: say(r[m.steps[kw].actual]), w: r._st[kw].doerName, rem: rem[low_(id)] || '' } : null, b: by[low_(id)] || po && by[po] || null };
   });
   return { list: list.reverse().slice(0, 100), lost: bills.filter(b => !used[low_(b.po)]).reverse().slice(0, 20) };
 }
@@ -1261,7 +1261,7 @@ function purRead_(sig) {
     x.h = r._st.map(k => ({ c: k.code, n: k.name, w: k.doerName, p: dt_(asDate_(r[k.planned]) || ''), a: dt_(asDate_(r[k.actual]) || r[k.actual]), y: '' }));
     if (s.noMail) x.nm = 1;
     if (red) x.red = red;
-    if (s.code === 'S5' && links.S5) x.link = links.S5.replace('PO_NUMBER', () => encodeURIComponent(x.po));
+    if (s.code === 'S5' && links.S5) x.link = links.S5.replace('PO_NUMBER', () => encodeURIComponent(x.orderId));
     out.push(x);
   });
   out.sort((a, b) => a.planned < b.planned ? -1 : 1);
@@ -1325,7 +1325,7 @@ function purDone_(u, p) {
   if (!item) throw new Error('This step is already done or not open yet');
   if (item.doerEmail !== u.email && u.role !== 'admin') throw new Error('This step is not assigned to you');
   const at = when_(p), bill = item.stepCode === 'S5', sh = tab_('purchase', bill ? 'Bill Form' : 'Data'), head = sh.getRange(1, 1, 1, Math.max(7, sh.getLastColumn())).getValues()[0].map(low_), row = new Array(head.length).fill('');
-  if (bill) { if (!str_(line[item._po])) throw new Error('PO Number is empty in the Purchase sheet'); row[0] = at; row[1] = line[item._po]; }
+  if (bill) { row[0] = at; row[1] = item.orderId; }      // the order number joins the bill, so the PO number can stay empty
   else { row[0] = item.orderId; row[1] = item.stepCode; row[2] = at; }
   (PUR_FIELDS_[item.stepCode] || []).forEach(f => {
     const val = str_((p.fields || {})[f.col]);
