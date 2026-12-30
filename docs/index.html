@@ -1888,7 +1888,7 @@ const grnChips = g => GRN_Q.map((q,i)=>{ const y=/^yes$/i.test(g.p[i])?'Yes':g.p
 const grnOf = id => (((team()||{}).pur||{}).grn||[]).find(g=>g.i===id);
 function grnCard(b){
   const G=b&&b.grn; if (!G) return ''; const bad=G.filter(g=>!grnOk(g)).length, n=S.grnA?999:5;
-  return `<details class="card fsc otd slim" id="grnc" ${S.grnO?'open':''} ontoggle="if(event.target===this)S.grnO=this.open"><summary class="ft"><div><b>GRN form results</b><small><span>${G.length-bad} OK</span> · <span>${bad} with a problem</span></small></div><strong style="color:${bad?'var(--red)':'#5F6B22'}">${G.length}</strong></summary>
+  return `<details class="card fsc otd slim" id="grnc" ${S.grnO===false?'':'open'} ontoggle="if(event.target===this)S.grnO=this.open"><summary class="ft"><div><b>GRN form results</b><small><span>${G.length-bad} OK</span> · <span>${bad} with a problem</span></small></div><strong style="color:${bad?'var(--red)':'#5F6B22'}">${G.length}</strong></summary>
     ${G.slice(0,n).map(g=>`<div class="grl"><b>${esc(g.c)}</b><small>${esc(g.i)}${g.po?' · '+esc(poT(g.po)):''}${g.q?' · Qty '+esc(g.q):''}</small><div class="m">${grnChips(g)}</div>${g.rem?`<small data-u="1">${esc(g.rem)}</small>`:''}<small>${g.a?niceDate(g.a):''}${g.w?' · '+esc(g.w):''}</small></div>`).join('')||'<p class="sub" style="margin:4px 0">No GRN form is filled yet.</p>'}
     ${G.length>5?`<button class="btn sm plain" onclick="S.grnA=!S.grnA;render()">${S.grnA?'Show less':'Show all '+G.length}</button>`:''}</details>`;
 }
@@ -2347,7 +2347,7 @@ function vOrders(){
   const view=`<div class="seg"><button class="${S.fmsList?'':'on'}" onclick="S.fmsList=false;S.ordF='';render()">Board</button><button class="${S.fmsList?'on':''}" onclick="S.fmsList=true;render()">List</button></div>`, sub=`${b.totals.open} open orders · ${b.pending.filter(isLate).length} steps late · ${teamAt(d)}`;
   if (!S.fmsList && !f) return header('FMS', sub, tabs+view)+`<main class="page" style="padding-top:16px">${b.error?`<div class="card hint" style="margin-bottom:12px"><b>${esc(b.error)}</b></div>`:''}${P?'':otdCard(b,true)}${fmsTools(b)}<p class="muted" style="font-size:13px;margin:0 0 10px">Each order is shown once: at the step where it is pending now. Tap an order to see all its steps.</p><div id="fmsb">${kanban(b)}</div><div style="height:16px"></div>${S.fq||S.fno?'':stopBar(b.pending)}${fmsScore(d)}</main>`;
   return header('FMS', sub, tabs+view+bar)+`<main class="page" style="padding-top:16px">
-    ${f||S.fq||S.fno?'':stopBar(b.pending)}${f?'':(P?grnCard(b):otdCard(b,true))+fmsScore(d)}${fmsTools(b)}${f||S.fq||S.fno?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending, fmsT())}`}
+    ${f||S.fq||S.fno?'':stopBar(b.pending)}${P?grnCard(b):f?'':otdCard(b,true)}${f?'':fmsScore(d)}${fmsTools(b)}${f||S.fq||S.fno?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending, fmsT())}`}
     <div id="fmsb">${orderList(b)}</div></main>`;
 }
 /* Checklist of every person for one day: planned time, actual time, or not done */
@@ -2506,7 +2506,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v68';                                          // same number as CACHE in sw.js
+const APP_V = 'v69';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
