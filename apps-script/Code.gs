@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-29d';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-30a';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -2065,7 +2065,7 @@ function stockMaster_(u, p) {
 }
 
 // ---------------- Office expense (petty cash) ----------------
-// EXPENSE_EMAILS in Config.gs can add entries. Admin (and EXPENSE_VIEW_EMAILS) sees everything but cannot add. Nobody else sees it.
+// EXPENSE_EMAILS in Config.gs can add entries, and each of them gets only their own entries. Admin (and EXPENSE_VIEW_EMAILS) sees everything but cannot add. Nobody else sees it.
 // The tab "Expense Sheet" reads the typed tab with formulas (clean date, category, balance). The app reads that tab and writes only in the typed tab.
 function expOn_() { return !!str_((CONFIG.SHEETS || {}).expense); }
 function expRole_(u) {
@@ -2098,9 +2098,16 @@ function expBy_(view) {
   } catch (e) {}
   return o;
 }
+/** Own entries: the first name in "Added By" is the person's first name. An entry without a name goes only to admin. */
+function expOwn_(u, rows) {
+  const first = v => low_(v).split(/\s+/)[0], me = first(u.name);
+  return me ? rows.filter(x => first(x.by) === me) : [];
+}
 function exp_(u) {
   const role = expRole_(u); if (!role) throw new Error('The expense sheet is not open for your email');
-  const b = expBase_(); const names = (CONFIG.EXPENSE_EMAILS || []).map(e => { const p = profile_(e); return p ? str_(p.name) : ''; });
+  const b = expBase_();
+  if (role === 'edit' && u.role !== 'admin') return { edit: true, own: true, rows: expOwn_(u, b.rows), rules: b.rules, people: [] };      // never the entries of the other person
+  const names = (CONFIG.EXPENSE_EMAILS || []).map(e => { const p = profile_(e); return p ? str_(p.name) : ''; });
   return { edit: role === 'edit', rows: b.rows, rules: b.rules, people: names.filter((n, i) => n && names.indexOf(n) === i) };
 }
 /** One new entry in the first empty row of the typed tab, written the same way as by hand */

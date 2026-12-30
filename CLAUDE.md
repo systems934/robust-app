@@ -41,6 +41,6 @@ Push straight to `main`, no pull request. `SETUP.md` has the setup and the featu
 - Purchase FMS (second tab, sheet key `purchase`, functions `pur...`): S1 and S2 go to the Owner chosen in the form, S4 to the Incharge (names and emails in the sheet's tab "People", matched by first name). S3 is the GRN form in the app: damage, bill, counting, each Yes / No. Any No keeps the order moving but makes the whole order red in the app and in the sheet. S5 writes to the tab "Bill Form".
 - Weekly and monthly work shows with its day, and is reminded on its day.
 - Reminders about 7:00 on working days; each phone can turn notifications off.
-- Expense: chosen people enter, admin only looks; each entry shows who added it.
+- Expense: chosen people enter and each sees **only their own** entries, balance and analysis (`expOwn_`, by the first name in "Added By"; the backend never sends the other person's rows). Admin sees everybody and only looks; there each entry shows who added it. On top admin sees one side for each person with a line in the centre (`expSplit`), and below it both together. An entry without a name shows only to admin.
 - No test rows in the real sheets.
 - Replies to the owner: simple English, short, step by step.
