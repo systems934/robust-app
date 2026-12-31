@@ -44,7 +44,7 @@ Push straight to `main`, no pull request. `SETUP.md` has the setup and the featu
 - Speed: the checklist `Master` tab takes 20 to 40 seconds to read. Only the 5-minute timer reads it (`chkMaster_`); every request uses that copy plus the ticks in `Consolidated` (`chkTicks_`). Never read that tab in a request of a phone.
 - The Kanban page (FMS, Board view) is approved as it is: never add, move or change anything on it unless the owner asks for that change. New FMS information goes in the List view or in the order's steps. S5 writes to the tab "Bill Form".
 - Weekly and monthly work shows with its day, and is reminded on its day.
-- Reminders about 7:00 on working days; each phone can turn notifications off.
+- Reminders about 7:00 on working days, attendance at 19:00 (staff: check OUT / no entry; admin: summary); each phone can turn notifications off.
 - Expense: chosen people enter and each sees **only their own** entries, balance and analysis (`expOwn_`, by the first name in "Added By"; the backend never sends the other person's rows). Admin sees everybody and only looks; there each entry shows who added it. On top admin sees one side for each person with a line in the centre (`expSplit`), and below it both together. An entry without a name shows only to admin.
 - No test rows in the real sheets.
 - Replies to the owner: simple English, short, step by step.

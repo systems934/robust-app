@@ -1068,7 +1068,7 @@ async function punchSheet(photo){
    A phone that allowed it also gets a real notification when the app is closed (sw.js). */
 const notes = () => (S.home && S.home.notes) || [];
 const unread = () => { const t=LS.get(ck('seen'))||0; return notes().filter(n=>n.at>t); };
-const noteTab = n => isAdmin() ? 'home' : ({d:'tasks',c:'checklist'})[n.k] || 'fms';
+const noteTab = n => isAdmin() ? 'home' : ({d:'tasks',c:'checklist',a:'home'})[n.k] || 'fms';
 const noteWhen = at => { const d=new Date(at); return (ymd(d)===ymd(new Date())?'Today':niceDate(ymd(d)))+', '+d.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}); };
 function seenAll(){ const n=notes(); if (n.length) LS.set(ck('seen'), Math.max(...n.map(x=>x.at))); popOff(); }
 function popOff(){ const p=$('#notepop'); if (p) p.remove(); }
@@ -1079,7 +1079,7 @@ function noteCard(){ const l=unread(); if (!l.length) return ''; const n=l[0];
   return `<button class="card ncard" onclick="${l.length>1?'notesSheet()':`openNote('${noteTab(n)}')`}"><b>🔔 <span data-u="1">${esc(n.t)}</span></b><p data-u="1">${esc(n.b)}</p><small>${noteWhen(n.at)}${l.length>1?` · <b style="display:inline;font-size:13px;color:var(--brand)">+${l.length-1} more, tap to see all</b>`:' · Tap to open'}</small></button>`; }
 function notesSheet(){
   const u=unread(), l=notes();
-  sheet(`<h3>Notifications</h3>${l.length?l.map(n=>`<button class="nrow${u.includes(n)?' new':''}" onclick="openNote('${noteTab(n)}')"><b data-u="1">${esc(n.t)}</b><p data-u="1">${esc(n.b)}</p><small class="muted">${noteWhen(n.at)}</small></button>`).join(''):'<p class="sub">Nothing yet. You are told here when it is your turn in the FMS, when admin gives you a task, and every morning at 7 about your tasks for the day.</p>'}`);
+  sheet(`<h3>Notifications</h3>${l.length?l.map(n=>`<button class="nrow${u.includes(n)?' new':''}" onclick="openNote('${noteTab(n)}')"><b data-u="1">${esc(n.t)}</b><p data-u="1">${esc(n.b)}</p><small class="muted">${noteWhen(n.at)}</small></button>`).join(''):'<p class="sub">Nothing yet. You are told here when it is your turn in the FMS, when admin gives you a task, every morning at 7 about your tasks for the day, and at 7 in the evening about your attendance.</p>'}`);
   seenAll(); render();
 }
 /* Work came in while another screen is open: a message at the top that stays until it is opened or closed */
@@ -2540,7 +2540,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v70';                                          // same number as CACHE in sw.js
+const APP_V = 'v71';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
@@ -2561,7 +2561,7 @@ function watchUpdates(){
 (async function boot(){
   watchUpdates();
   const hideSplash = () => { const sp=$('#splash'); if(!sp) return; sp.style.opacity='0'; setTimeout(()=>sp.remove(),400); };
-  const goTo=new URLSearchParams(location.search).get('go'); if (/^(fms|tasks|checklist)$/.test(goTo||'')) { S.tab=goTo; history.replaceState(null,'',location.pathname); }      // opened from a notification
+  const goTo=new URLSearchParams(location.search).get('go'); if (/^(home|fms|tasks|checklist)$/.test(goTo||'')) { S.tab=goTo; history.replaceState(null,'',location.pathname); }      // opened from a notification
   const saved = LS.get('robust_auth');
   if (!saved) await new Promise(r=>setTimeout(r,500));
   if (saved && saved.token) {

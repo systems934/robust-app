@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-31a';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-31b';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -282,7 +282,7 @@ function warmUp() {
   FRESH_ = true;
   directory_(); chkSnap_(); fmsSnap_(); purOpen_(); delOpen_(); attSettings_(); attToday_();
   if (stockOn_()) { stockBase_(); stockLog_(); }
-  try { pushKeys_(); noteScan_(); noteDay_(); pushSend_(); } catch (e) { Logger.log('Notifications: ' + e.message); }
+  try { pushKeys_(); noteScan_(); noteDay_(); noteAtt_(); pushSend_(); } catch (e) { Logger.log('Notifications: ' + e.message); }
   snap_('dash', () => dashAll_(null, dashRanges_()));
 }
 /** Backend link + ?speed=1 : how long each sheet takes, in seconds. Only times, no data. At most once a minute. */
@@ -1472,6 +1472,27 @@ function noteDay_() {
     if (first && o.n.length) note_(e, 'c', 'Coming this week', o.n.slice(0, 4).join(', ') + (o.n.length > 4 ? ' and ' + (o.n.length - 4) + ' more' : ''));
     if (o.t.length) note_(e, 'c', (f.length === 1 ? f[0] : 'Weekly') + ' work today', list(o.t));
   });
+}
+/** Attendance reminder, once a working day from 19:00 (before the automatic check OUT): who is still checked in, who has no entry; admins get the summary */
+function noteAtt_() {
+  const day = today_(), p = props_();
+  if (new Date().getHours() !== 19 || p.getProperty('att_note') === day) return;
+  const D = directory_(), all = attToday_(), set = attSettings_(), off = !chkSnap_().some(x => x.d === day), told = {}, sum = { in: [], no: [], late: 0, n: 0 };
+  p.setProperty('att_note', day);
+  const st = {}; D.attList.forEach(a => {
+    if (!a.active) return;
+    const s = summarise_(all.filter(e => same_(e.id, a.id)), set.lateAfter); st[low_(a.id)] = s; sum.n++;
+    if (!s.entries.length) sum.no.push(a.name); else { if (s.state === 'in') sum.in.push(a.name); if (s.late) sum.late++; }
+  });
+  Object.keys(D.byEmail).forEach(k => {
+    const x = D.byEmail[k], s = x.attId && st[low_(x.attId)], e = main_(k); if (!s || told[e]) return;
+    if (s.state === 'in') { told[e] = 1; note_(e, 'a', 'Remember to Check OUT', 'You checked in at ' + s.firstIn + '. Tap Check OUT before you leave the office.'); }
+    else if (!s.entries.length && !off) { told[e] = 1; note_(e, 'a', 'No attendance today', 'You have not checked in today. If you are in the office, open the app and tap Check IN.'); }
+  });
+  if (off && !all.length) return;                             // Sunday or holiday, nobody came
+  const list = l => l.slice(0, 6).join(', ') + (l.length > 6 ? ' and ' + (l.length - 6) + ' more' : '');
+  (CONFIG.ADMIN_EMAILS || []).map(main_).filter((e, i, l) => l.indexOf(e) === i).forEach(e => note_(e, 'a', 'Attendance today: ' + (sum.n - sum.no.length) + ' of ' + sum.n + ' came',
+    [sum.late ? 'Late: ' + sum.late : '', sum.in.length ? 'Not checked out: ' + list(sum.in) : 'Everybody has checked out', sum.no.length && !off ? 'No entry: ' + list(sum.no) : ''].filter(String).join('. ')));
 }
 /** After the sheets were read again: what is new since the last look? The first look only remembers, it tells nobody. */
 function noteScan_() {
