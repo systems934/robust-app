@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-30c';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-31a';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -212,7 +212,7 @@ function forget_(key, name) { delete TABLES_[key + '|' + name]; }
 const SNAP_SECONDS = 360;
 let FRESH_ = false, NO_HOME_ = false, QUICK_ = false, EA_ = false;
 const KEEP_SECONDS = 21600;            // an older picture is still kept this long, so nobody has to wait for a sheet
-const SNAP_AGE = { att: 60, del: 60, als: 600, sth: 120, dash: 120, attset: 600, stk: 60, stl: 20, exp: 60 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
+const SNAP_AGE = { cht: 1800, att: 60, del: 60, als: 600, sth: 120, dash: 120, attset: 600, stk: 60, stl: 20, exp: 60 };   // seconds; others SNAP_SECONDS (checklist and FMS also check for new entries every time)
 function snapAge_(name) { return (SNAP_AGE[name] || SNAP_SECONDS) * 1000; }
 const MEM_ = {};
 function cache_() { return CacheService.getScriptCache(); }
@@ -276,6 +276,7 @@ function snapSaved_(name, keep) {
 }
 /** Optional: add a time trigger for this (every 5 minutes) so the data is always ready before someone opens the app */
 function warmUp() {
+  TIMER_ = true; try { chkMaster_(); } catch (e) { Logger.log('Checklist: ' + e.message); }      // also at night, so the first person in the morning does not wait
   const h = new Date().getHours(); if (h < 7 || h > 21) return;
   cache_().put('warm_at', String(Date.now()), 1200);
   FRESH_ = true;
@@ -297,8 +298,8 @@ function speedText_() {
   QUICK_ = false;
   step('Look for new checklist ticks', () => tab_('checklist', 'Consolidated').getLastRow());
   step('Look for new FMS steps', () => tab_('o2d', 'Data').getLastRow());
-  FRESH_ = true; Object.keys(MEM_).forEach(k => delete MEM_[k]); CHK_LIVE_ = null; FMS_LIVE_ = null; PUR_LIVE_ = null; DIR_ = null;
-  step('Read people', directory_); cache_().remove('mp_v2'); step('Read names in the checklist (once an hour)', masterPeople_); step('Read checklist', chkSnap_); step('Read FMS', fmsSnap_); if (purOn_()) step('Read Purchase FMS', purSnap_); step('Read delegation', delOpen_); step('Read attendance', attToday_);
+  FRESH_ = true; Object.keys(MEM_).forEach(k => delete MEM_[k]); CHK_LIVE_ = null; CHT_ = null; FMS_LIVE_ = null; PUR_LIVE_ = null; DIR_ = null;
+  step('Read people', directory_); step('Read the big checklist tab (only the timer does this)', () => { CHM_ = null; chkMaster_(true); }); step('Read checklist ticks', chkTicks_); step('Read checklist', chkSnap_); step('Read FMS', fmsSnap_); if (purOn_()) step('Read Purchase FMS', purSnap_); step('Read delegation', delOpen_); step('Read attendance', attToday_);
   if (stockOn_()) { step('Read materials', stockBase_); step('Read stock out list', stockLog_); }
   step('Read admin scores', () => snap_('dash', () => dashAll_(null, dashRanges_())));
   const t = out.join('\n'); cache_().put('speed_v1', t, 60); return t;
@@ -398,20 +399,7 @@ function directory_() {
   return DIR_;
 }
 /** [email, name, department] of everyone in the checklist Master. The tab is long, so this is kept for 6 hours. */
-function masterPeople_() {
-  // This is the slowest read of all (over 20 s), so even the timer does it only once an hour
-  try { const c = JSON.parse(cache_().get('mp_v2') || 'null'); if (c && (!FRESH_ || Date.now() - c.at < 36e5)) return c.d; } catch (e) {}
-  const m = chkHead_(), n = m.last - 1, seen = {}, out = [];
-  if (n < 1) return out;
-  const col = c => c < 0 ? null : m.sheet.getRange(2, c + 1, n, 1).getValues();
-  const e1 = col(m.c.email), e2 = col(m.c.acc), nm = col(m.c.name), dp = col(m.c.dept);
-  for (let i = 0; i < n; i++) {
-    const e = low_((e1 && e1[i][0]) || (e2 && e2[i][0])); if (!e || seen[e]) continue;
-    seen[e] = 1; out.push([e, nm ? str_(nm[i][0]) : '', dp ? str_(dp[i][0]) : '']);
-  }
-  try { cache_().put('mp_v2', JSON.stringify({ at: Date.now(), d: out }), 21600); } catch (e) {}
-  return out;
-}
+function masterPeople_() { return chkMaster_().people; }
 function profile_(email) {
   const p = directory_().byEmail[main_(email)];
   if (!p) return null;
@@ -510,15 +498,15 @@ function session_(auth) {
 }
 
 /** Run after changing the sheets by hand if the app must show it at once (else it shows within 6 to 10 minutes) */
-function clearCaches_() { try { cache_().removeAll([DIR_CACHE_, 'mp_v2']); } catch (e) {} }
-function clearAppCache() { clearCaches_(); ['chk', 'att', 'attset', 'del', 'fms', 'dash', 'stk', 'stl'].forEach(n => snapSaved_(n)); Logger.log('App cache cleared'); }
+function clearCaches_() { try { cache_().removeAll([DIR_CACHE_, 'sp_chm']); } catch (e) {} }
+function clearAppCache() { clearCaches_(); ['chk', 'cht', 'att', 'attset', 'del', 'fms', 'dash', 'stk', 'stl'].forEach(n => snapSaved_(n)); Logger.log('App cache cleared'); }
 
 // ---------------- Home ----------------
 /** The new-order form: only for the emails in the list and admin (no list = everyone) */
 function orderForm_(u, url, by) { return url && (u.role === 'admin' || !by || !by.length || by.some(e => main_(e) === u.email)) ? url : ''; }
 function home_(u) {
   if (NO_HOME_ || EA_) return null;                                  // inside a batch: the screen data is made once at the end
-  snapPreload_(['att', 'attset', 'chk', 'del', 'fms', 'stk', 'stl'].concat(purOn_() ? ['pur'] : []));
+  snapPreload_(['att', 'attset', 'chk', 'del', 'fms', 'stk', 'stl'].concat(purOn_() ? ['pur'] : [], QUICK_ ? [] : ['cht']));
   const now = new Date();
   // {email} / {name} in a report link = this person's email / checklist name (pre-sets the report's filter)
   const fill = x => String(x || '').replace(/\{email\}/g, encodeURIComponent(u.email)).replace(/\{name\}/g, encodeURIComponent(u.chkName || u.name));
@@ -677,29 +665,62 @@ function chkHead_() {
   return TABLES_._chk;
 }
 function chkEmail_(c, r) { return main_((c.email >= 0 && r[c.email]) || r[c.acc]); }
-/** Master rows planned from..to only (the tab holds thousands of future tasks). Reads the Planned column, then just those rows. */
-function chkRows_(from, to) {
-  const m = chkHead_(), out = [], runs = [], old = TABLES_._chkRows;
-  if (old && old.from <= from && old.to >= to) return old.rows.filter(r => { const d = day_(r[m.c.planned]); return d >= from && d <= to; });
-  if (m.last < 2) return out;
-  m.sheet.getRange(2, m.c.planned + 1, m.last - 1, 1).getValues().forEach((v, i) => {
-    const d = day_(v[0]); if (!d || d < from || d > to) return;
-    const L = runs[runs.length - 1];
-    if (L && i + 2 - L[1] <= 300) L[1] = i + 2; else runs.push([i + 2, i + 2]);
+/** The big Master tab (over 11,000 rows with formulas) takes 20 to 40 seconds to read. So only the 5-minute timer reads it: every 25 minutes,
+ *  or at once when rows were added or deleted. Everybody else uses this copy. "Actual" is not taken from it: it comes from the ticks (chkTicks_).
+ *  rows = [email, name, task id, freq, task, planned (ms), planned day] */
+let CHM_ = null, TIMER_ = false, CHT_ = null;
+const CHK_C_ = { email: 0, name: 1, id: 2, freq: 3, task: 4, planned: 5, actual: 6 };
+function chkFrom_() { const R = dashRanges_(), d = new Date(); d.setDate(d.getDate() - 6); return [day_(new Date(Date.now() - (CONFIG.CHECKLIST_PENDING_DAYS || 365) * 864e5)), day_(d)].concat(Object.keys(R).map(k => R[k].from)).sort()[0]; }
+function chkRead_(from, to) {
+  const m = chkHead_(), c = m.c, n = m.last - 1, rows = [], people = [], seen = {}, mail = {}, used = Object.keys(c).map(k => c[k]);
+  const v = n < 1 ? [] : m.sheet.getRange(2, 1, n, Math.max.apply(null, used) + 1).getValues(), nm = r => c.name < 0 ? '' : str_(r[c.name]);
+  v.forEach(r => {
+    const e = chkEmail_(c, r); if (!e) return;
+    if (nm(r) && !mail[low_(nm(r))]) mail[low_(nm(r))] = e;
+    if (!seen[e]) { seen[e] = 1; people.push([e, nm(r), c.dept < 0 ? '' : str_(r[c.dept])]); }
   });
-  while (runs.length > 12) {                                  // each separate read costs time: join the closest blocks
-    let b = 1; for (let i = 2; i < runs.length; i++) if (runs[i][0] - runs[i - 1][1] < runs[b][0] - runs[b - 1][1]) b = i;
-    runs[b - 1][1] = runs[b][1]; runs.splice(b, 1);
+  v.forEach(r => {
+    const p = asDate_(r[c.planned]), d = p ? day_(p) : ''; if (!d || d < from || d > to) return;
+    rows.push([chkEmail_(c, r) || mail[low_(nm(r))] || '', nm(r), str_(r[c.id]), str_(r[c.freq]), str_(r[c.task]), p.getTime(), d]);      // a row without email: the email this name has in other rows
+  });
+  return { last: m.last, from: from, to: to, rows: rows, people: people };
+}
+function chkMaster_(force) {
+  if (CHM_ && !force) return CHM_;
+  const k = 'sp_chm', from = chkFrom_(), end = weekSpan_().end, h = new Date().getHours(), c = force ? null : snapGet_(k), age = c ? (Date.now() - c.at) / 1000 : 0;
+  if (c && c.data.from <= from && c.data.to >= end) {
+    const fine = TIMER_ ? age < (h < 7 || h > 21 ? 15000 : 1500) && chkHead_().last === c.data.last : age < 14400;
+    if (fine || (!TIMER_ && !mine_('chm'))) return CHM_ = c.data;
   }
-  runs.forEach(q => m.sheet.getRange(q[0], 1, q[1] - q[0] + 1, m.width).getValues().forEach(r => {
-    const d = day_(r[m.c.planned]); if (d && d >= from && d <= to) out.push(r);
-  }));
-  TABLES_._chkRows = { from: from, to: to, rows: out };
-  return out;
+  const at = Date.now(), t = new Date(); t.setDate(t.getDate() + 28);
+  CHM_ = chkRead_(from, day_(t)); snapPut_(k, { at: at, data: CHM_ }); cache_().remove('bl_chm');
+  return CHM_;
+}
+/** Every tick: rows in "Consolidated" (from this app or the Data Studio links). m = {task id: time}. Read again only when the number of rows changed. */
+function chkTicks_() {
+  if (CHT_) return CHT_;
+  let con = null, n = 0;
+  const count = () => { con = tab_('checklist', 'Consolidated'); n = con.getLastRow(); };
+  const build = () => {
+    if (!con) count();
+    const o = {}; if (n) con.getRange(1, 1, n, 2).getValues().forEach(r => { const id = str_(r[0]); if (id && o[id] === undefined && str_(r[1])) o[id] = r[1] instanceof Date ? r[1].getTime() : str_(r[1]); });
+    return { last: n, m: o };
+  };
+  let s = snap_('cht', build);
+  if (!con && !QUICK_ && (FRESH_ || !looked_('chk'))) {
+    count();
+    if (n !== s.last) s = snap_('cht', build, true);
+    look_('chk');
+  }
+  return CHT_ = s;
+}
+/** Checklist rows planned from..to, each with its planned time and its tick. Columns: CHK_C_ */
+function chkRows_(from, to) {
+  const c = chkMaster_(), M = c.from <= from && c.to >= to ? c : chkRead_(from, to), T = chkTicks_().m;
+  return M.rows.filter(r => r[6] >= from && r[6] <= to).map(r => { const a = T[r[2]]; return [r[0], r[1], r[2], r[3], r[4], new Date(r[5]), a === undefined ? '' : typeof a === 'number' ? new Date(a) : a]; });
 }
 /** Everyone's tasks for today + unfinished ones of the last days.
- *  Ticks from anywhere (this app, the Data Studio links) are rows in "Consolidated". When it has more rows than
- *  before, its two columns are read again (new rows are not always at the bottom), not the big Master tab. */
+ *  Made from the copy of Master and the ticks, so no phone waits for the big Master tab. */
 let CHK_LIVE_ = null, CHK_WEEK_ = [];
 /** Planned time. Weekly work has only a date (00:00): then it is due by the end of that day, not at midnight */
 function chkPlan_(v) { const s = dt_(v); return s.slice(10) === ' 00:00' ? s.slice(0, 10) : s; }
@@ -707,27 +728,15 @@ function chkPlan_(v) { const s = dt_(v); return s.slice(10) === ' 00:00' ? s.sli
 function weekSpan_() { const n = new Date(), k = -((n.getDay() + 6) % 7), f = i => ymd_(new Date(n.getFullYear(), n.getMonth(), n.getDate() + i)); return { mon: f(k), sun: f(k + 6), end: f(k + 13) }; }
 function chkSnap_() {
   if (CHK_LIVE_) return CHK_LIVE_;
-  let con = null, n = 0;
-  const count = () => { con = tab_('checklist', 'Consolidated'); n = con.getLastRow(); };
   const build = () => {
-    if (!con) count();
-    const key = today_(), from = day_(new Date(Date.now() - (CONFIG.CHECKLIST_PENDING_DAYS || 365) * 864e5)), c = chkHead_().c;
-    const w = weekSpan_(), all = chkRows_(from, w.end).map(r => ({ e: chkEmail_(c, r), id: str_(r[c.id]), t: str_(r[c.task]), f: freqName_(r[c.freq]), p: chkPlan_(r[c.planned]), d: day_(r[c.planned]),
+    const key = today_(), from = day_(new Date(Date.now() - (CONFIG.CHECKLIST_PENDING_DAYS || 365) * 864e5)), c = CHK_C_, n = chkTicks_().last;
+    const w = weekSpan_(), all = chkRows_(from, w.end).map(r => ({ e: r[c.email], id: r[c.id], t: r[c.task], f: freqName_(r[c.freq]), p: chkPlan_(r[c.planned]), d: day_(r[c.planned]),
       a: str_(r[c.actual]) ? hm_(r[c.actual]) || '-' : '', b: str_(r[c.actual]) ? dt_(r[c.actual]) : '' }));
     return { last: n, rows: all.filter(x => x.d <= key && (x.d === key || !x.a || x.b.slice(0, 10) === key)),
       week: all.filter(x => x.d >= w.mon && x.f && x.f !== 'Daily') };                  // weekly, monthly... work of this week and the next
   };
   let s = snap_('chk', build);
-  if (!con && (QUICK_ || (!FRESH_ && looked_('chk')))) { CHK_LIVE_ = s.rows; CHK_WEEK_ = s.week || []; return CHK_LIVE_; }
-  if (!con) count();
-  if (n < s.last) s = snap_('chk', build, true);              // rows were deleted: read again
-  if (n > s.last) {
-    const done = {};
-    con.getRange(1, 1, n, 2).getValues().forEach(r => { const id = str_(r[0]); if (id && !done[id]) done[id] = { a: hm_(r[1]) || '-', b: dt_(r[1]) }; });
-    s.rows.concat(s.week || []).forEach(x => { if (!x.a && done[x.id]) { x.a = done[x.id].a; x.b = done[x.id].b; } });
-    s.last = n; snapSaved_('chk', true);
-  }
-  look_('chk');
+  if (!QUICK_ && s.last !== chkTicks_().last) s = snap_('chk', build, true);              // new ticks, or rows were deleted
   CHK_LIVE_ = s.rows; CHK_WEEK_ = s.week || [];
   return CHK_LIVE_;
 }
@@ -759,8 +768,11 @@ function chkFind_(taskId) {
   return { n: n, r: m.sheet.getRange(n, 1, 1, m.width).getValues()[0], c: m.c, sheet: m.sheet };
 }
 function markChecklist_(taskId, when) {
-  const list = chkSnap_(), id = /^\d+$/.test(str_(taskId)) ? Number(taskId) : str_(taskId);
+  const list = chkSnap_(); chkTicks_(); const id = /^\d+$/.test(str_(taskId)) ? Number(taskId) : str_(taskId);
   tab_('checklist', 'Consolidated').appendRow([id, when]);   // "Actual", "Task Status" and Data Studio follow from this row
+  const T = chkTicks_(), M = MEM_['sp_chk_' + today_()]; if (T.m[str_(taskId)] === undefined) T.m[str_(taskId)] = when.getTime();
+  if (M && M.data.last === T.last) M.data.last++;
+  T.last++; snapSaved_('cht', true);                          // our own row is counted, so nobody reads the ticks again for it
   list.concat(CHK_WEEK_).forEach(r => { if (r.id === str_(taskId) && !r.a) { r.a = p2_(when.getHours()) + ':' + p2_(when.getMinutes()); r.b = dt_(when); } });
   snapSaved_('chk', true);                                 
 }
@@ -1654,15 +1666,15 @@ function overview_() {
 
   const days = {}, from = new Date(); from.setDate(from.getDate() - 6);
   for (let i = 0; i < 7; i++) { const d = new Date(from); d.setDate(d.getDate() + i); days[day_(d)] = { d: day_(d), p: 0, n: 0 }; }
-  const c = chkHead_().c, first = Object.keys(days).sort()[0], month = dashRanges_().month.from;
+  const c = CHK_C_, first = Object.keys(days).sort()[0], month = dashRanges_().month.from;
   const log = [];                                             // checklist of the last 7 days: planned and actual date of every task
   let chk = 0, del = 0, fms = 0;
   chkRows_(first < month ? first : month, t).forEach(r => {
     const pd = days[day_(r[c.planned])], ac = r[c.actual], done = !!str_(ac);
     const today = done && day_(ac) === t;
     if (pd) { pd.p++; if (done) pd.n++; }
-    if (pd || today) log.push({ n: nameOf(chkEmail_(c, r)), t: str_(r[c.task]), p: dt_(r[c.planned]), a: done ? dt_(ac) : '' });
-    if (today) { chk++; feed.push({ h: hm_(ac), n: nameOf(chkEmail_(c, r)), k: 'c', t: str_(r[c.task]), p: dt_(r[c.planned]), a: dt_(ac) }); }
+    if (pd || today) log.push({ n: nameOf(r[c.email]), t: str_(r[c.task]), p: dt_(r[c.planned]), a: done ? dt_(ac) : '' });
+    if (today) { chk++; feed.push({ h: hm_(ac), n: nameOf(r[c.email]), k: 'c', t: str_(r[c.task]), p: dt_(r[c.planned]), a: dt_(ac) }); }
   });
   const fm = fmsModel_();
   fm.orders.forEach(r => fm.steps.forEach(s => {
@@ -1701,7 +1713,7 @@ function dashboard_(u, p) {
   });
 
   // Checklist today
-  const cc = chkHead_().c, ctRows = chkRows_(from < t ? from : t, t);
+  const cc = CHK_C_, ctRows = chkRows_(from < t ? from : t, t);
   let due = 0, done = 0;
   ctRows.forEach(r => { if (day_(r[cc.planned]) === t) { due++; if (str_(r[cc.actual])) done++; } });
 
@@ -1923,7 +1935,7 @@ function person_(u, p) {
   if (!want || !/^\d{4}-\d\d-\d\d$/.test(from) || !/^\d{4}-\d\d-\d\d$/.test(to)) throw new Error('Choose a person and dates');
   const nameOf = e => { const x = D.byEmail[e]; return x ? (x.attName || x.chkName || x.name) : e; }, isMe = n => low_(n) === want, inn = d => !!d && d >= from && d <= to;
   const byDel = {}; Object.keys(D.byEmail).forEach(k => { const n = low_(D.byEmail[k].delName); if (n && !byDel[n]) byDel[n] = k; });
-  const c = chkHead_().c, chk = chkRows_(from, to).filter(r => isMe(nameOf(chkEmail_(c, r)))).map(r => ({ t: str_(r[c.task]), p: chkPlan_(r[c.planned]), a: str_(r[c.actual]) ? dt_(r[c.actual]) : '' }));
+  const c = CHK_C_, chk = chkRows_(from, to).filter(r => isMe(nameOf(r[c.email]))).map(r => ({ t: str_(r[c.task]), p: chkPlan_(r[c.planned]), a: str_(r[c.actual]) ? dt_(r[c.actual]) : '' }));
   const dt = table_('delegation', 'Master'), cOn = dt.c('Completed On');
   const del = dt.rows.filter(r => { const n = str_(r[dt.c('Name')]), e = byDel[low_(n)]; return n && isMe(e ? nameOf(e) : n) && inn(day_(r[dt.c('First Date')])); }).map(r => {
     const done = low_(r[dt.c('Status')]) === 'completed', on = cOn >= 0 ? asDate_(r[cOn]) : null;
