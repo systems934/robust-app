@@ -12,13 +12,13 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-31c';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2026-12-31b';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
   const stk = stockOn_() ? stockBase_() : null;
   const n = (CONFIG.REPORTS || []).filter(r => r && r.url).length;
-  return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · admins: ' + (CONFIG.ADMIN_EMAILS || []).length + ' · reports: ' + n + ' · 5-minute timer: ' + (cache_().get('warm_at') ? 'on' : 'not seen') +
+  return ContentService.createTextOutput('ROBUST Work App API is running. Version ' + APP_VERSION + ' · reports: ' + n + ' · 5-minute timer: ' + (cache_().get('warm_at') ? 'on' : 'not seen') +
     ' · stock out: ' + (!stk ? 'not set' : stk.error ? 'cannot open its sheet' : stk.items.length + ' materials, ' + stk.admins.length + ' room emails' + (stk.errors.length ? ', ' + stk.errors.length + ' sheet problem' : '')) +
     (expOn_() ? ' · expense: ' + expState_() : '') +
     ' · office location: ' + (attSettings_().office ? 'set, ' + attSettings_().radius + ' m' : 'not set') +
@@ -400,12 +400,10 @@ function directory_() {
 }
 /** [email, name, department] of everyone in the checklist Master. The tab is long, so this is kept for 6 hours. */
 function masterPeople_() { return chkMaster_().people; }
-/** From Config.gs of the running version, not from the saved list: a new admin works at once */
-function isAdm_(e) { return (CONFIG.ADMIN_EMAILS || []).map(low_).indexOf(low_(e)) >= 0; }
 function profile_(email) {
   const p = directory_().byEmail[main_(email)];
   if (!p) return null;
-  return { email: p.email, name: p.attName || p.chkName || p.name || p.email.split('@')[0], dept: p.dept, role: isAdm_(p.email) ? 'admin' : 'staff', ea: (CONFIG.EA_EMAILS || []).some(x => main_(x) === p.email), attId: p.attId || '', delName: p.delName || '',
+  return { email: p.email, name: p.attName || p.chkName || p.name || p.email.split('@')[0], dept: p.dept, role: p.role, ea: (CONFIG.EA_EMAILS || []).some(x => main_(x) === p.email), attId: p.attId || '', delName: p.delName || '',
     inSheets: !!p.sheet, appUser: !!p.appUser, chkName: str_(p.chkName) };
 }
 /** A new email that is not in any ROBUST sheet yet: can log in, then gives a name */
