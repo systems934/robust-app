@@ -34,6 +34,7 @@ Push straight to `main`, no pull request. `SETUP.md` has the setup and the featu
 - Customer issue: **only admin** marks an order (last step only, reason needed) or removes the mark; the dispatch person gets a message. Saved in the O2D tab "Customer Issue" (Status "Removed" = counted again). Such an order is not late, not in OTD % and not in scores. The app's OTD % uses the same rule as the tab "OTD Report".
 - Stock in / out waits for admin approval; only that writes to the RM / PM / FG master sheets. Stock out above the available stock is never saved.
 - Rupee totals of stock only in Stock Analysis, for this month only.
+- Stock history of one product (only admin): `stkHist` / `stkRows` show previous, in or out, and new stock with name and date. Counted back from Current Stock (Opening + In - Out), so only rows that stand in the master's Stock tab change it; waiting entries show without a previous and new.
 - Stock page (admin): `stockBy` shows stock out day / week / month wise, as number of products and total quantity, without rupees.
 - Only admin sees scores. Employees see only tasks given by admin; tasks from the assistant or the sheet are not shown or notified to them. Admin may delete only tasks given by admin.
 - FMS: an order shows only at the step where it is waiting. The next doer is told only after the step before is done. Payment "No" stops the order; stock "No" asks product and lead time. Tapping an order shows every step with planned and actual time.
