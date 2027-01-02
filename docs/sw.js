@@ -1,5 +1,5 @@
 // Caches the app shell so it opens instantly; data always comes live from Google Sheets.
-const CACHE = 'robust-v76';
+const CACHE = 'robust-v77';
 const PICS = 'robust-pics-1';      // item pictures stay on the phone over app updates. A picture that changes: raise this number
 const SHELL = ['./', './index.html', './hi.js', './manifest.json', './icon-192.png', './icon-512.png',
   './brand/robust-logo-light.png', './brand/r-mark-light.png', './brand/blobs.svg',
