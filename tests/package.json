@@ -1,0 +1,7 @@
+{
+  "name": "robust-app-tests",
+  "private": true,
+  "description": "Tests of the ROBUST Work App, on made-up data only",
+  "scripts": { "test": "node run.js" },
+  "devDependencies": { "playwright": "1.63.0" }
+}

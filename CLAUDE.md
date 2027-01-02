@@ -19,6 +19,7 @@ Push straight to `main`, no pull request. `SETUP.md` has the setup and the featu
 3. The app must also work with the previous backend, because it goes live first.
 4. New text in the app needs Hindi in `docs/hi.js` (words map, or a pattern in the list `P`; every pattern line ends with a comma).
 5. Check the diff for private data before the commit.
+6. Tests: `node tests/run.js` (only the backend: `node tests/run.js backend`; the screen tests need `npm ci` and `npx playwright install chromium` in `tests/` once). GitHub runs them on every pull request and every push to `main`. Only made-up data in `tests/`.
 
 ## How the backend works
 - `doPost` → `api` → `ACTIONS`. `home_` makes everything one person sees; `dashAll_` makes the admin dashboard.
