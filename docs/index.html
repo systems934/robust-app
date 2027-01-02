@@ -404,7 +404,7 @@ const QUEUEABLE = ['tickChecklist','doneDelegation','reviseDelegation','addDeleg
 const INSTANT = ['tickChecklist','doneDelegation','reviseDelegation','addDelegation','fmsDone','expAdd',...EA_WRITES];
 // kind 'offline' = the phone really has no internet; 'busy' = internet is fine but Google Sheets did not answer properly
 class NetError extends Error { constructor(m, kind){ super(m); this.kind = kind || 'busy'; } }
-const READS = ['purPdf','home','translate','fmsBoard','dashboard','stock','exp','stockFind','person','eaTasks','eaWork'];          // safe to ask again
+const READS = ['purPdf','orderPast','home','translate','fmsBoard','dashboard','stock','exp','stockFind','person','eaTasks','eaWork'];          // safe to ask again
 const LOGIN_ACTIONS = ['requestCode','verifyCode'];
 const BUSY = /lock timeout|holding the lock|timed out|too many simultaneous|try again later|server error occurred|service .*(unavailable|failed)|^Bad request/i;
 const wait = ms => new Promise(r=>setTimeout(r,ms));
@@ -2072,13 +2072,40 @@ function otdCard(b, slim){                    // slim: one line in the FMS tab, 
     ${s.od.length?`<details><summary>Late and not dispatched: ${s.od.length}</summary>${s.od.map(o=>row(o,day(o)+'<span class="chip red">Not dispatched</span>')).join('')}</details>`:''}
     <details ${S.otdC?'open':''} ontoggle="event.stopPropagation();S.otdC=this.open"><summary>Customer issue, not counted: ${s.ci.length}</summary>${s.ci.map(o=>row(o,day(o)+(o.a?`<span class="chip green">Done ${esc(niceDate(o.a))}</span>`:'<span class="chip amber">Waiting for the customer</span>'))).join('')||'<p class="sub" style="margin:4px 0">No order is under customer issue.</p>'}</details>${slim?'</details>':'</div>'}`;
 }
+/* Finished orders by date, only in the List view. O2D: dispatched. Purchase: bill done, or every purchase by the date it was ordered */
+const DONE_R=[['today','Today'],['week','This week'],['lastweek','Last week'],['month','This month'],['lastmonth','Last month'],['all','All time']];
+function doneRows(b,P,all){
+  const L=P?((b.forms||{}).list||[]).filter(x=>all||x.b).map(x=>({i:x.i,c:x.c,a:all?x.s.a:x.b.a,q:x.s.q,no:x.b&&x.b.no,bill:!!x.b,o:x.s.a})):[...(b.otd||[]),...(b.more||[])].filter(o=>o.a);
+  return L.filter(x=>x.a).sort((x,y)=>x.a<y.a?1:x.a>y.a?-1:x.i<y.i?1:-1);
+}
+function doneCard(b,P){
+  if (!b||!(P?b.forms:b.otd)) return '';
+  const all=P&&!!S.dnAll, r=S.dnR||'week', R=doneRows(b,P,all), inR=k=>{ if (k==='all') return R; const d=pDates(k); return R.filter(x=>{ const a=x.a.slice(0,10); return a>=d.from&&a<=d.to; }); }, L=inR(r), n=S.dnM?999:8;
+  const chips=x=>P?(all?`<span class="chip">Ordered ${esc(niceDate(x.a))}</span><span class="chip ${x.bill?'green':'amber'}">${x.bill?'Completed':'Not completed yet'}</span>`:`<span class="chip green">Completed ${esc(niceDate(x.a))}</span><span class="chip">Ordered ${esc(niceDate(x.o.slice(0,10)))}</span>`)
+    :`<span class="chip green">Dispatched ${esc(niceDate(x.a))}</span>${x.d?`<span class="chip">Dispatch date ${esc(niceDate(x.d))}</span>`:''}${x.x?'<span class="chip amber">Customer issue</span>':!x.d?'':x.a>x.d?'<span class="chip red">Late</span>':'<span class="chip">On time</span>'}`;
+  const row=x=>{ const t=`<b>${esc(x.c)}</b><small>${esc(x.i)}${x.q?' · Qty '+esc(x.q):''}${x.no?' · <span>Bill No</span> '+esc(x.no):''}</small><span class="m">${chips(x)}</span>`; const h=S.home.config.past; return h||P?`<button class="grl pfr" onclick="${h?'pastSheet':'formsSheet'}('${esc(x.i)}')">${t}${h?'<span class="osee">See all steps</span>':''}</button>`:`<div class="grl">${t}</div>`; };
+  return `<div class="card fsc" id="dnc"><div class="ft"><div><b>${P?(all?'All purchases':'Completed purchases'):'Dispatched orders'}</b><small>${DONE_R.find(x=>x[0]===r)[1]}</small></div><strong>${L.length}</strong></div>
+    ${P?`<div class="lrange" style="margin-bottom:0"><button class="${all?'':'on'}" onclick="S.dnAll=false;render()">Completed</button><button class="${all?'on':''}" onclick="S.dnAll=true;render()">All purchases</button></div>`:''}
+    <div class="lrange">${DONE_R.map(x=>`<button class="${r===x[0]?'on':''}" onclick="S.dnR='${x[0]}';S.dnM=false;render()"><span>${x[1]}</span> · ${inR(x[0]).length}</button>`).join('')}</div>
+    ${L.slice(0,n).map(row).join('')||'<p class="sub" style="margin:4px 0">No order in this period.</p>'}
+    ${L.length>8?`<button class="btn sm plain" onclick="S.dnM=!S.dnM;render()">${S.dnM?'Show less':'Show all '+L.length}</button>`:''}</div>`;
+}
+/* History of a finished order, read from its row in the FMS sheet when it is tapped */
+const PAST={};
+async function pastSheet(id){
+  const b=fmsB(team()); if (b&&b.pending.some(x=>x.orderId===id)) return orderSheet(id);      // not finished: the app has its steps already
+  if (PAST[id]) return orderSheet(id, PAST[id]);
+  sheet('<h3>Order history</h3><p class="sub" id="pstw">Loading…</p>');
+  try { const x=await call('orderPast',{f:fmsT()==='pur'?'P':'',orderId:id}); if (x.end) PAST[id]=x; if ($('#pstw')) orderSheet(id,x); }
+  catch(e){ if ($('#pstw')) closeSheet(); }
+}
 /* The whole story of one order: when it came, and each step with its planned time, actual time and doer */
-function orderSheet(id){
-  const f=[...((team()||{}).fms||{pending:[]}).pending, ...((team()||{}).pur||{pending:[]}).pending, ...(S.home.fms||[]), ...((S.board&&S.board.pending)||[])].find(x=>x.orderId===id); if (!f) return;
+function orderSheet(id, past){
+  const f=past||[...((team()||{}).fms||{pending:[]}).pending, ...((team()||{}).pur||{pending:[]}).pending, ...(S.home.fms||[]), ...((S.board&&S.board.pending)||[])].find(x=>x.orderId===id); if (!f) return;
   const H=f.h||[], k=H.findIndex(x=>x.c===f.stepCode), nd=H.filter(x=>x.a).length;
   const row=(cls,no,name,who,m)=>`<div class="ot ${cls}"><span class="no">${no}</span><div class="body"><div class="t"><span data-u="1">${esc(name)}</span></div>${who?`<small>${esc(who)}</small>`:''}<div class="m">${m}</div></div></div>`;
   const step=(x,i)=>{ const now=i===k, dn=!!x.a&&!now;
-    const m=(dn?plannedDone(x.p,x.a):`${x.p?`<span class="chip">Planned ${esc(niceDate(x.p))}</span>`:''}${now?`<span class="chip amber">Waiting now</span>${timer(f)}`:i<k?'<span class="chip amber">Not filled in the sheet</span>':'<span class="chip">Not started</span>'}`)+
+    const m=(dn?plannedDone(x.p,x.a):`${x.p?`<span class="chip">Planned ${esc(niceDate(x.p))}</span>`:''}${now?`<span class="chip amber">Waiting now</span>${timer(f)}`:i<k||f.end?'<span class="chip amber">Not filled in the sheet</span>':'<span class="chip">Not started</span>'}`)+
       (now?ansChip(f):dn&&/^(yes|no)$/i.test(x.y||'')?`<span class="chip${/no/i.test(x.y)?' red':''}">Answer: ${esc(x.y)}</span>`:'');
     const g=isPur(f)&&x.c==='S3'&&dn&&grnOf(id);
     return row(dn?'dn':now?'now':'', dn?'✓':esc(x.c), x.n, x.w, m+(g?grnChips(g)+(g.rem?`<span data-u="1">${esc(g.rem)}</span>`:''):'')); };
@@ -2428,7 +2455,7 @@ function vOrders(){
   const view=`<div class="seg"><button class="${S.fmsList?'':'on'}" onclick="S.fmsList=false;S.ordF='';render()">Board</button><button class="${S.fmsList?'on':''}" onclick="S.fmsList=true;render()">List</button></div>`, sub=`${b.totals.open} open orders · ${b.pending.filter(isLate).length} steps late · ${teamAt(d)}`;
   if (!S.fmsList && !f) return header('FMS', sub, tabs+view)+`<main class="page" style="padding-top:16px">${b.error?`<div class="card hint" style="margin-bottom:12px"><b>${esc(b.error)}</b></div>`:''}${P?'':otdCard(b,true)}${fmsTools(b)}<p class="muted" style="font-size:13px;margin:0 0 10px">Each order is shown once: at the step where it is pending now. Tap an order to see all its steps.</p><div id="fmsb">${kanban(b)}</div><div style="height:16px"></div>${S.fq||S.fno?'':stopBar(b.pending)}${fmsScore(d)}</main>`;
   return header('FMS', sub, tabs+view+bar)+`<main class="page" style="padding-top:16px">
-    ${f||S.fq||S.fno?'':stopBar(b.pending)}${P?grnCard(b)+formsCard(b):f?'':otdCard(b,true)}${f?'':fmsScore(d)}${fmsTools(b)}${f||S.fq||S.fno?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending, fmsT())}`}
+    ${f||S.fq||S.fno?'':stopBar(b.pending)+doneCard(b,P)}${P?grnCard(b)+formsCard(b):f?'':otdCard(b,true)}${f?'':fmsScore(d)}${fmsTools(b)}${f||S.fq||S.fno?'':`<div class="sec" style="margin-top:4px"><h3>Where orders are now</h3></div>${pipe(b.steps, b.pending, fmsT())}`}
     <div id="fmsb">${orderList(b)}</div></main>`;
 }
 /* Checklist of every person for one day: planned time, actual time, or not done */
@@ -2523,7 +2550,7 @@ const Demo = (()=>{
   const sid=x=>x[0]+'|'+x[1]+'|'+x[5];
   const stock=u=>{ const adm=u.role==='admin', rs=rooms[u.email]||[]; return JSON.parse(JSON.stringify({rooms:rs,admin:adm,canIn:true,errors:[],all:adm?[{r:'Packing stock',name:'Yash',ok:true},{r:'RM-2',name:'Lakshman',ok:true},{r:'RM-1',name:'Sonu',ok:true},{r:'Finished Goods',name:'Babloo',ok:false}]:[],moves:[{at:+now-5*36e5,h:true,t:'RM',n:'Fish Oil',d:'In',q:5,u:'Ltr',r:'RM-2',why:'Inward from supplier'},{at:+now-30*36e5,h:true,t:'PM',n:'Pouch 500 gm',d:'Out',q:100,u:'Pcs',r:'Packing stock',why:'Dispatch'}].filter(x=>adm||rs.includes(x.r)),items:mats.filter(x=>adm||rs.includes(x[5])).map(x=>({k:sid(x),t:x[0],n:x[1],s:x[2],u:x[3],st:x[4],r:x[5],out:outs.filter(o=>!o.m&&!o.c&&o.d!=='In'&&o.n===x[1]).reduce((a,o)=>a+o.q,0),inn:outs.filter(o=>!o.m&&!o.c&&o.d==='In'&&o.n===x[1]).reduce((a,o)=>a+o.q,0)})),
     entries:outs.filter(o=>adm||rs.includes(o.r)||o.e===u.email).sort((a,z)=>z.at-a.at).map(o=>({...o,...(o.m?{auto:false}:{}),own:o.e===u.email}))})); };
-  const home=u=>({user:u,today:t,expense:/^(preeti|ritika)@/.test(u.email)?{edit:true}:u.role==='admin'?{edit:false}:null,notes:[...(nts[u.email]||[])],stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{ci:1,pur:1,purStk:1,purFormUrl:u.role==='admin'||/^(preeti|ritika)@/.test(u.email)?'https://forms.gle/':'',purFields:{S3:[{col:'D',label:'Damage checked, no damage?',options:['Yes','No'],required:true},{col:'F',label:'Bill received?',options:['Yes','No'],required:true},{col:'E',label:'Counting completed?',options:['Yes','No'],required:true},{col:'G',label:'Remark'}],S5:[{col:'C',label:'Bill No',required:true},{col:'E',label:'Payment'},{col:'F',label:'Old Rate',type:'rate'},{col:'G',label:'New Rate',type:'rate'}]},reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:u.role==='admin'||/^preeti@/.test(u.email)?'https://forms.gle/':'',stepFields:{S2:[{col:'D',label:'If Credit then Yes',options:['Yes','No'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead Time To Prepare Stock (days)',type:'number',on:'No'},{col:'G',label:'Product Name',on:'No'}]}},
+  const home=u=>({user:u,today:t,expense:/^(preeti|ritika)@/.test(u.email)?{edit:true}:u.role==='admin'?{edit:false}:null,notes:[...(nts[u.email]||[])],stock:u.role==='admin'?{rooms:[],admin:true,times:outs.filter(o=>!o.c).map(o=>o.at)}:rooms[u.email]?{rooms:rooms[u.email],admin:false}:null,config:{ci:1,past:1,pur:1,purStk:1,purFormUrl:u.role==='admin'||/^(preeti|ritika)@/.test(u.email)?'https://forms.gle/':'',purFields:{S3:[{col:'D',label:'Damage checked, no damage?',options:['Yes','No'],required:true},{col:'F',label:'Bill received?',options:['Yes','No'],required:true},{col:'E',label:'Counting completed?',options:['Yes','No'],required:true},{col:'G',label:'Remark'}],S5:[{col:'C',label:'Bill No',required:true},{col:'E',label:'Payment'},{col:'F',label:'Old Rate',type:'rate'},{col:'G',label:'New Rate',type:'rate'}]},reports:[{name:'Checklist',url:''},{name:'FMS',url:''}].filter(r=>r.url),links:u.role==='admin'?[{name:'Daily attendance',url:'https://example.com/'}]:[],reportUrl:'',orderFormUrl:u.role==='admin'||/^preeti@/.test(u.email)?'https://forms.gle/':'',stepFields:{S2:[{col:'D',label:'If Credit then Yes',options:['Yes','No'],required:true}],S3:[{col:'E',label:'Stock available?',options:['Yes','No'],required:true},{col:'F',label:'Lead Time To Prepare Stock (days)',type:'number',on:'No'},{col:'G',label:'Product Name',on:'No'}]}},
     attendance:Object.assign({linked:true,state:'out',entries:[],firstIn:'',lastOut:'',hours:0},att[u.email]||{}),
     checklist:chk.filter(c=>c.email===u.email&&(c.day===t||!c.done||(c.doneOn||'').slice(0,10)===t)).map(c=>({...c,overdue:!c.done&&c.day<t})),
     week:u.email==='yash@robust.demo'||u.role==='admin'?[['w1','Clean the packing machine',-1,true],['w2','Clean the company car',1,false],['w1b','Clean the packing machine',6,false]].map(x=>({id:x[0],t:x[1],f:'Weekly',d:at(x[2],0).slice(0,10),done:x[3],...(u.role==='admin'?{n:'Lakshman'}:{})})):[],
@@ -2574,6 +2601,8 @@ const Demo = (()=>{
       case 'purItems': return ok({items:mats.map(m=>({k:sid(m),n:m[1],t:m[0],u:m[3],r:m[5]}))});
       case 'fmsDone': { if (p.f==='P') { const x=pop.find(o=>o.o===p.orderId&&o.s===p.stepCode), F=p.fields||{}, i=pst.findIndex(z=>z[0]===x.s); if (x.s==='S3') { const no=[['D','Damage check'],['F','Bill'],['E','Counting']].filter(k=>F[k[0]]!=='Yes').map(k=>k[1]); if (no.length) x.red={no,rem:F.G||''}; pgr.unshift({i:x.o,c:x.c,po:x.po,q:x.q,a:at(0,now.getHours(),now.getMinutes()),w:u.name,p:[F.D,F.F,F.E],rem:F.G||''}); } (p.stock||[]).forEach(z=>{ const m=mats.find(y=>sid(y)===z.k); outs.push({d:'In',id:Math.random().toString(36).slice(2,9),at:Date.now(),t:m[0],r:m[5],n:m[1],q:TO(z.qty,z.unit,m[3]),u:m[3],as:'',why:'Inward '+x.o+' · '+x.po+' · '+x.c,by:u.name,e:u.email,m:false,c:false}); }); if (i<4) { x.s=pst[i+1][0]; x.pl=at(1,17); } else pop=pop.filter(o=>o!==x); return ok(home(u)); } const x=open.find(o=>o.o===p.orderId&&o.s===p.stepCode); if (p.payNo) { x.a='No'; return ok(home(u)); } x.a=''; const lead=p.stepCode==='S3'&&(p.fields||{}).E==='No'?+p.fields.F:0; if (lead) x.need={product:p.fields.G,lead:String(lead)}; const i=steps.findIndex(s=>s[0]===x.s); if(i<steps.length-1){ x.s=steps[i+1][0]; x.pl=at(1+lead,17,30); const nx=steps[i+1]; tell(nx[2],'f','Your turn: '+nx[1],(nx[2]===u.email?'You have done ':u.name+' has done ')+steps[i][1]+' for '+x.o+' · '+x.c+'. '+(lead?'Stock is No: '+p.fields.G+', lead time '+lead+(lead===1?' day':' days')+'. ':'')+'Now you have to do: '+nx[1]+'. Planned time: '+niceDate(x.pl)+'.');} else open=open.filter(o=>o!==x); return ok(home(u)); }
       case 'custIssue': { const x=open.find(o=>o.o===p.orderId); if (p.undo) delete x.ci; else x.ci={r:p.reason,by:u.name,at:t+' '+hm()}; return ok(home(u)); }
+      case 'orderPast': { const P=p.f==='P', x=P?pforms().list.find(y=>y.i===p.orderId):otdL().find(y=>y.i===p.orderId), ds=P?pst:steps, e=P?x.b&&x.b.a:x.a+' 16:20', day=i=>{ const d=new Date(e.replace(' ','T')); d.setDate(d.getDate()-(ds.length-1-i)); d.setHours(11+i,10); return ymd(d)+' '+(11+i)+':10'; };
+        return ok({orderId:x.i,customer:x.c,end:true,ts:P?x.s.a:day(-1),cdd:P?x.s.e:x.d,...(P?{f:'P',po:x.s.po,qty:x.s.q,owner:x.s.o,inc:x.s.n}:{terms:'Credit',zone:'Delhi NCR',mode:'Courier'}),h:ds.map((z,i)=>({c:z[0],n:z[1],w:P?pnm(z[3]):people[z[2]].name,p:day(i),a:i===ds.length-1?e:day(i),y:!P&&(i===1||i===2)?'Yes':''}))}); }
       case 'purLink': jb=1; return ok(pboard());
       case 'purPdf': return ok({name:p.id+' '+({s:'Purchase',g:'GRN',w:'Inward',b:'Bill'}[p.form]||'Forms')+'.pdf',pdf:btoa('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj trailer<</Root 1 0 R>>')});
       case 'fmsBoard': return ok({...board(),pur:pboard()});
@@ -2591,7 +2620,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v73';                                          // same number as CACHE in sw.js
+const APP_V = 'v74';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;

@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2027-01-02a';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2027-01-02b';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -133,7 +133,7 @@ const ACTIONS = {
   stockMaster: stockMaster_,
   stockApprove: stockApprove_,
   fmsBoard: (u, p) => { FRESH_ = !!p.fresh; return Object.assign(fmsBoard_(), purOn_() ? { pur: purBoard_() } : {}); },
-  purPdf: purPdf_, purLink: purLink_,
+  purPdf: purPdf_, purLink: purLink_, orderPast: orderPast_,
   dashboard: (u, p) => { FRESH_ = !!p.fresh; return p.ranges ? snap_('dash', () => dashAll_(u, p.ranges)) : dashboard_(u, p); }
 };
 
@@ -518,7 +518,7 @@ function home_(u) {
   const links = (CONFIG.LINKS || []).filter(mine).map(x => ({ name: x.name, url: fill(x.url) }));
   // The company's own attendance page: a different one for admin and staff (empty = no button)
   const pages = CONFIG.ATTENDANCE_PAGES || {}, attUrl = str_(u.role === 'admin' ? pages.admin : pages.staff);
-  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: orderForm_(u, CONFIG.ORDER_FORM_URL, CONFIG.ORDER_FORM_BY), stepFields: stepFields_(), ...(purOn_() ? { pur: 1, ...(stockOn_() ? { purStk: 1 } : {}), purFields: PUR_FIELDS_, purFormUrl: orderForm_(u, CONFIG.PURCHASE_FORM_URL, CONFIG.PURCHASE_FORM_BY) } : {}), ci: 1, pushKey: props_().getProperty('push_pub') || '' };
+  const cfg = { attendanceUrl: attUrl, reports: reports, links: links, reportUrl: reports.length ? reports[0].url : '', selfie: CONFIG.ATTENDANCE_SELFIE === true, orderFormUrl: orderForm_(u, CONFIG.ORDER_FORM_URL, CONFIG.ORDER_FORM_BY), stepFields: stepFields_(), past: 1, ...(purOn_() ? { pur: 1, ...(stockOn_() ? { purStk: 1 } : {}), purFields: PUR_FIELDS_, purFormUrl: orderForm_(u, CONFIG.PURCHASE_FORM_URL, CONFIG.PURCHASE_FORM_BY) } : {}), ci: 1, pushKey: props_().getProperty('push_pub') || '' };
   // New email: ask the name first
   if (u.isNew) return { user: u, today: today_(), config: cfg, attendance: { linked: false }, checklist: [], delegations: [], fms: [], people: [] };
   return {
@@ -1092,7 +1092,7 @@ function fmsRead_(sig) {
         cdd: day_(r[m.C.cdd]), mode: str_(r[m.C.mode]), stepCode: s.code, step: s.name, how: s.how,
         doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: m.C.id, _ac: s.actual, _yn: s.ans, _stk: s.stk };
       // The whole story of the order: every step with its doer, planned and actual time, and the Yes / No answer
-      x.ts = dt_(asDate_(r[m.C.ts]) || ''); x.h = m.steps.map(s => ({ c: s.code, n: s.name, w: s.doerName, p: dt_(asDate_(r[s.planned]) || ''), a: dt_(asDate_(r[s.actual]) || r[s.actual]), y: s.ans ? str_(r[s.ans]) : '' }));
+      x.ts = dt_(asDate_(r[m.C.ts]) || ''); x.h = steps_(r, m.steps);
       if (i === m.steps.length - 1) { x.ds = 1; if (r._ci) x.ci = r._ci; }                  // at dispatch
       if (t.no) x.ans = 'No';
       if (r._need && i > si) x.need = i === si + 1 ? r._need : Object.assign({ past: true }, r._need);        // the planned dates in the sheet already have the lead time
@@ -1101,7 +1101,20 @@ function fmsRead_(sig) {
     out.sort((a, b) => a.planned < b.planned ? -1 : 1);
     FMS_NEW_ = { steps: m.steps, orders: m.orders.map(r => { const t = turn_(r, m.steps); return { id: str_(r[m.C.id]), cust: str_(r[m.C.cust]), t: t, need: t.last === si ? r._need : null }; }) };
     return { sig: sig, steps: m.steps.map(s => ({ code: s.code, name: s.name, doerName: s.doerName, doerEmail: s.doerEmail, planned: s.planned, actual: s.actual, stk: s.stk })), orders: m.orders.length, open: out,
-      otd: m.orders.map(r => { const o = { i: str_(r[m.C.id]), c: str_(r[m.C.cust]), d: day_(r[m.C.cdd]), a: day_(r[m.steps[m.steps.length - 1].actual]) }; if (r._ci) o.x = r._ci; return o; }).filter(o => o.d) };
+      otd: m.orders.map(r => { const o = { i: str_(r[m.C.id]), c: str_(r[m.C.cust]), d: day_(r[m.C.cdd]), a: day_(r[m.steps[m.steps.length - 1].actual]) }; if (r._ci) o.x = r._ci; return o; }).filter(o => o.d),
+      more: m.orders.filter(r => !day_(r[m.C.cdd]) && str_(r[m.steps[m.steps.length - 1].actual])).map(r => ({ i: str_(r[m.C.id]), c: str_(r[m.C.cust]), d: '', a: day_(r[m.steps[m.steps.length - 1].actual]) })) };      // dispatched, but no dispatch date in the sheet: not in OTD, only in the list of finished orders
+}
+/** Every step of one order with its doer, planned and actual time, and the Yes / No answer */
+function steps_(r, steps) { return steps.map(s => ({ c: s.code, n: s.name, w: s.doerName, p: dt_(asDate_(r[s.planned]) || ''), a: dt_(asDate_(r[s.actual]) || r[s.actual]), y: s.ans ? str_(r[s.ans]) : '' })); }
+/** Admin: the whole history of one order, also of a finished one, straight from its row in the FMS sheet. p = {f: 'P' for purchase, orderId} */
+function orderPast_(u, p) {
+  if (u.role !== 'admin') throw new Error('Only the admin can do this');
+  const pur = str_(p.f) === 'P'; if (pur && !purOn_()) throw new Error('Purchase FMS is not set up yet');
+  const m = pur ? purModel_() : fmsModel_(), C = m.C, g = k => C[k] >= 0 ? r[C[k]] : '', r = m.orders.find(x => str_(x[C.id]) === str_(p.orderId)); if (!r) throw new Error('Order not found. Refresh and try again.');
+  const x = { orderId: str_(g('id')), customer: str_(g('cust')), ts: dt_(asDate_(g('ts')) || ''), cdd: day_(g(pur ? 'exp' : 'cdd')), h: steps_(r, pur ? r._st : m.steps), end: !!turn_(r, m.steps).end };
+  if (pur) { Object.assign(x, { f: 'P', po: str_(g('po')), qty: str_(g('qty')), owner: str_(g('owner')), inc: str_(g('inc')) }); const red = purGrn_(r, C); if (red) x.red = red; }
+  else { Object.assign(x, { terms: str_(g('terms')), zone: str_(g('zone')), mode: str_(g('mode')) }); if (r._ci) x.ci = r._ci; }
+  return x;
 }
 function fmsPending_() { return lateList_(fmsSnap_().open); }
 function fmsAgain_() { snapSaved_('fms'); delete TABLES_._fms; FMS_LIVE_ = null; }      // the sheet changed: read it again
@@ -1326,7 +1339,7 @@ function purRead_(sig) {
     const x = { f: 'P', orderId: id(r), customer: str_(r[C.cust]), po: str_(r[C.po]), qty: str_(r[C.qty]), cdd: day_(r[C.exp]), owner: str_(r[C.owner]), inc: str_(r[C.inc]), terms: '', zone: '', mode: '',
       stepCode: s.code, step: s.name, how: s.how, doerEmail: s.doerEmail, doerName: s.doerName, planned: dt_(pl), _pl: pl.getTime(), _row: r._row, _id: C.id, _ac: s.actual, _po: C.po };
     x.ts = dt_(asDate_(r[C.ts]) || '');
-    x.h = r._st.map(k => ({ c: k.code, n: k.name, w: k.doerName, p: dt_(asDate_(r[k.planned]) || ''), a: dt_(asDate_(r[k.actual]) || r[k.actual]), y: '' }));
+    x.h = steps_(r, r._st);
     if (s.noMail) x.nm = 1;
     if (red) x.red = red;
     if (s.code === 'S5' && links.S5) x.link = links.S5.replace('PO_NUMBER', () => encodeURIComponent(x.orderId)).replace('VENDOR_NAME', () => encodeURIComponent(x.customer));
@@ -1441,7 +1454,7 @@ function fmsBoard_() {
     }),
     pending: pending.slice().sort((a, b) => b.delayHrs - a.delayHrs),
     totals: { open: Object.keys(open).length, orders: m.orders },
-    otd: m.otd || [], target: Number(CONFIG.OTD_TARGET) || 90
+    otd: m.otd || [], more: m.more || [], target: Number(CONFIG.OTD_TARGET) || 90
   };
 }
 
