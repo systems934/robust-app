@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-31b';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2027-01-02a';   // shown at the backend link, so you can check which code is deployed
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -40,7 +40,7 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
-const WRITE_ACTIONS = ['register', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'custIssue', 'stockOut', 'stockIn', 'stockCancel', 'stockMaster', 'stockApprove', 'expAdd',
+const WRITE_ACTIONS = ['register', 'purLink', 'punch', 'tickChecklist', 'doneDelegation', 'reviseDelegation', 'addDelegation', 'fmsDone', 'custIssue', 'stockOut', 'stockIn', 'stockCancel', 'stockMaster', 'stockApprove', 'expAdd',
   'eaAdd', 'eaRevise', 'eaDoer', 'eaRemark', 'eaDone', 'eaDelete', 'eaRestore'];
 const ADMIN_ACTIONS = ['dashboard', 'person', 'fmsBoard', 'purPdf', 'stockMaster', 'stockApprove'];  // the Data Studio report itself is for everyone
 
@@ -133,7 +133,7 @@ const ACTIONS = {
   stockMaster: stockMaster_,
   stockApprove: stockApprove_,
   fmsBoard: (u, p) => { FRESH_ = !!p.fresh; return Object.assign(fmsBoard_(), purOn_() ? { pur: purBoard_() } : {}); },
-  purPdf: purPdf_,
+  purPdf: purPdf_, purLink: purLink_,
   dashboard: (u, p) => { FRESH_ = !!p.fresh; return p.ranges ? snap_('dash', () => dashAll_(u, p.ranges)) : dashboard_(u, p); }
 };
 
@@ -1200,6 +1200,61 @@ function purGrnList_(m) {
   return m.orders.filter(r => str_(r[m.steps[k].actual])).map(r => ({ i: str_(r[C.id]), c: str_(r[C.cust]), po: str_(r[C.po]), q: str_(r[C.qty]), a: dt_(asDate_(r[m.steps[k].actual]) || ''), w: r._st[k].doerName,
     p: C.pts.map(c => c < 0 ? '' : str_(r[c])), rem: C.rem < 0 ? '' : str_(r[C.rem]) })).sort((a, b) => a.a < b.a ? 1 : a.a > b.a ? -1 : 0).slice(0, 80);
 }
+/** "Swiss Pack Pvt. Ltd." and "swisspack" are the same vendor */
+function venKey_(n) { return low_(n).replace(/(^|[\s.,(])(m\/s|pvt|private|ltd|limited|llp|company)(?=$|[\s.,)])/g, ' ').replace(/[^\p{L}\p{M}\p{N}]/gu, ''); }
+/** How different two vendor names are: 0 = same, up to 3 small spelling mistakes in a long name, -1 = another vendor */
+function venNear_(x, y) {
+  const a = venKey_(x), b = venKey_(y), n = Math.min(a.length, b.length); if (!n) return -1;
+  if (a === b) return 0;
+  if (n >= 4 && (a.indexOf(b) === 0 || b.indexOf(a) === 0)) return 0.5;                 // "Swiss" for "Swiss pack"
+  const max = n < 5 ? 0 : n < 7 ? 1 : n < 12 ? 2 : 3; if (Math.abs(a.length - b.length) > max || a.slice(0, 3) !== b.slice(0, 3)) return -1;      // the start must be right: Ram Traders is not Raj Traders
+  let p = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; }
+  return p[b.length] <= max ? p[b.length] : -1;
+}
+/**
+ * Bills of the Google Form whose first box is not an order number: finds the order by "pur 3", or by the vendor name, and writes the order number in the bill row
+ * (the sheet's own formula then closes the step). What was typed stays as a note on the cell. Only an order that waits for its bill and whose goods came before the bill;
+ * when two orders fit equally, nothing is written and admin chooses. Returns true when something was written.
+ */
+function purJoin_(m) {
+  const C = m.C, k5 = m.steps.findIndex(s => s.code === 'S5'), k3 = m.steps.findIndex(s => s.code === 'S3'); if (k5 < 0) return false;
+  let wait = m.orders.filter(r => { const t = turn_(r, m.steps); return !t.end && !t.wait && t.i === k5; }); if (!wait.length) return false;
+  const t = table_('purchase', 'Bill Form'), cN = t.head.findIndex(h => low_(h).indexOf('bill no') >= 0), cV = t.head.findIndex(h => low_(h).indexOf('vendor') >= 0), id = r => str_(r[C.id]), by = {};
+  m.orders.forEach(r => { by[low_(id(r))] = r; if (str_(r[C.po])) by[low_(r[C.po])] = by[low_(r[C.po])] || r; });
+  const no = r => cN < 0 ? '' : key_(r[cN]), done = t.rows.filter(r => str_(r[1]) && by[low_(r[1])]).map(r => ({ n: no(r), v: by[low_(r[1])][C.cust] })); let wrote = false;
+  t.rows.forEach(r => {
+    const typed = str_(r[1]), at = asDate_(r[0]); if (!at || (typed && by[low_(typed)])) return;
+    const num = typed.match(/^pur[\s_.\-]*0*(\d{1,4})$/i), names = [cV < 0 ? '' : str_(r[cV]), typed].filter(String); let o = null;
+    if (num) o = wait.find(x => Number(id(x).replace(/\D/g, '')) === Number(num[1])) || null;
+    else {
+      const fit = wait.filter(x => { const g = k3 < 0 ? null : asDate_(x[m.steps[k3].actual]); return !g || g.getTime() <= at.getTime(); })
+        .map(x => ({ x: x, d: Math.min.apply(null, names.map(n => venNear_(n, x[C.cust])).filter(d => d >= 0).concat(9)) })).filter(z => z.d < 9).sort((a, b) => a.d - b.d);
+      if (fit.length && !(fit[1] && fit[1].d === fit[0].d)) o = fit[0].x;
+      if (o && no(r) && done.some(z => z.n === no(r) && venNear_(z.v, o[C.cust]) >= 0)) o = null;      // the same bill sent twice never closes another order
+    }
+    if (!o) return;
+    const cell = t.sheet.getRange(r._row, 2); if (str_(cell.getValue()) !== typed) return;              // somebody moved or changed it just now
+    cell.setValue(id(o)); if (typed) try { cell.setNote('Typed in the form: ' + typed.slice(0, 80)); } catch (e) {}
+    done.push({ n: no(r), v: o[C.cust] }); wait = wait.filter(x => x !== o); wrote = true;
+  });
+  if (wrote) { SpreadsheetApp.flush(); delete TABLES_._pur; forget_('purchase', 'Bill Form'); }
+  return wrote;
+}
+/** Admin chooses the order of a bill that the app could not join. p = {row, po, orderId} */
+function purLink_(u, p) {
+  if (u.role !== 'admin') throw new Error('Only the admin can do this');
+  const m = purModel_(), o = m.orders.find(r => str_(r[m.C.id]) === str_(p.orderId)), sh = tab_('purchase', 'Bill Form'), row = Number(p.row); if (!o) throw new Error('Order not found. Refresh and try again.');
+  if (!(row > 1) || row > sh.getLastRow()) throw new Error('Bill not found. Refresh and try again.');
+  const cell = sh.getRange(row, 2), typed = str_(cell.getValue());
+  if (typed !== str_(p.orderId)) {
+    if (typed !== str_(p.po)) throw new Error('This bill was changed in the sheet. Refresh and try again.');
+    cell.setValue(str_(p.orderId)); if (typed) try { cell.setNote('Typed in the form: ' + typed.slice(0, 80)); } catch (e) {}
+    SpreadsheetApp.flush();
+  }
+  delete TABLES_._pur; forget_('purchase', 'Bill Form'); PUR_LIVE_ = null; snapSaved_('pur');
+  return purBoard_();
+}
 /** Every form of every purchase order, newest order first, and the bills whose PO number is in no order.
  *  s = purchase form, g = GRN form, w = inward, b = bill form (l = links of the uploaded bill). Empty = not filled yet. */
 function purForms_(m) {
@@ -1211,11 +1266,11 @@ function purForms_(m) {
   } catch (e) { Logger.log('Purchase forms: ' + e.message); }
   try {
     const t = table_('purchase', 'Bill Form'), c = (n, d) => { const i = t.head.findIndex(h => low_(h).indexOf(n) >= 0); return i >= 0 ? i : d; };
-    const cN = c('bill no', 2), cL = c('upload', 3), cP = c('payment', 4), cO = c('old rate', 5), cR = c('new rate', 6);
+    const cN = c('bill no', 2), cL = c('upload', 3), cP = c('payment', 4), cO = c('old rate', 5), cR = c('new rate', 6), cV = c('vendor', -1);
     t.rows.forEach(r => {
       if (!str_(r[1]) && !str_(r[cN])) return;
-      const b = { po: str_(r[1]), a: say(r[0]), no: str_(r[cN]), pay: str_(r[cP]), o: str_(r[cO]), n: str_(r[cR]), l: str_(r[cL]).split(/[\s,]+/).filter(x => /^https:\/\//.test(x)).slice(0, 5) };
-      bills.push(b); const q = low_(b.po); if (q && !by[q]) by[q] = b;
+      const b = { row: r._row, v: cV < 0 ? '' : str_(r[cV]), po: str_(r[1]), a: say(r[0]), no: str_(r[cN]), pay: str_(r[cP]), o: str_(r[cO]), n: str_(r[cR]), l: str_(r[cL]).split(/[\s,]+/).filter(x => /^https:\/\//.test(x)).slice(0, 5) };
+      bills.push(b); const q = low_(b.po); if (q && !by[q]) by[q] = b; else if (q && !by[q].l.length) by[q].l = b.l;      // the photo can come later
     });
   } catch (e) { Logger.log('Purchase bills: ' + e.message); }
   const used = {}, list = m.orders.map(r => {
@@ -1246,7 +1301,7 @@ function purPdf_(u, p) {
 function purSnap_() {
   if (PUR_LIVE_) return PUR_LIVE_;
   let sig = '';
-  const count = () => { sig = ['Data', 'Form responses 1', 'Bill Form', 'People'].map(n => { const t = book_('purchase').getSheetByName(n); return t ? t.getLastRow() : 0; }).join('/') + '/4'; };
+  const count = () => { sig = ['Data', 'Form responses 1', 'Bill Form', 'People'].map(n => { const t = book_('purchase').getSheetByName(n); return t ? t.getLastRow() : 0; }).join('/') + '/5'; };
   const build = () => { if (!sig) count(); return purRead_(sig); };
   let s = snap_('pur', build);
   if (!sig && !QUICK_ && (FRESH_ || !looked_('pur'))) {
@@ -1263,7 +1318,8 @@ function purLinks_() {
   return out;
 }
 function purRead_(sig) {
-  const m = purModel_(), C = m.C, out = [], id = r => str_(r[C.id]), links = purLinks_();
+  let m = purModel_(); try { if (purJoin_(m)) m = purModel_(); } catch (e) { Logger.log('Bill join: ' + e.message); }
+  const C = m.C, out = [], id = r => str_(r[C.id]), links = purLinks_();
   m.orders.forEach(r => {
     const t = turn_(r, m.steps); if (t.end || t.wait) return;
     const s = r._st[t.i], pl = asDate_(r[s.planned]), red = purGrn_(r, C);
@@ -1273,7 +1329,7 @@ function purRead_(sig) {
     x.h = r._st.map(k => ({ c: k.code, n: k.name, w: k.doerName, p: dt_(asDate_(r[k.planned]) || ''), a: dt_(asDate_(r[k.actual]) || r[k.actual]), y: '' }));
     if (s.noMail) x.nm = 1;
     if (red) x.red = red;
-    if (s.code === 'S5' && links.S5) x.link = links.S5.replace('PO_NUMBER', () => encodeURIComponent(x.orderId));
+    if (s.code === 'S5' && links.S5) x.link = links.S5.replace('PO_NUMBER', () => encodeURIComponent(x.orderId)).replace('VENDOR_NAME', () => encodeURIComponent(x.customer));
     out.push(x);
   });
   out.sort((a, b) => a.planned < b.planned ? -1 : 1);
@@ -1337,7 +1393,7 @@ function purDone_(u, p) {
   if (!item) throw new Error('This step is already done or not open yet');
   if (item.doerEmail !== u.email && u.role !== 'admin') throw new Error('This step is not assigned to you');
   const at = when_(p), bill = item.stepCode === 'S5', sh = tab_('purchase', bill ? 'Bill Form' : 'Data'), head = sh.getRange(1, 1, 1, Math.max(7, sh.getLastColumn())).getValues()[0].map(low_), row = new Array(head.length).fill('');
-  if (bill) { row[0] = at; row[1] = item.orderId; }      // the order number joins the bill, so the PO number can stay empty
+  if (bill) { row[0] = at; row[1] = item.orderId; const v = head.findIndex(x => x.indexOf('vendor') >= 0); if (v > 1) row[v] = plain_(item.customer, 120); }      // the order number joins the bill, so the PO number can stay empty
   else { row[0] = item.orderId; row[1] = item.stepCode; row[2] = at; }
   (PUR_FIELDS_[item.stepCode] || []).forEach(f => {
     const val = str_((p.fields || {})[f.col]);
