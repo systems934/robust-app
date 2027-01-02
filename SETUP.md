@@ -100,7 +100,7 @@ After any Config change: **Deploy → Manage deployments → ✏ → New version
   - Write `Blocked` in its Status column to stop someone.
   - To allow only some email types, set `NEW_USER_DOMAINS`. To allow only emails already in the sheets, set `NEW_USERS: false`.
 - **Install poster:** [docs/install-poster.png](docs/install-poster.png) has a QR code plus Android and iPhone steps, to print or share on WhatsApp.
-- **Updating `Code.gs`:** **Deploy → Manage deployments → ✏ → New version**. The URL stays the same.
+- **Updating `Code.gs`:** **Deploy → Manage deployments → ✏ → New version**. The URL stays the same. While the running code is older than the app needs, admin sees a notice on the overview with both versions; it goes away after the deploy.
 
 ## Extra: keep the app fast (2 minutes, once)
 
