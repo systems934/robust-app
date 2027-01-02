@@ -66,6 +66,7 @@ input,select,textarea{font:inherit;color:inherit}
 .btn.ghost{background:var(--brand-soft);color:var(--brand);box-shadow:none}
 .btn.sm{width:auto;white-space:nowrap;padding:9px 14px;font-size:14px;border-radius:12px;box-shadow:none}
 .card.hint{padding:12px 14px;font-size:13px;line-height:1.5;background:#FCEFD0;color:#6e5200;margin-bottom:12px}
+#beold:empty{display:none}
 .demo-note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:center;line-height:1.5}
 
 /* ---------- Header ---------- */
@@ -433,6 +434,7 @@ async function rawCall(action, payload){
         const res = await r.json();                      // Google sometimes sends an error page instead: also caught below
         if (!res.ok && !LOGIN_ACTIONS.includes(action) && BUSY.test(res.error||'')) throw new Error(res.error);
         if (res.ms) S.ms = res.ms;
+        backendSeen(res);
         return res;
       } catch(e){ err = e; } finally { clearTimeout(tm); }
       if (ctl.signal.aborted) break;                     // already waited long enough
@@ -442,6 +444,19 @@ async function rawCall(action, payload){
   }
   await wait(350);
   return Demo.api(action, payload||{}, S.auth);
+}
+/* Admin sees on the overview when the running Code.gs is older than this app needs. Before the first answer nothing is known, so nothing shows. */
+const BACKEND_V = '2027-01-02d';                            // same as APP_VERSION in Code.gs; a newer backend is fine
+const backendOld = () => S.be !== undefined && S.be < BACKEND_V;      // '' = code from before versions were sent: old
+function backendSeen(res){
+  if (!res || typeof res.ok !== 'boolean') return;       // not an answer of our backend
+  S.be = typeof res.version === 'string' ? res.version : '';
+  const e = $('#beold'); if (e) e.innerHTML = backendNote();
+}
+function backendNote(){
+  if (!isAdmin() || !backendOld()) return '';
+  return `<div class="card hint"><b>The backend (Code.gs) is old</b><br><span>${S.be ? 'Running now: '+esc(S.be) : 'Running now: older, without a number'}</span><br><span>Needed: ${BACKEND_V}</span>
+    <ol style="margin:6px 0 0;padding-left:20px"><li>Paste the new Code.gs in Apps Script</li><li data-u="">Save</li><li>Deploy → Manage deployments → Edit ✏</li><li>Version: New version → Deploy</li></ol></div>`;
 }
 function netOk(){ S.offline = false; S.slow = false; }
 function netFail(e){ S.offline = e.kind==='offline'; S.slow = !S.offline; }
@@ -2097,19 +2112,27 @@ function otdCard(b, slim){                    // slim: one line in the FMS tab, 
 /* Finished orders by date, only in the List view. O2D: dispatched. Purchase: bill done, or every purchase by the date it was ordered */
 const DONE_R=[['today','Today'],['week','This week'],['lastweek','Last week'],['month','This month'],['lastmonth','Last month'],['all','All time']];
 function doneRows(b,P,all){
-  const L=P?((b.forms||{}).list||[]).filter(x=>all||x.b).map(x=>({i:x.i,c:x.c,a:all?x.s.a:x.b.a,q:x.s.q,no:x.b&&x.b.no,bill:!!x.b,o:x.s.a})):[...(b.otd||[]),...(b.more||[])].filter(o=>o.a);
+  const L=P?((b.forms||{}).list||[]).filter(x=>all||x.b).map(x=>({i:x.i,c:x.c,a:all?x.s.a:x.b.a,q:x.s.q,po:x.s.po,no:x.b&&x.b.no,bill:!!x.b,o:x.s.a})):[...(b.otd||[]),...(b.more||[])].filter(o=>o.a);
   return L.filter(x=>x.a).sort((x,y)=>x.a<y.a?1:x.a>y.a?-1:x.i<y.i?1:-1);
+}
+function doneRow(x,P,all){
+  const chips=P?(all?`<span class="chip">Ordered ${esc(niceDate(x.a))}</span><span class="chip ${x.bill?'green':'amber'}">${x.bill?'Completed':'Not completed yet'}</span>`:`<span class="chip green">Completed ${esc(niceDate(x.a))}</span><span class="chip">Ordered ${esc(niceDate(x.o.slice(0,10)))}</span>`)
+    :`<span class="chip green">Dispatched ${esc(niceDate(x.a))}</span>${x.d?`<span class="chip">Dispatch date ${esc(niceDate(x.d))}</span>`:''}${x.x?'<span class="chip amber">Customer issue</span>':!x.d?'':x.a>x.d?'<span class="chip red">Late</span>':'<span class="chip">On time</span>'}`;
+  const t=`<b>${esc(x.c)}</b><small>${esc(x.i)}${x.q?' · Qty '+esc(x.q):''}${x.no?' · <span>Bill No</span> '+esc(x.no):''}</small><span class="m">${chips}</span>`; const h=S.home.config.past; return h||P?`<button class="grl pfr" onclick="${h?'pastSheet':'formsSheet'}('${esc(x.i)}')">${t}${h?'<span class="osee">See all steps</span>':''}</button>`:`<div class="grl">${t}</div>`;
+}
+/* Search in the List view: finished orders of all time by order number or name. Purchase also by PO and bill number */
+function doneFind(b){
+  const P=fmsT()==='pur', w=(S.fq||'').toLowerCase().split(/\s+/).filter(Boolean); if (!w.length||!S.fmsList||S.ordF||S.fno||!(P?b.forms:b.otd)) return '';
+  const L=doneRows(b,P,false).filter(x=>{ const t=[x.i,x.c,x.po,x.no].join(' ').toLowerCase(); return w.every(k=>t.includes(k)); });
+  return `<div class="sec"><h3>Finished orders</h3><span class="muted" style="font-size:13px">${L.length} found</span></div>${L.length?`<div class="card" id="dnf" style="padding:2px 14px">${L.slice(0,40).map(x=>doneRow(x,P,false)).join('')}</div>${L.length>40?'<p class="demo-note">Only the newest 40 are shown. Write more of the name.</p>':''}`:'<div class="card empty"><b>No finished order found</b></div>'}`;
 }
 function doneCard(b,P){
   if (!b||!(P?b.forms:b.otd)) return '';
   const all=P&&!!S.dnAll, r=S.dnR||'week', R=doneRows(b,P,all), inR=k=>{ if (k==='all') return R; const d=pDates(k); return R.filter(x=>{ const a=x.a.slice(0,10); return a>=d.from&&a<=d.to; }); }, L=inR(r), n=S.dnM?999:8;
-  const chips=x=>P?(all?`<span class="chip">Ordered ${esc(niceDate(x.a))}</span><span class="chip ${x.bill?'green':'amber'}">${x.bill?'Completed':'Not completed yet'}</span>`:`<span class="chip green">Completed ${esc(niceDate(x.a))}</span><span class="chip">Ordered ${esc(niceDate(x.o.slice(0,10)))}</span>`)
-    :`<span class="chip green">Dispatched ${esc(niceDate(x.a))}</span>${x.d?`<span class="chip">Dispatch date ${esc(niceDate(x.d))}</span>`:''}${x.x?'<span class="chip amber">Customer issue</span>':!x.d?'':x.a>x.d?'<span class="chip red">Late</span>':'<span class="chip">On time</span>'}`;
-  const row=x=>{ const t=`<b>${esc(x.c)}</b><small>${esc(x.i)}${x.q?' · Qty '+esc(x.q):''}${x.no?' · <span>Bill No</span> '+esc(x.no):''}</small><span class="m">${chips(x)}</span>`; const h=S.home.config.past; return h||P?`<button class="grl pfr" onclick="${h?'pastSheet':'formsSheet'}('${esc(x.i)}')">${t}${h?'<span class="osee">See all steps</span>':''}</button>`:`<div class="grl">${t}</div>`; };
   return `<div class="card fsc" id="dnc"><div class="ft"><div><b>${P?(all?'All purchases':'Completed purchases'):'Dispatched orders'}</b><small>${DONE_R.find(x=>x[0]===r)[1]}</small></div><strong>${L.length}</strong></div>
     ${P?`<div class="lrange" style="margin-bottom:0"><button class="${all?'':'on'}" onclick="S.dnAll=false;render()">Completed</button><button class="${all?'on':''}" onclick="S.dnAll=true;render()">All purchases</button></div>`:''}
     <div class="lrange">${DONE_R.map(x=>`<button class="${r===x[0]?'on':''}" onclick="S.dnR='${x[0]}';S.dnM=false;render()"><span>${x[1]}</span> · ${inR(x[0]).length}</button>`).join('')}</div>
-    ${L.slice(0,n).map(row).join('')||'<p class="sub" style="margin:4px 0">No order in this period.</p>'}
+    ${L.slice(0,n).map(x=>doneRow(x,P,all)).join('')||'<p class="sub" style="margin:4px 0">No order in this period.</p>'}
     ${L.length>8?`<button class="btn sm plain" onclick="S.dnM=!S.dnM;render()">${S.dnM?'Show less':'Show all '+L.length}</button>`:''}</div>`;
 }
 /* History of a finished order, read from its row in the FMS sheet when it is tapped */
@@ -2387,7 +2410,7 @@ function vOverview(){
   const top=`<header class="hdr"><div class="row"><img class="rmark" src="brand/r-mark-light.png" alt="ROBUST">
     <div class="hi"><small>${greet()}, ${esc(u.name)}</small><h1>Company overview</h1><div class="subt">${new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'})} · ${teamAt(d)}</div></div>
     ${bell()}<button class="avatar" onclick="refresh()" aria-label="Refresh" style="margin-right:8px">${sm(I.refresh)}</button><button class="avatar" onclick="profileSheet()" aria-label="Profile">${initials(u.name)}</button></div></header>
-  <main class="page lift">${isDemo()?'<div class="card hint"><b>Demo mode</b> · sample data. The app is not connected to the ROBUST sheets yet.</div>':''}${adminAtt()}<div class="instslot">${installBar()}</div>`;
+  <main class="page lift">${isDemo()?'<div class="card hint"><b>Demo mode</b> · sample data. The app is not connected to the ROBUST sheets yet.</div>':''}<div id="beold">${backendNote()}</div>${adminAtt()}<div class="instslot">${installBar()}</div>`;
   if (!d) return top+teamWait()+'</main>';
   const A=d.attendance, inNow=A.filter(x=>x.status==='In office').length, none=A.filter(x=>x.status==='No entry'), lateIn=A.filter(x=>x.late);
   const W=workRows(d), all=W.reduce((a,x)=>a+x.all,0), lateW=W.reduce((a,x)=>a+x.late,0), F=d.fms.pending, fl=F.filter(isLate), cp=pct(d.checklist.done,d.checklist.due);
@@ -2449,7 +2472,7 @@ function fmsPaint(){ const b=fmsB(team()), el=$('#fmsb'); if (b&&el) el.innerHTM
 function orderList(b){
   const f=b.steps.some(s=>s.code===S.ordF)?S.ordF:'', L=b.pending.filter(x=>(!f||(x.stepCode===f&&!x.ci))&&fmsHit(x)).sort((a,z)=>dueAt(a)-dueAt(z)), late=L.filter(isLate).length;
   return `<div class="sec"><h3>${f?esc(b.steps.find(s=>s.code===f).name):'Waiting steps'}</h3><span class="muted" style="font-size:13px">${L.length} waiting · ${late} late</span></div>
-    ${L.map((x,i)=>fmsItem(x,Math.min(i,12),true)).join('')||`<div class="card empty"><b>${S.fq||S.fno?'No order found':'No order is waiting here'}</b></div>`}`;
+    ${L.map((x,i)=>fmsItem(x,Math.min(i,12),true)).join('')||`<div class="card empty"><b>${S.fq||S.fno?'No order found':'No order is waiting here'}</b></div>`}${doneFind(b)}`;
 }
 function kanban(b){
   const col=s=>{ const L=b.pending.filter(x=>(s.ci?x.ci:x.stepCode===s.code&&!x.ci)&&fmsHit(x)).sort((a,z)=>dueAt(a)-dueAt(z)), late=L.filter(isLate).length; if (!L.length && (S.fq||S.fno)) return '';
@@ -2642,7 +2665,7 @@ const Demo = (()=>{
 
 /* ================= UPDATES =================
    A new version starts by itself: at the PIN screen or when the app is opened again. During work a bar asks first. */
-const APP_V = 'v76';                                          // same number as CACHE in sw.js
+const APP_V = 'v78';                                          // same number as CACHE in sw.js
 function updateNow(){ location.reload(); }
 function watchUpdates(){
   const sw=navigator.serviceWorker;
