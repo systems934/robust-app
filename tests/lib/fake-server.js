@@ -1,10 +1,13 @@
 // A small backend for screen tests: answers the app's requests instead of Google. All data is made up.
 const json = data => ({ contentType: 'application/json', body: JSON.stringify(data) });
 
-/** answer(action, payload) => {ok, data} or {ok:false, error}, or null: Google sends a busy page. o.wait(action) => ms, calls: what was asked */
+/** answer(action, payload) => {ok, data} or {ok:false, error}, or null: Google sends a busy page. o.wait(action) => ms, o.offline() => true: no internet, calls: what was asked */
 async function fakeServer(context, answer, o = {}) {
   const calls = [];
+  // the app asks here if there is internet
+  await context.route('https://www.gstatic.com/**', r => (o.offline && o.offline() ? r.abort() : r.fulfill({ status: 204 })));
   await context.route('https://script.google.com/**', async r => {
+    if (o.offline && o.offline()) return r.abort();
     const q = JSON.parse(r.request().postData());
     calls.push(q.action);
     const a = answer(q.action, q.payload || {});
