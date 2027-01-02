@@ -15,7 +15,7 @@ Push straight to `main`, no pull request. `SETUP.md` has the setup and the featu
 
 ## Every release
 1. App change: raise `APP_V` in `docs/index.html` and `CACHE` in `docs/sw.js` to the same number.
-2. Backend change: raise `APP_VERSION` near the top of `Code.gs`, and give the owner the file with the deploy steps. Opening the web app link shows the version that is running.
+2. Backend change: raise `APP_VERSION` near the top of `Code.gs` (date + letter, always going up) and set `BACKEND_V` in `docs/index.html` to the same value (then step 1 too). Until the owner deploys, admin sees a notice on the overview with both versions; employees see nothing. Give the owner the file with the deploy steps. Opening the web app link shows the version that is running.
 3. The app must also work with the previous backend, because it goes live first.
 4. New text in the app needs Hindi in `docs/hi.js` (words map, or a pattern in the list `P`; every pattern line ends with a comma).
 5. Check the diff for private data before the commit.

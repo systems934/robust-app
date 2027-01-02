@@ -12,7 +12,7 @@
  */
 
 // ---------------- Entry points ----------------
-const APP_VERSION = '2026-12-31b';   // shown at the backend link, so you can check which code is deployed
+const APP_VERSION = '2027-01-02a';   // date + letter, always going up. Shown at the backend link and sent with every answer; the app's BACKEND_V must be the same
 function doGet(e) {
   if (e && e.parameter && e.parameter.speed) return ContentService.createTextOutput(speedText_());
   QUICK_ = true;
@@ -36,6 +36,7 @@ function doPost(e) {
   }
   try { noteScan_(); } catch (e) {}
   pushSend_();                // after the save, and after the lock
+  res.version = APP_VERSION;  // the app tells admin when this code is older than the app needs
   res.ms = Date.now() - t0;   // how long the sheets took (shown in the app under your profile)
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }

@@ -1,6 +1,8 @@
 /* Hindi for the app's own words. Task names from the sheets are translated by the backend (LanguageApp) and kept on the phone. */
 window.HI = (() => {
 const D = {
+// old backend notice (admin). The button names stay in English, as in Apps Script
+'The backend (Code.gs) is old':'बैकएंड (Code.gs) पुराना है','Running now: older, without a number':'अभी चल रहा है: पुराना, बिना नंबर का','Paste the new Code.gs in Apps Script':'Apps Script में नया Code.gs पेस्ट करें','Deploy → Manage deployments → Edit ✏':'Deploy → Manage deployments → Edit ✏ दबाएं','Version: New version → Deploy':'Version में New version चुनें → Deploy दबाएं',
 // menu, headers
 'Home':'होम','Checklist':'चेकलिस्ट','FMS':'FMS','All Tasks':'सभी काम','Dashboard':'डैशबोर्ड','Overview':'ओवरव्यू','Team':'टीम','Stock':'स्टॉक','Reports':'रिपोर्ट','Tasks':'काम','Task':'काम','Scores':'स्कोर','Attend.':'हाज़िरी','Attendance':'हाज़िरी','Notifications':'सूचनाएं','Notification':'सूचना','Profile':'प्रोफ़ाइल','Work App':'वर्क ऐप','Stock Out':'स्टॉक आउट',
 'Good morning':'सुप्रभात','Good afternoon':'नमस्ते','Good evening':'शुभ संध्या','Good morning,':'सुप्रभात,','Good afternoon,':'नमस्ते,','Good evening,':'शुभ संध्या,',
@@ -76,6 +78,8 @@ const P = [
 ['^Incharge: (.+)$',m=>'इंचार्ज: '+m[1]],
 ['^Expected date (.+)$',(m,T)=>'आने की तारीख '+T(m[1])],
 ['^No email for (.+)$',m=>m[1]+' का ईमेल नहीं है'],
+['^Running now: (\\d.*)$',m=>'अभी चल रहा है: '+m[1]],
+['^Needed: (\\d.*)$',m=>'चाहिए: '+m[1]],
 ['^GRN problem: (\\d+)$',m=>'GRN में दिक्कत: '+m[1]],
 ].map(x=>[new RegExp(x[0]),x[1]]);
 const memo=new Map();
